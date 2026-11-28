@@ -61,12 +61,33 @@ data class AuthSession(
 
 /** 生产凭据仅保存在 KeyStore 支持的加密偏好中，无法解密时不降级到明文。 */
 @Singleton
-class AuthSessionStore internal constructor(private val prefs: SharedPreferences) {
+class AuthSessionStore internal constructor(prefsProvider: () -> SharedPreferences) {
     @Inject
-    constructor(@ApplicationContext context: Context) : this(encryptedPrefs(context))
+    constructor(@ApplicationContext context: Context) : this({ encryptedPrefs(context) })
 
-    private val _session = MutableStateFlow(read())
+    /** 测试直接传实例；生产走 lambda 延迟创建，构造函数不再付 Keystore/Tink 开销。 */
+    internal constructor(prefs: SharedPreferences) : this({ prefs })
+
+    // EncryptedSharedPreferences 首次创建要走 MasterKey + Tink keyset 解密（~300ms），
+    // 推迟到首次真正读会话时（启动预热通常会先行完成，此处命中进程缓存零开销）。
+    private val prefs: SharedPreferences by lazy(prefsProvider)
+
+    private val _session = MutableStateFlow<AuthSession?>(null)
+    @Volatile
+    private var sessionLoaded = false
     val sessionFlow: StateFlow<AuthSession?> = _session.asStateFlow()
+
+    /** 把加密偏好中的当前会话加载进 sessionFlow；只加载一次，后续以 save/clear 的写入为准。 */
+    @Synchronized
+    private fun refreshSession() {
+        if (sessionLoaded) return
+        _session.value = read()
+        sessionLoaded = true
+        Log.d(TAG, "会话状态首次加载完成")
+    }
+
+    /** 启动预热：后台线程提前填充 sessionFlow，首个 UI 订阅者直接看到当前值。 */
+    fun warmUp() = refreshSession()
 
     @Synchronized
     fun read(): AuthSession? {
@@ -89,7 +110,12 @@ class AuthSessionStore internal constructor(private val prefs: SharedPreferences
 
     /** 每次云请求只取一次；地址、token、身份和数据代次属于同一不可变快照。 */
     @Synchronized
-    fun snapshot(): AuthSession? = read()
+    fun snapshot(): AuthSession? {
+        refreshSession()
+        // 新鲜读：snapshot 必须反映盘上当前状态（外部清密文/改密文后立即生效），
+        // 懒加载只保证首次填充，不缓存结果。
+        return read().also { if (it != _session.value) _session.value = it }
+    }
 
     @Synchronized
     fun save(session: AuthSession) {
@@ -109,6 +135,7 @@ class AuthSessionStore internal constructor(private val prefs: SharedPreferences
             .putString(KEY_EXPIRES_AT, bound.expiresAt)
             .commit()) { "会话保存失败" }
         _session.value = bound
+        sessionLoaded = true
         Log.d(TAG, "已保存绑定会话")
     }
 
@@ -116,6 +143,7 @@ class AuthSessionStore internal constructor(private val prefs: SharedPreferences
     fun clear() {
         check(prefs.edit().clear().commit()) { "会话清除失败" }
         _session.value = null
+        sessionLoaded = true
         Log.d(TAG, "会话已清空")
     }
 

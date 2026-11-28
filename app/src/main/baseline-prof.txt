@@ -22,3 +22,11 @@ HSPLandroidx/room/**->**(**)**
 
 # Coil 3 图片加载
 HSPLcoil3/**->**(**)**
+
+# 加密偏好（Tink AEAD）与依赖注入、网络、协程启动热路径
+HSPLcom/google/crypto/tink/**->**(**)**
+HSPLdagger/**->**(**)**
+HSPLjavax/inject/**->**(**)**
+HSPLokhttp3/**->**(**)**
+HSPLokio/**->**(**)**
+HSPLkotlinx/coroutines/**->**(**)**

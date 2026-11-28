@@ -78,6 +78,7 @@ class SyncCoordinator @Inject constructor(
                 Log.d(TAG, "刷新期间已有同步结果，复用该次结果")
                 return@withLock _progress.value[scope.key]?.canContinue == true
             }
+            // 身份比较必须用 StateFlow 持有的同一实例；snapshot() 每次新建对象会使 === 恒为 false
             val startingSession = sessions.sessionFlow.value
             val attempted = synchronizeLocked(scope, onlyIfChanged = trigger == SyncTrigger.LOCAL_CHANGE)
             // A request using credentials that changed mid-flight cannot satisfy a waiting refresh.

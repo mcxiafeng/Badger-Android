@@ -34,6 +34,7 @@ import com.king.wechat.qrcode.WeChatQRCodeDetector
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import top.mcxiafeng.badger.BadgerApplication
 import top.mcxiafeng.badger.pages.scanner.QrImagePreprocessor
 import top.mcxiafeng.badger.pages.scanner.detectQrCodesWithBounds
 import java.io.File
@@ -319,6 +320,12 @@ internal fun processImageForQR(
     imageProxy: ImageProxy,
     onQrCodeDetected: (String) -> Unit
 ) {
+    // 就绪门：OpenCV/WeChatQRCode 已由 Application 后台预热；未就绪时直接关帧跳过，
+    // 避免 native 检测器未初始化崩溃（预热失败时由 ScannerViewModel 懒加载兜底）。
+    if (!BadgerApplication.nativeScannerReady.get()) {
+        imageProxy.close()
+        return
+    }
     val now = System.currentTimeMillis()
     if (now - lastScanTime.get() < SCAN_DEBOUNCE_MS) {
         imageProxy.close()
@@ -372,6 +379,11 @@ internal fun analyzePhotoFrame(
     aiOcrEnabled: Boolean,
     textRecognizer: TextRecognizer
 ) {
+    // 就绪门：同 processImageForQR，native 检测器未就绪时跳帧。
+    if (!BadgerApplication.nativeScannerReady.get()) {
+        imageProxy.close()
+        return
+    }
     val now = System.currentTimeMillis()
     if (now - lastMultiScanTime.get() < MULTI_SCAN_THROTTLE_MS) {
         imageProxy.close()

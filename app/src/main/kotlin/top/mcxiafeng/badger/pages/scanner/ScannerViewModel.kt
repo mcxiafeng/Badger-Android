@@ -157,8 +157,8 @@ class ScannerViewModel @Inject constructor(
         if (openCvInitialized) return
         initMutex.withLock {
             if (openCvInitialized) return@withLock
-            // OpenCV 已由 BadgerApplication.onCreate() 同步 init（轻量、幂等）；
-            // 此处仅做幂等保护 + WeChatQRCodeDetector 懒加载（首次扫码才需要模型文件）。
+            // OpenCV/WeChatQRCode 已由 BadgerApplication.onCreate() 后台预热，此处做幂等兜底
+            //（预热失败或未完成时，扫码结果到达前在此补初始化）。
             try {
                 OpenCV.initOpenCV()
                 WeChatQRCodeDetector.init(BadgerApplication.getInstance())

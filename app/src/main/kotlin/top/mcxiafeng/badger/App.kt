@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +118,9 @@ import top.yukonga.miuix.kmp.nav.transition.navGraphicsTransition
  * 全量重建，实测 Choreographer 跳 32 帧，画面冻结在转场中段（半旧半新）。
  * opaqueDepth=2f 让被覆盖层保持组合（生命周期降级为 STARTED），返回零重建。
  */
+/** 首帧后四个主 Tab 的预挂载距离：相距 3 页的「我的」与「首页」互切零重建。 */
+private const val MAIN_TAB_PRELOAD_COUNT = 3
+
 private val KeepCoveredTransition: NavTransition = navGraphicsTransition(opaqueDepth = 2f) { scope ->
     val width = scope.layoutSize.width.toFloat()
     val d = scope.relativeDepth
@@ -586,12 +590,19 @@ private fun MainTabsPager(
     pagerState: PagerState, scope: CoroutineScope, navController: NavController, accountSync: AccountViewModel,
     navigateToAuth: () -> Unit,
 ) {
+    // 首帧只组合当前页（beyondViewportPageCount=0），首帧绘制完成后提到 3 让四个 Tab 常驻——
+    // 常驻解决的是 Tab 互切整棵重建的顿挫（头像重载+名片背景重解码），但 4 页全量组合会把
+    // 冷启动首帧工作量翻倍。两全方案：首帧过掉后再挂载其余页，互切流畅性不受影响。
+    var beyondViewportPageCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        beyondViewportPageCount = MAIN_TAB_PRELOAD_COUNT
+        Log.d("AppTester", "首帧完成，四个 Tab 预挂载（beyondViewportPageCount=$MAIN_TAB_PRELOAD_COUNT）")
+    }
     HorizontalPager(
         state = pagerState,
         modifier = Modifier.fillMaxSize(),
-        // 四个 Tab 常驻组合：默认 1 只保留相邻页，「我的」(页3) 与「首页」(页0) 相隔 3 页，
-        // 互切会整棵重建两边的页（头像重载 + 名片背景重解码 + 列表重订阅），顿挫感明显
-        beyondViewportPageCount = 3,
+        beyondViewportPageCount = beyondViewportPageCount,
     ) { page ->
         MainTabContent(page, pagerState, scope, navController, accountSync, navigateToAuth)
     }
