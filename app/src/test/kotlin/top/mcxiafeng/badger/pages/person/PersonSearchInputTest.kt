@@ -379,15 +379,18 @@ class PersonSearchInputTest {
         awaitShareQr("QQ二维码")
         composeRule.onNodeWithText(QQ_ID).assertIsDisplayed()
         check(ShadowLog.getLogsForTag("QrShareDialogTester").any {
-            it.msg == "Generated share QR; whiteBackground=false"
+            it.msg == "Generated share QR; inverted=true"
         })
 
-        assertQrDecodesWithBackground(Color.WHITE)
-        assertQrDecodesWithBackground(BadgerDesignColors.contactShareQrDarkBackground.toArgb())
+        assertQrDecodesWithColors(Color.BLACK, Color.WHITE)
+        assertQrDecodesWithColors(
+            BadgerDesignColors.contactShareQrDarkForeground.toArgb(),
+            BadgerDesignColors.contactShareQrDarkBackground.toArgb(),
+        )
     }
 
-    private fun assertQrDecodesWithBackground(backgroundColor: Int) = runBlocking {
-        val bitmap = renderQrShareBitmap(QQ_LINK, backgroundColor).getOrThrow()
+    private fun assertQrDecodesWithColors(foregroundColor: Int, backgroundColor: Int) = runBlocking {
+        val bitmap = renderQrShareBitmap(QQ_LINK, foregroundColor, backgroundColor).getOrThrow()
         try {
             val width = bitmap.width
             val height = bitmap.height
@@ -395,9 +398,10 @@ class PersonSearchInputTest {
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
             assertEquals(backgroundColor, pixels.first())
             assertEquals(backgroundColor, pixels.last())
-            check(pixels.any { it == Color.BLACK })
-            val image = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(width, height, pixels)))
-            assertEquals(QQ_LINK, QRCodeReader().decode(image).text)
+            check(pixels.any { it == foregroundColor })
+            val source = RGBLuminanceSource(width, height, pixels)
+            val luminance = if (foregroundColor != Color.BLACK) source.invert() else source
+            assertEquals(QQ_LINK, QRCodeReader().decode(BinaryBitmap(HybridBinarizer(luminance))).text)
         } finally {
             bitmap.recycle()
         }

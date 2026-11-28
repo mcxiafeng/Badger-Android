@@ -143,5 +143,7 @@ object BadgerSize {
 object BadgerDesignColors {
     val successLight: Color = Color(0xFF16A34A)
     val successDark: Color = Color(0xFF22C55E)
-    val contactShareQrDarkBackground: Color = Color(0xFFE0E0E0)
+    /** 分享/出示二维码深色主题：浅码深底（docs/qr-display.md），底色对齐液态分支的 QR_DARK_BACKGROUND。 */
+    val contactShareQrDarkBackground: Color = Color(0xFF242424)
+    val contactShareQrDarkForeground: Color = Color.White
 }

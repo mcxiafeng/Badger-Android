@@ -81,16 +81,16 @@ data class QrSharePlatform(
     val displayName: String? = null,
 )
 
-/** 纯渲染：黑码配浅底（暗色主题用深浅适中的灰底），失败返回 Result.failure 并记录日志。 */
-internal suspend fun renderQrShareBitmap(content: String, backgroundColor: Int): Result<Bitmap> =
+/** 纯渲染：浅色黑码白底、深色浅码深底（docs/qr-display.md），失败返回 Result.failure 并记录日志。 */
+internal suspend fun renderQrShareBitmap(content: String, foregroundColor: Int, backgroundColor: Int): Result<Bitmap> =
     withContext(Dispatchers.Default) {
         try {
             val bitmap = Methods.generateQRCode(
-                content, QR_SHARE_BITMAP_SIZE_PX, AndroidColor.BLACK,
+                content, QR_SHARE_BITMAP_SIZE_PX, foregroundColor,
                 backgroundColor = backgroundColor,
                 quietZoneModules = QR_SHARE_QUIET_ZONE_MODULES,
             )
-            Log.d(QR_SHARE_LOG_TAG, "Generated share QR; whiteBackground=${backgroundColor == AndroidColor.WHITE}")
+            Log.d(QR_SHARE_LOG_TAG, "Generated share QR; inverted=${foregroundColor != AndroidColor.BLACK}")
             Result.success(bitmap)
         } catch (error: CancellationException) {
             throw error
@@ -128,6 +128,7 @@ fun QrShareDialog(
     val colors = MiuixTheme.colorScheme
     val dark = colors.background.luminance() < colors.onBackground.luminance()
     val qrBackground = if (dark) BadgerDesignColors.contactShareQrDarkBackground else Color.White
+    val qrForeground = if (dark) BadgerDesignColors.contactShareQrDarkForeground else Color.Black
     LaunchedEffect(Unit) {
         Log.d(QR_SHARE_LOG_TAG, "QrShareDialog mounted; platforms=${platforms?.size}")
     }
@@ -158,6 +159,7 @@ fun QrShareDialog(
                     platforms = platforms,
                     qrSize = qrSize,
                     qrBackground = qrBackground,
+                    qrForeground = qrForeground,
                     emptyText = emptyText,
                     initialPlatformIndex = initialPlatformIndex,
                     pagerTestTag = pagerTestTag,
@@ -179,6 +181,7 @@ private fun QrShareContent(
     platforms: List<QrSharePlatform>?,
     qrSize: Dp,
     qrBackground: Color,
+    qrForeground: Color,
     emptyText: String,
     initialPlatformIndex: Int,
     pagerTestTag: String,
@@ -212,7 +215,7 @@ private fun QrShareContent(
                         pagerState = pagerState,
                         pagerModifier = Modifier.testTag(pagerTestTag),
                     )
-                    QrShareQr(platform, qrSize, qrBackground)
+                    QrShareQr(platform, qrSize, qrForeground, qrBackground)
                 }
             }
         }
@@ -292,9 +295,9 @@ private fun shareQrPlatform(context: Context, name: String, platform: QrSharePla
 }
 
 @Composable
-private fun QrShareQr(platform: QrSharePlatform, size: Dp, backgroundColor: Color) {
-    val result by produceState<Result<Bitmap>?>(null, platform, backgroundColor) {
-        value = renderQrShareBitmap(platform.qrContent, backgroundColor.toArgb())
+private fun QrShareQr(platform: QrSharePlatform, size: Dp, foregroundColor: Color, backgroundColor: Color) {
+    val result by produceState<Result<Bitmap>?>(null, platform, foregroundColor, backgroundColor) {
+        value = renderQrShareBitmap(platform.qrContent, foregroundColor.toArgb(), backgroundColor.toArgb())
     }
     val bitmap = result?.getOrNull()
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
