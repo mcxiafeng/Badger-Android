@@ -36,10 +36,25 @@ jobs:
       - name: Remove local Java home override
         run: sed -i '/org.gradle.java.home/d' gradle.properties
 
+      # 版本规则见 docs/VERSIONING.md：alpha/beta Tag 一律 prerelease，且只构建对应渠道
+      - name: Determine prerelease and channel
+        id: tag
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" =~ -(alpha|beta)\. ]]; then
+            echo "prerelease=true" >> $GITHUB_OUTPUT
+            echo "channel=${BASH_REMATCH[1]}" >> $GITHUB_OUTPUT
+          else
+            echo "prerelease=false" >> $GITHUB_OUTPUT
+            echo "channel=release" >> $GITHUB_OUTPUT
+          fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
       - name: Decode Keystore
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release.keystore
 
       - name: Build Release APK
+        if: steps.tag.outputs.channel == 'release'
         env:
           KEYSTORE_FILE: release.keystore
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -48,6 +63,7 @@ jobs:
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Build Beta APK
+        if: steps.tag.outputs.channel == 'beta'
         env:
           KEYSTORE_FILE: release.keystore
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -55,56 +71,26 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleBeta --stacktrace
 
-      - name: Upload Release arm64-v8a APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-apk-arm64-v8a
-          path: app/build/outputs/apk/release/*arm64-v8a*.apk
-          retention-days: 30
+      - name: Build Alpha APK
+        if: steps.tag.outputs.channel == 'alpha'
+        env:
+          KEYSTORE_FILE: release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleAlpha --stacktrace
 
-      - name: Upload Release armeabi-v7a APK
+      - name: Upload channel APKs
         uses: actions/upload-artifact@v4
         with:
-          name: release-apk-armeabi-v7a
-          path: app/build/outputs/apk/release/*armeabi-v7a*.apk
-          retention-days: 30
-
-      - name: Upload Release x86_64 APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-apk-x86_64
-          path: app/build/outputs/apk/release/*x86_64*.apk
-          retention-days: 30
-
-      - name: Upload Beta arm64-v8a APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: beta-apk-arm64-v8a
-          path: app/build/outputs/apk/beta/*arm64-v8a*.apk
-          retention-days: 30
-
-      - name: Upload Beta armeabi-v7a APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: beta-apk-armeabi-v7a
-          path: app/build/outputs/apk/beta/*armeabi-v7a*.apk
-          retention-days: 30
-
-      - name: Upload Beta x86_64 APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: beta-apk-x86_64
-          path: app/build/outputs/apk/beta/*x86_64*.apk
+          name: apk-${{ steps.tag.outputs.channel }}
+          path: app/build/outputs/apk/${{ steps.tag.outputs.channel }}/*.apk
           retention-days: 30
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ steps.tag.outputs.prerelease }}
           generate_release_notes: true
           files: |
-            app/build/outputs/apk/release/*arm64-v8a*.apk
-            app/build/outputs/apk/release/*armeabi-v7a*.apk
-            app/build/outputs/apk/release/*x86_64*.apk
-            app/build/outputs/apk/beta/*arm64-v8a*.apk
-            app/build/outputs/apk/beta/*armeabi-v7a*.apk
-            app/build/outputs/apk/beta/*x86_64*.apk
+            app/build/outputs/apk/${{ steps.tag.outputs.channel }}/*.apk

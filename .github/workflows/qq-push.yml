@@ -26,6 +26,7 @@ on:
           - debug
           - release
           - beta
+          - alpha
       message:
         description: '附带消息（留空则使用commit信息）'
         required: false
@@ -100,6 +101,15 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleBeta --stacktrace
+
+      - name: Build Alpha APK
+        if: steps.config.outputs.build_type == 'alpha'
+        env:
+          KEYSTORE_FILE: release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleAlpha --stacktrace
 
       - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@v4

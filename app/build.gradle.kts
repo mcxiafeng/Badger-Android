@@ -1,6 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.androidApplication)
@@ -10,6 +11,32 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
     alias(libs.plugins.ksp)
 }
+
+// 版本号唯一来源是根目录 version.properties（规则见 docs/VERSIONING.md），此处不得硬编码
+val versionProps = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val versionPropName = versionProps.getProperty("VERSION_NAME").trim()
+val versionPropCode = versionProps.getProperty("VERSION_CODE").trim().toInt()
+val alphaSeq = versionProps.getProperty("ALPHA_SEQUENCE").trim().toInt()
+val betaSeq = versionProps.getProperty("BETA_SEQUENCE").trim().toInt()
+
+// Debug 动态标识（规则见 docs/VERSIONING.md）：-dev.<构建时间>.<Git短SHA>[.dirty]，用于追溯 APK 来源，不进版本管理
+fun runGit(vararg args: String): String? = try {
+    val proc = ProcessBuilder("git", *args).start()
+    val out = proc.inputStream.bufferedReader().readText().trim()
+    proc.waitFor()
+    if (proc.exitValue() == 0 && out.isNotEmpty()) out else null
+} catch (e: Exception) {
+    logger.warn("DebugBuildInfoTester: 读取 Git 信息失败，回退 nogit：${e.message}")
+    null
+}
+val gitShortSha = runGit("rev-parse", "--short=7", "HEAD") ?: "nogit"
+val gitDirty = runGit("status", "--porcelain")?.isNotBlank() ?: false
+val buildStamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd.HHmmss"))
+val debugVersionSuffix = "-dev.$buildStamp.$gitShortSha${if (gitDirty) ".dirty" else ""}"
+// Debug 使用固定版本号，不消耗分发 VERSION_CODE；与既有 debug 安装持平，避免覆盖安装被判降级
+val debugVersionCode = 3
 
 android {
     namespace = "top.mcxiafeng.badger"
@@ -35,8 +62,8 @@ android {
         applicationId = "top.mcxiafeng.badger"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.0.0"
+        versionCode = versionPropCode
+        versionName = versionPropName
 
         buildConfigField("String", "BUILD_DATE", "\"${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))}\"")
     }
@@ -61,17 +88,17 @@ android {
         }
     }
     buildTypes {
-        debug {
+        getByName("debug") {
             isMinifyEnabled = false
             isShrinkResources = false
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-dev"
+            versionNameSuffix = debugVersionSuffix
         }
         create("beta") {
             isMinifyEnabled = true
             isShrinkResources = true
             applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta"
+            versionNameSuffix = "-beta.$betaSeq"
             if (keystoreFile != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -79,6 +106,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        // RC 渠道已取消（精简为 Debug/Alpha/Beta/Release 四渠道，规则见 docs/VERSIONING.md）
+        create("alpha") {
+            initWith(getByName("beta"))
+            applicationIdSuffix = ".alpha"
+            versionNameSuffix = "-alpha.$alphaSeq"
         }
         getByName("release") {
             isMinifyEnabled = true
@@ -120,9 +153,6 @@ ksp {
 androidComponents {
     onVariants { variant ->
         val appName = "Badger"
-        val date = LocalDateTime.now().format(
-            DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")
-        )
         variant.outputs.forEach { output ->
             // AGP 9 新 Variant API 移除了 APK 改名能力（issuetracker.google.com/issues/480062612），
             // 官方未补前暂用 impl 类；升级 AGP 时需回归此块。
@@ -130,8 +160,15 @@ androidComponents {
             val abi = impl.filters.firstOrNull {
                 it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
             }?.identifier ?: "universal"
+            // BuildType DSL 无 versionCode（仅 defaultConfig/productFlavors 有），Debug 固定版本号经 Variant API 覆盖
+            if (variant.name == "debug") {
+                impl.versionCode.set(debugVersionCode)
+            }
             val version = "${impl.versionName.get()}-${impl.versionCode.get()}"
-            impl.outputFileName.set("${appName}-${version}-${abi}-${date}.apk")
+            // debug 动态版本名已内嵌构建时间与 SHA，文件名不再重复拼时间戳；alpha/beta/release 版本名无时间，需时间戳区分每轮构建
+            val stamp = if (variant.name == "debug") "" else "-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))}"
+            // 命名规则见 docs/VERSIONING.md：Badger-<版本名>-<code>-<渠道>-<abi>[-<日期时间>].apk
+            impl.outputFileName.set("${appName}-${version}-${variant.name}-${abi}${stamp}.apk")
         }
     }
 }

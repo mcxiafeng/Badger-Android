@@ -147,8 +147,19 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 - **错误处理禁止吞异常**：`catch (_: Exception)` 或 `catch` 返回 `null/false` 而不记录日志的行为禁止；至少 `Log.e` 记录，或用 sealed class 区分错误类型
 
 ### 版本发布
-- 用户希望自动规划 Dev 和 Beta 版本的发布流程，并编写更新日志（changelog）
-- 上传 artifact 时按 ABI 分割（arm64-v8a、armeabi-v7a、x86_64）
+
+完整规则见 [docs/VERSIONING.md](docs/VERSIONING.md)，核心约束：
+
+- **`version.properties`（根目录）是版本唯一来源**：`VERSION_NAME=0.1.0`、`VERSION_CODE=3`、`ALPHA_SEQUENCE`/`BETA_SEQUENCE`。Gradle 从中读取，禁止在 `app/build.gradle.kts` 硬编码
+- **四渠道**：Debug（动态标识 `0.1.0-dev.20261129.211530.a1b2c3d[.dirty]`，固定 DEBUG_VERSION_CODE，完全不参与版本管理）/ Alpha（朋友封闭测试 `-alpha.N`，`.alpha`）/ Beta（公开公测 `-beta.N`，`.beta`）/ Release（正式，无后缀）。不设 CI/Preview/RC 渠道
+- **版本号只在分发时递增**：Alpha/Beta 分发各序号 +1 且 `VERSION_CODE` +1；正式发布按语义化版本升级。普通提交、Bug 修复、UI 调整、重构、CI 构建、Debug 构建一律不动版本号
+- **1.0.0 正式发布必须用户明确批准**，Agent 不得自行宣布；仓库无 Tag 时首次 Alpha 分发为 `0.1.0-alpha.1` / code 4
+- **VERSION_CODE 永远递增不回退**；一轮分发的三个 ABI APK 共用同一版本名和版本号；产品版本与 Room version 完全独立
+- **每次 Alpha/Beta/Release 分发更新 [CHANGELOG.md](CHANGELOG.md)**（新增/优化/修复/注意事项，中文），只记录真实改动
+- **GitHub Release prerelease 保护**：`vX.Y.Z-alpha.N` / `-beta.N` Tag 自动标记 prerelease 且只构建对应渠道（release.yml 已实现）；正式 Release 用无后缀 Tag
+- **执行递增前**：读 version.properties、查 `git tag -l` 和 CHANGELOG 防回退；构建后报告新旧版本与产物位置，未实际执行的构建/发布不得声称已完成
+- APK 命名 `Badger-<版本名>-<code>-<渠道>-<abi>-<时间>.apk`（build.gradle.kts 已实现），artifact 按 ABI 分割（arm64-v8a、armeabi-v7a、x86_64）
+
 
 ---
 
