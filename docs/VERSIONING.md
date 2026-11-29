@@ -41,16 +41,19 @@
 
 ## 3. 版本信息管理
 
-项目根目录 `version.properties` 为唯一版本信息来源：
+项目根目录 `version.properties` 为唯一版本信息来源（字段含义如下，实际值以文件为准）：
 
 ```properties
-VERSION_NAME=0.1.0
-VERSION_CODE=3
-ALPHA_SEQUENCE=0
-BETA_SEQUENCE=0
+# VERSION_NAME：产品基础版本，如 0.1.0
+# VERSION_CODE：Android 安装升级序号，全局单调递增
+# ALPHA_SEQUENCE / BETA_SEQUENCE：各渠道分发序号
+VERSION_NAME=<基础版本>
+VERSION_CODE=<全局递增整数>
+ALPHA_SEQUENCE=<Alpha 已分发轮数>
+BETA_SEQUENCE=<Beta 已分发轮数>
 ```
 
-Gradle 从该文件读取，不得在多个文件重复硬编码。`VERSION_CODE` 是 Android 安装升级序号，`VERSION_NAME` 是给人看的版本。
+Gradle 从该文件读取，不得在多个文件重复硬编码。Agent 判断版本状态时必须实际读取该文件，不得凭记忆引用历史值。
 
 ## 4. 版本递增规则
 
@@ -124,3 +127,58 @@ Debug 动态版本名已内嵌构建时间与 Git SHA，文件名不再重复拼
 ## 9. 构建渠道与工作流一致性
 
 修改版本管理时检查：`app/build.gradle.kts`、`version.properties`、`.github/workflows/ci.yml`、`.github/workflows/qq-push.yml`、`.github/workflows/release.yml`。CI 不擅自增加版本号；公开 Beta 不误触发正式 Release。
+
+## 10. 数据库版本合并与迁移收敛规则
+
+数据库版本（Room `@Database` 的 `version`，定义于 `data/AppDatabase.kt`，以文件为准）与产品版本完全独立，本节约束其演进与收敛。
+
+### 10.1 基本原则
+
+Badger 处于测试阶段，允许对**尚未分发给外部**的数据库结构进行重构、合并和迁移收敛，避免为纯内部开发版本长期保留不必要的 Migration。真正目标：**只兼容真实存在的历史用户数据，不为从未分发过的实验性数据库结构背负永久债务。** 不得为减少 Migration 数量而刻意合并。
+
+### 10.2 允许合并（Agent 可自动评估并提出）
+
+- 仅在开发者本地使用的数据库版本。
+- 从未分发给朋友或外部测试者的中间版本。
+- 已被后续数据模型完全取代的临时表、字段、索引。
+- 尚未产生必须保留的真实用户数据的实验性结构。
+
+满足条件时可将中间版本收敛为一个最终 Migration。例：v7 → v8 → v9 → v10（v8/v9 仅本地测试）收敛为 v7 → v8（最终结构）。
+
+### 10.3 禁止合并（必须保留迁移）
+
+- 已分发给封闭测试用户的 Alpha 对应的数据库版本。
+- 已分发给公开测试用户的 Beta 对应的数据库版本。
+- 已被真实用户使用并产生需保留数据的版本。
+- **无法确认是否分发、无法确认数据状态的版本——默认保留迁移路径。**
+
+特别注意：**即使没有创建 GitHub Release，只要 APK 已发给朋友，对应数据库版本即视为已对外发布。** 不得仅凭产品版本未正式发布就判断数据库版本可删。
+
+### 10.4 合并前必须执行的检查
+
+1. 检查 Room Schema 历史文件（`app/schemas/`）。
+2. 检查全部 Migration（`AppDatabase.kt` + `AccountDatabaseProvider.kt` 注册链）。
+3. 检查 Git 历史和 CHANGELOG 分发记录。
+4. 确认相关 APK 是否已分发（问用户或查分发记录，查不到即视为已分发）。
+5. 确认是否存在真实用户数据。
+6. 检查被合并版本涉及的表、字段、索引、外键、触发器（含 FTS）。
+7. 检查 JSON 导出、图片文件等外部数据对旧结构的依赖。
+
+### 10.5 合并实施要求
+
+- 不删除含真实数据的历史迁移；所有受支持旧版本必须有到最新结构的升级路径。
+- 字段重命名、表重建、数据转换必须保留原始数据。
+- 验证外键、索引、FTS 和 `sqlite_sequence`（参照 MIGRATION_4_5 的重建+恢复模式）。
+- **不得用 `fallbackToDestructiveMigration` 代替真实迁移；不得清空数据库。**
+- 合并后更新 `app/schemas/` 导出文件（ksp room.schemaLocation 已配置）。
+
+### 10.6 合并后测试要求
+
+- 所有仍受支持的历史版本升级（用 `app/schemas/` 历史文件 + `room-testing` MigrationTestHelper）。
+- 记录数量和关键字段完整性；多账号数据库隔离。
+- FTS 搜索与触发器；外键约束。
+- `PRAGMA integrity_check` 与 `PRAGMA foreign_key_check`。
+
+### 10.7 权限边界
+
+Agent 可自动分析、提出收敛方案并生成修改建议。凡涉及**删除已分发版本的迁移路径、重置数据库版本、清理可能含真实数据的结构**，必须先向用户说明影响并获明确批准后才能动手。默认优先保护用户数据，而不是减少 Migration 文件数量。

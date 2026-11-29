@@ -160,6 +160,16 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 - **执行递增前**：读 version.properties、查 `git tag -l` 和 CHANGELOG 防回退；构建后报告新旧版本与产物位置，未实际执行的构建/发布不得声称已完成
 - APK 命名 `Badger-<版本名>-<code>-<渠道>-<abi>-<时间>.apk`（build.gradle.kts 已实现），artifact 按 ABI 分割（arm64-v8a、armeabi-v7a、x86_64）
 
+### 数据库版本合并（Room 版本 ≠ 产品版本）
+
+Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿凭记忆判断）与产品版本独立管理，演进规则见 [docs/VERSIONING.md 第 10 节](docs/VERSIONING.md)。核心约束：
+
+- **只兼容真实存在的历史用户数据**，不为从未分发过的实验性结构背负永久迁移债务；但也不得为减少 Migration 数量而刻意合并
+- **仅本地使用、从未分发的中间数据库版本可收敛合并**；已发 Alpha/Beta 的版本、无法确认是否已分发的版本（默认视为已分发）**必须永久保留迁移路径**——APK 发给朋友即视为对外发布，与有无 GitHub Release 无关
+- 合并前必须查 `app/schemas/`、迁移链（`AccountDatabaseProvider.kt` 注册）、Git 历史、CHANGELOG，并确认分发范围；查不到记录一律按已分发处理
+- **禁止 `fallbackToDestructiveMigration`、禁止清空数据库**；表重建保留原始数据并验证 FTS/外键/`sqlite_sequence`（参照 MIGRATION_4_5 模式）
+- 删除已分发版本迁移、重置数据库版本，必须先说明影响并获用户明确批准
+
 
 ---
 
