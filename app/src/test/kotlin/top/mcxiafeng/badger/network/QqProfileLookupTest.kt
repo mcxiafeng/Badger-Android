@@ -48,6 +48,31 @@ class QqProfileLookupTest {
     }
 
     @Test
+    fun qmFriendLink_withConditionalJsJump_extractsUinFromTheOriginalPage() = runTest {
+        // qm.qq.com 页面 200 返回且 rawuin 就写在 HTML 里，但 JS 跳转条件不成立时
+        // 解析器不能拿条件分支里的中转页（office.qq.com，常 502）当作提取对象
+        coEvery { HttpUtil.getFinalRedirectUrl(any(), any()) } returns QM_FRIEND_LINK
+        coEvery { HttpUtil.get(QM_FRIEND_LINK) } returns QM_JUMP_PAGE
+
+        val result = LinkResolver.resolve("qq", QM_FRIEND_LINK)
+
+        assertThat(result.value).isEqualTo(QQ)
+        assertThat(result.errorMessage).isNull()
+        coVerify(exactly = 0) { HttpUtil.get(match { it.contains("office.qq.com") }) }
+    }
+
+    @Test
+    fun qmFriendLink_whenRedirectTargetAlsoFails_fallsBackToOriginalPageExtraction() = runTest {
+        coEvery { HttpUtil.getFinalRedirectUrl(any(), any()) } returns null
+        coEvery { HttpUtil.get(QM_FRIEND_LINK) } returns QM_JUMP_PAGE
+
+        val result = LinkResolver.resolve("qq", QM_FRIEND_LINK)
+
+        assertThat(result.value).isEqualTo(QQ)
+        assertThat(result.errorMessage).isNull()
+    }
+
+    @Test
     fun unavailableProfile_retainsAccountAndAvatarWithoutInventingNickname() = runTest {
         val responses = listOf(null, PROFILE_RESPONSE.replace("\"code\": 200", "\"code\": 503"), "{", """{"code":200,"data":{"user_info":null}}""")
         for (response in responses) {
@@ -98,6 +123,17 @@ class QqProfileLookupTest {
     private companion object {
         const val QQ = "123456789"
         const val QQ_LINK = "https://qzone.qq.com/$QQ"
+        const val QM_FRIEND_LINK = "https://qm.qq.com/cgi-bin/qm/qr?k=testkey"
+        val QM_JUMP_PAGE = """
+            <!DOCTYPE html>
+            <html><head><title>正在跳转</title>
+            <script type="text/javascript">
+                var rawuin =  $QQ ;
+                if (location.search.indexOf('from=tim') > -1) {
+                    location.href = 'http://office.qq.com/mobile/jump.html' + location.search;
+                }
+            </script></head></html>
+        """.trimIndent()
         const val PROFILE_URL = "https://xiaoapi.cn/v1/qzone_info.php?qq=$QQ"
         const val FALLBACK_AVATAR = "https://q1.qlogo.cn/g?b=qq&nk=$QQ&s=100"
         val PROFILE_RESPONSE = """

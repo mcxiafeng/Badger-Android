@@ -125,14 +125,20 @@ object LinkResolver {
                 Log.d(TAG, "短链重定向成功: $finalUrl")
                 // 从最终URL检测平台
                 val detectedKey = PlatformIdExtractor.detectFieldKeyFromUrl(finalUrl) ?: fieldKey
-                return resolveKnownPlatformLink(detectedKey, finalUrl, rawLink)
+                resolveKnownPlatformLink(detectedKey, finalUrl, rawLink)
+                    .takeIf { it.value != null || it.displayName != null }
+                    ?.let { return it }
             }
             // 重定向没有跳转（可能需要 GET 请求解析 JS）
             val htmlResult = resolveByGet(rawLink)
             if (htmlResult != null) {
                 Log.d(TAG, "GET 请求解析成功: $htmlResult")
                 val detectedKey = PlatformIdExtractor.detectFieldKeyFromUrl(htmlResult) ?: fieldKey
-                return resolveKnownPlatformLink(detectedKey, htmlResult, rawLink)
+                resolveKnownPlatformLink(detectedKey, htmlResult, rawLink)
+                    .takeIf { it.value != null || it.displayName != null }
+                    ?.let { return it }
+                // 跳转目标页提取不到账号（如 qm.qq.com 的条件 JS 跳转指向中转页），
+                // 落到下方用原始短链页面直接提取
             }
         } catch (e: Exception) {
             Log.w(TAG, "短链解析异常: ${e.message}")

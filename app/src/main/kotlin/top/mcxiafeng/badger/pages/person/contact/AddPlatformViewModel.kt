@@ -16,9 +16,11 @@ import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.repository.AddPlatformsResult
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.domain.ParsePlatformInputUseCase
+import top.mcxiafeng.badger.network.ContactNetworkResolver
 import top.mcxiafeng.badger.network.PlatformIdExtractor
 import top.mcxiafeng.badger.ocr.ADDABLE_PLATFORMS
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
+import top.mcxiafeng.badger.ocr.buildPlatformLink
 import top.mcxiafeng.badger.utils.PinyinUtils
 
 @HiltViewModel
@@ -134,6 +136,82 @@ internal class AddPlatformViewModel @Inject constructor(
         Log.d(TAG, "移除待添加条目")
     }
 
+    /**
+     * 「开始获取」：把粘贴的平台链接联网解析成账号/昵称/头像，替换原候选条目。
+     * 与扫码页同一条解析通道（[ContactNetworkResolver.getResultInfo] → 平台适配器），
+     * 平台差异由适配器和字段注册表决定；类型已由本地识别提供，不让适配器再猜。
+     * 获取成功后按钮回到「保存 N 个平台」统一入库，与手动添加的后续流程一致。
+     */
+    fun fetchLinkProfiles() {
+        val state = _uiState.value
+        if (state.isSaving || state.isFetchingProfiles || !state.needsProfileFetch) return
+        val targets = state.candidates
+            .filter { it.fieldKey != null && it.entry != null && it.message == null &&
+                platformEntryNeedsFetch(it.fieldKey, it.entry) }
+            .mapNotNull { it.entry?.originalLink?.takeIf(String::isNotBlank) } +
+            state.pending.filter { (key, entry) -> platformEntryNeedsFetch(key, entry) }
+                .mapNotNull { it.value.originalLink?.takeIf(String::isNotBlank) }
+        if (targets.isEmpty()) return
+        _uiState.update { it.copy(isFetchingProfiles = true, error = null) }
+        Log.d(TAG, "开始获取平台资料: count=${targets.size}")
+        viewModelScope.launch {
+            val failed = mutableListOf<String>()
+            for (link in targets) {
+                try {
+                    val (fieldKey, base) = findEntryByLink(link) ?: continue
+                    val type = FIELD_DEF_MAP[fieldKey]?.contactType
+                    val network = ContactNetworkResolver.getResultInfo(link, mutableMapOf(), type)
+                    val account = network?.contactMap?.entries
+                        ?.firstOrNull { PlatformIdExtractor.normalizeToKey(it.key) == PlatformIdExtractor.normalizeToKey(fieldKey) }
+                        ?.value?.takeIf(String::isNotBlank)
+                    val resolved = account?.let { account -> base.copy(
+                        value = account,
+                        jumpLink = buildPlatformLink(fieldKey, account),
+                        displayName = base.displayName ?: network?.nickname?.takeIf(String::isNotBlank),
+                        avatarUrl = base.avatarUrl ?: network?.avatarUrl?.takeIf(String::isNotBlank)
+                    ) }
+                    if (resolved != null) {
+                        applyResolvedEntry(link, resolved)
+                        Log.d(TAG, "平台资料获取成功: platform=$fieldKey, hasNickname=${!resolved.displayName.isNullOrBlank()}")
+                    } else {
+                        failed += "无法从链接中提取${FIELD_DEF_MAP[fieldKey]?.displayName ?: "平台"}账号"
+                        Log.d(TAG, "平台资料获取失败: platform=$fieldKey, hasResult=${network != null}")
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.e(TAG, "平台资料获取异常", error)
+                    failed += "网络异常，请检查网络后重试"
+                }
+            }
+            _uiState.update { it.copy(isFetchingProfiles = false, error = failed.joinToString("；").ifBlank { null }) }
+            refreshPlatformList()
+            persistDraft()
+        }
+    }
+
+    /** 按用户粘贴的原始链接定位待获取条目（候选行优先，其次手动条目）。 */
+    private fun findEntryByLink(link: String): Pair<String, PlatformEntry>? {
+        val current = _uiState.value
+        current.candidates.firstOrNull { it.entry?.originalLink == link && it.fieldKey != null }
+            ?.let { return it.fieldKey!! to it.entry!! }
+        val pendingMatch = current.pending.entries.firstOrNull { it.value.originalLink == link }
+        return pendingMatch?.let { it.key to it.value }
+    }
+
+    /** 获取结果按原始链接写回对应候选行或手动条目，不影响其他行。 */
+    private fun applyResolvedEntry(link: String, resolved: PlatformEntry) {
+        _uiState.update { current ->
+            val pendingKey = current.pending.entries.firstOrNull { it.value.originalLink == link }?.key
+            current.copy(
+                candidates = current.candidates.map { candidate ->
+                    if (candidate.entry?.originalLink == link) candidate.copy(entry = resolved) else candidate
+                },
+                pending = if (pendingKey != null) current.pending + (pendingKey to resolved) else current.pending
+            )
+        }
+    }
+
     fun back(): Boolean {
         if (_uiState.value.isSaving) return true
         val step = when (_uiState.value.step) {
@@ -193,9 +271,15 @@ internal class AddPlatformViewModel @Inject constructor(
             return
         }
         val occupied = (existingKeys + state.pending.keys.map(::normalize)).toMutableSet()
+        // 重新解析会重建候选条目；同一原始链接已联网获取过资料时沿用，避免保存前被原始输入覆盖
+        val resolved = state.candidates.filter { it.entry?.value != null }
+            .associateBy({ it.entry!!.originalLink }, { it.entry!! })
         val candidates = parser(state.input).map { result ->
             val duplicate = result.fieldKey?.let { !occupied.add(normalize(it)) } == true
-            PlatformCandidate(result.lineNumber, result.fieldKey, result.entry,
+            val entry = result.entry?.let { parsed ->
+                parsed.originalLink?.let(resolved::get) ?: parsed
+            }
+            PlatformCandidate(result.lineNumber, result.fieldKey, entry,
                 result.error ?: if (duplicate) "该平台已添加或在列表中重复，请修改此行" else null)
         }
         _uiState.update { it.copy(candidates = candidates) }

@@ -39,6 +39,8 @@ enum class LinkSource {
  * @property showInAddDialog 是否在添加对话框中显示
  * @property inputHint 输入框提示文字
  * @property linkSource 链接来源类型
+ * @property deepLinkValuePattern deepLink 占位符期望的账号格式；null 表示任意非链接文本都可拼入。
+ *           账号格式不符时跳过 deepLink 直接走 web 回退，避免无效参数把对方 App 打到默认页。
  */
 data class PlatformFieldDef(
     val fieldKey: String,
@@ -53,6 +55,7 @@ data class PlatformFieldDef(
     val showInAddDialog: Boolean = true,
     val inputHint: String = "",
     val linkSource: LinkSource = LinkSource.AUTO,
+    val deepLinkValuePattern: Regex? = null,
 )
 
 /**
@@ -88,14 +91,16 @@ val PLATFORM_FIELDS = listOf(
         packageName = "com.tencent.mobileqq",
         aliases = listOf("qq"),
         inputHint = "QQ号或加好友链接",
-        linkSource = LinkSource.AUTO),
+        linkSource = LinkSource.AUTO,
+        deepLinkValuePattern = Regex("""\d{5,11}""")),
     PlatformFieldDef("bilibili", "B站", ContactType.Bilibili, R.drawable.ic_bilibili,
         linkTemplate = "https://space.bilibili.com/%s",
         deepLinkTemplate = "bilibili://space/%s",
         packageName = "tv.danmaku.bili",
         aliases = listOf("bilibili", "b站"),
         inputHint = "B站UID或主页链接",
-        linkSource = LinkSource.AUTO),
+        linkSource = LinkSource.AUTO,
+        deepLinkValuePattern = Regex("""\d+""")),
     PlatformFieldDef("xiaohongshu", "小红书", ContactType.Xiaohongshu, R.drawable.ic_xiaohongshu,
         linkTemplate = "https://www.xiaohongshu.com/user/profile/%s",
         packageName = "com.xingin.xhs",
@@ -108,14 +113,16 @@ val PLATFORM_FIELDS = listOf(
         packageName = "com.ss.android.ugc.aweme",
         aliases = listOf("抖音", "douyin"),
         inputHint = "抖音主页链接",
-        linkSource = LinkSource.LINK_ONLY),
+        linkSource = LinkSource.LINK_ONLY,
+        deepLinkValuePattern = Regex("""sec_uid=[A-Za-z0-9_-]+|[A-Za-z0-9_-]{20,}""")),
     PlatformFieldDef("weibo", "微博", ContactType.Weibo, R.drawable.ic_weibo,
         linkTemplate = "https://weibo.com/u/%s",
         deepLinkTemplate = "sinaweibo://userinfo?uid=%s",
         packageName = "com.sina.weibo",
         aliases = listOf("微博", "weibo"),
         inputHint = "微博UID或主页链接",
-        linkSource = LinkSource.AUTO),
+        linkSource = LinkSource.AUTO,
+        deepLinkValuePattern = Regex("""\d+""")),
     PlatformFieldDef("github", "GitHub", ContactType.GitHub, R.drawable.ic_github,
         linkTemplate = "https://github.com/%s",
         packageName = "com.github.android",
@@ -277,11 +284,19 @@ fun buildLaunchAction(fieldKey: String, value: String, jumpLink: String = ""): L
     val clean = value.removePrefix("@")
     val intents = mutableListOf<Intent>()
 
-    // 1. deepLink
-    def.deepLinkTemplate?.replace("%s", clean)?.let { uri ->
-        intents.add(Intent(Intent.ACTION_VIEW, uri.toUri()).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
+    // deepLink 模板以账号/ID 为占位符；空值或整段链接拼进模板会产生无效 URI
+    // （如 QQ 收到空 uin 时打开本人资料卡），此时直接回退 web 链接。
+    val isAccountId = clean.isNotBlank() && !clean.startsWith("http://") && !clean.startsWith("https://")
+    // 注册表声明了格式（如 QQ 的 5-11 位数字）而账号不符时，同样不能拼 deepLink，
+    // 否则无效参数会把对方 App 打到默认页。
+    val deepLinkReady = isAccountId && def.deepLinkValuePattern?.matches(clean) != false
+    if (deepLinkReady) {
+        // 1. deepLink
+        def.deepLinkTemplate?.replace("%s", clean)?.let { uri ->
+            intents.add(Intent(Intent.ACTION_VIEW, uri.toUri()).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
     }
 
     // 2. setPackage + web 链接
@@ -290,7 +305,7 @@ fun buildLaunchAction(fieldKey: String, value: String, jumpLink: String = ""): L
             jumpLink.replace(Regex("/@([^/]+)"), "/$1")
         clean.startsWith("http://") || clean.startsWith("https://") ->
             clean.replace(Regex("/@([^/]+)"), "/$1")
-        clean.isNotBlank() -> {
+        isAccountId -> {
             val link = def.linkTemplate?.replace("%s", clean) ?: clean
             if (link.startsWith("http")) link.replace(Regex("/@([^/]+)"), "/$1") else null
         }

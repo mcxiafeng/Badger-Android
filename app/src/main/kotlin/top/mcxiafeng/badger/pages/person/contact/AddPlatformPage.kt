@@ -67,8 +67,11 @@ fun AddPlatformPage(contactId: Long, onBack: () -> Unit, onSaved: () -> Unit = o
         viewModel::updateQuery, viewModel::selectPlatform, viewModel::removePending,
         viewModel::updateAccount, viewModel::updateAuxiliary, viewModel::updateDisplayName,
         viewModel::updateCustomName, onSubmit = {
-            if (state.step == AddPlatformStep.FORM) viewModel.addManualEntry()
-            else viewModel.save()
+            when {
+                state.step == AddPlatformStep.FORM -> viewModel.addManualEntry()
+                state.needsProfileFetch -> viewModel.fetchLinkProfiles()
+                else -> viewModel.save()
+            }
         })
     if (showDiscard) {
         WindowDialog(show = true, title = "放弃添加？", summary = "当前输入尚未保存",
@@ -155,12 +158,15 @@ private fun AddPlatformSubmitButton(state: AddPlatformUiState, onSubmit: () -> U
         (state.selectedKey.isNotBlank() || state.customName.isNotBlank()) &&
             (state.account.isNotBlank() || state.auxiliaryAccount.isNotBlank())
     } else state.additions.isNotEmpty() && state.candidates.none { it.message != null }
-    Button(onClick = onSubmit, enabled = canSubmit && !state.isLoading && !state.isSaving && !state.isSaved,
+    Button(onClick = onSubmit, enabled = canSubmit && !state.isLoading && !state.isSaving &&
+        !state.isFetchingProfiles && !state.isSaved,
         modifier = modifier.fillMaxWidth().heightIn(min = BadgerSize.minimumTouchTarget),
         colors = ButtonDefaults.buttonColorsPrimary()) {
         Text(when {
+            state.isFetchingProfiles -> "正在获取…"
             state.isSaving -> "正在保存…"
             isForm -> "添加到列表"
+            !isForm && state.needsProfileFetch -> "开始获取"
             state.error != null && state.additions.isNotEmpty() -> "重试保存"
             state.additions.isNotEmpty() -> "保存 ${state.additions.size} 个平台"
             else -> "保存"

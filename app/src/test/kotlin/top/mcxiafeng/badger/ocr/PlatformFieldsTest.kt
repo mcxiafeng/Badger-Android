@@ -59,6 +59,63 @@ class PlatformFieldsTest {
     }
 
     @Test
+    fun buildLaunchAction_qq_emptyValueSkipsDeepLinkAndFallsBackToWeb() {
+        // 粘贴 QQ 链接且未提取出 QQ 号的历史数据：空 uin 的 mqq deepLink 会让 QQ 打开本人资料卡
+        val action = buildLaunchAction("qq", "", "https://tool.gljlw.com/qq/?qq=123456")
+        val intents = action as LaunchAction.Intents
+        assertThat(intents.intents.map { it.data.toString() })
+            .containsExactly("https://tool.gljlw.com/qq/?qq=123456",
+                "https://tool.gljlw.com/qq/?qq=123456")
+    }
+
+    @Test
+    fun buildLaunchAction_qq_urlValueSkipsDeepLinkAndFallsBackToJumpLink() {
+        val action = buildLaunchAction("qq", "https://qm.qq.com/q/abc", "")
+        val intents = action as LaunchAction.Intents
+        assertThat(intents.intents.map { it.data.toString() }).doesNotContain("mqq://")
+    }
+
+    @Test
+    fun buildLaunchAction_qq_accountValueKeepsDeepLink() {
+        val action = buildLaunchAction("qq", "123456", "")
+        val intents = action as LaunchAction.Intents
+        assertThat(intents.intents.first().data.toString()).startsWith("mqq://card/show_pslcard")
+    }
+
+    @Test
+    fun buildLaunchAction_qq_nonNumericAccountSkipsDeepLinkAndUsesWebFallback() {
+        // 手动添加时输入了非数字：无效 uin 会把 QQ 打到本人资料卡，必须回退 web
+        val action = buildLaunchAction("qq", "abc", "")
+        val intents = action as LaunchAction.Intents
+        assertThat(intents.intents.map { it.data.toString() }).doesNotContain("mqq://")
+        assertThat(intents.intents).isNotEmpty()
+    }
+
+    @Test
+    fun buildLaunchAction_bilibili_usernameInsteadOfUidSkipsDeepLink() {
+        val action = buildLaunchAction("bilibili", "octocat", "")
+        val intents = action as LaunchAction.Intents
+        assertThat(intents.intents.map { it.data.toString() }).doesNotContain("bilibili://")
+        assertThat(intents.intents.map { it.data.toString() })
+            .contains("https://space.bilibili.com/octocat")
+    }
+
+    @Test
+    fun buildLaunchAction_weibo_uidKeepsDeepLinkButUsernameSkipsIt() {
+        val uidAction = buildLaunchAction("weibo", "12345", "") as LaunchAction.Intents
+        assertThat(uidAction.intents.first().data.toString()).isEqualTo("sinaweibo://userinfo?uid=12345")
+
+        val nameAction = buildLaunchAction("weibo", "someone", "") as LaunchAction.Intents
+        assertThat(nameAction.intents.map { it.data.toString() }).doesNotContain("sinaweibo://")
+    }
+
+    @Test
+    fun buildLaunchAction_telegramHandleHasNoPatternSoAnyTextKeepsDeepLink() {
+        val action = buildLaunchAction("telegram", "someuser", "") as LaunchAction.Intents
+        assertThat(action.intents.first().data.toString()).isEqualTo("tg://resolve?domain=someuser")
+    }
+
+    @Test
     fun buildLaunchAction_email_returnsCopyAndOpen() {
         val action = buildLaunchAction("email", "test@example.com")
         assertThat(action).isInstanceOf(LaunchAction.CopyAndOpen::class.java)

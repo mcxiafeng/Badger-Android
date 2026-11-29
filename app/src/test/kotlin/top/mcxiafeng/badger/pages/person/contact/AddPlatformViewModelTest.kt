@@ -27,6 +27,9 @@ import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.repository.AddPlatformsResult
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.domain.ParsePlatformInputUseCase
+import top.mcxiafeng.badger.network.ContactNetworkResolver
+import top.mcxiafeng.badger.network.ContactType
+import top.mcxiafeng.badger.network.NetworkResolveResult
 import top.mcxiafeng.badger.testutil.MainDispatcherRule
 import top.mcxiafeng.badger.utils.PinyinUtils
 
@@ -212,6 +215,77 @@ class AddPlatformViewModelTest {
         assertThat(viewModel.back()).isTrue()
         assertThat(viewModel.uiState.value.input).isEqualTo("QQ:123456")
         assertThat(viewModel.back()).isFalse()
+    }
+
+    @Test
+    fun linkInputRequiresFetchThenSaveReplacesTheEntry() = runTest {
+        load()
+        viewModel.updateInput("https://qm.qq.com/q/abc123\nhttps://space.bilibili.com/42")
+        assertThat(viewModel.uiState.value.needsProfileFetch).isTrue()
+
+        mockkObject(ContactNetworkResolver)
+        coEvery { ContactNetworkResolver.getResultInfo("https://qm.qq.com/q/abc123", any(), ContactType.QQ) } returns NetworkResolveResult(
+            nickname = "对方昵称", description = "", avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=123456&s=100",
+            contactMap = mutableMapOf("qq" to "123456"), type = ContactType.QQ
+        )
+        coEvery { ContactNetworkResolver.getResultInfo("https://space.bilibili.com/42", any(), ContactType.Bilibili) } returns NetworkResolveResult(
+            nickname = "", description = "", avatarUrl = "",
+            contactMap = mutableMapOf("bilibili" to "42"), type = ContactType.Bilibili
+        )
+        viewModel.fetchLinkProfiles()
+        advanceUntilIdle()
+        unmockkObject(ContactNetworkResolver)
+
+        val state = viewModel.uiState.value
+        assertThat(state.needsProfileFetch).isFalse()
+        assertThat(state.isFetchingProfiles).isFalse()
+        assertThat(state.candidates.map { it.entry?.value }).containsExactly("123456", "42").inOrder()
+        assertThat(state.candidates.first().entry?.displayName).isEqualTo("对方昵称")
+        assertThat(state.candidates.first().entry?.jumpLink).isEqualTo("https://tool.gljlw.com/qq/?qq=123456")
+
+        viewModel.save()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repository.addContactPlatforms(CONTACT_ID, match {
+            it.keys == setOf("qq", "bilibili") && it["qq"]?.value == "123456" &&
+                it["qq"]?.jumpLink == "https://tool.gljlw.com/qq/?qq=123456"
+        }) }
+    }
+
+    @Test
+    fun failedFetchShowsTheReasonAndKeepsTheDraftFetchable() = runTest {
+        load()
+        viewModel.updateInput("https://qm.qq.com/q/abc123")
+
+        mockkObject(ContactNetworkResolver)
+        coEvery { ContactNetworkResolver.getResultInfo(any(), any(), any()) } returns null
+        viewModel.fetchLinkProfiles()
+        advanceUntilIdle()
+        unmockkObject(ContactNetworkResolver)
+
+        val state = viewModel.uiState.value
+        assertThat(state.isFetchingProfiles).isFalse()
+        assertThat(state.needsProfileFetch).isTrue()
+        assertThat(state.error).contains("无法从链接中提取QQ账号")
+        assertThat(state.additions.keys).containsExactly("qq")
+    }
+
+    @Test
+    fun plainAccountInputNeverRequiresFetch() = runTest {
+        load()
+        viewModel.updateInput("QQ:123456\nB站:42")
+        assertThat(viewModel.uiState.value.needsProfileFetch).isFalse()
+        viewModel.save()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repository.addContactPlatforms(CONTACT_ID, match {
+            it["qq"]?.value == "123456" && it["bilibili"]?.value == "42"
+        }) }
+    }
+
+    @Test
+    fun noLinkTemplatePlatformsLikeWechatSaveDirectlyWithoutFetch() = runTest {
+        load()
+        viewModel.updateInput("https://u.wechat.com/abc")
+        assertThat(viewModel.uiState.value.needsProfileFetch).isFalse()
     }
 
     private suspend fun TestScope.load() {
