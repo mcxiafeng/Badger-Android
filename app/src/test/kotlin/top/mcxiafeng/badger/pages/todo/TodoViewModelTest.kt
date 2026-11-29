@@ -5,7 +5,9 @@ import androidx.lifecycle.ViewModelStore
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.Runs
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,6 +53,7 @@ class TodoViewModelTest {
         every { repository.items } returns items
         every { repository.types } returns MutableStateFlow(TodoType.presets)
         every { repository.sort } returns sort
+        every { repository.bindReactive(any()) } just Runs
         coEvery { repository.load() } returns Unit
         every { contacts.getAllContacts() } returns flowOf(listOf(Contact(id = 1, name = "甲")))
     }

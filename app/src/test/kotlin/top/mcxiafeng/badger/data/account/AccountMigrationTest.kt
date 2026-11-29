@@ -131,7 +131,7 @@ class AccountMigrationTest {
     companion object {
         private const val CONTACT_ID = 42L
         private const val PREVIOUS_VERSION = 5
-        private const val CURRENT_VERSION = 6
+        private const val CURRENT_VERSION = 7
         private const val UNSUPPORTED_VERSION = 99
     }
 }

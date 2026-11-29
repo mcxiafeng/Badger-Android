@@ -24,6 +24,8 @@ import top.mcxiafeng.badger.data.ContactTagCrossRef
 import top.mcxiafeng.badger.data.CustomField
 import top.mcxiafeng.badger.data.ScanResult
 import top.mcxiafeng.badger.data.Tag
+import top.mcxiafeng.badger.data.TodoEntity
+import top.mcxiafeng.badger.data.TodoTypeEntity
 import top.mcxiafeng.badger.data.UserProfile
 import top.mcxiafeng.badger.network.sync.SyncJson
 import top.mcxiafeng.badger.network.sync.SyncRoot
@@ -100,6 +102,41 @@ class WorkspaceCodecTest {
         }
         assertThat(source.contactDao().getContactById(1)?.note).isEqualTo("本地导入备注")
         assertThat(source.syncStateDao().getAll().count { it.key.startsWith("conflict/") }).isEqualTo(1)
+    }
+
+    @Test fun todoRootsRoundTripWithContactLinksAndType() = runBlocking<Unit> {
+        seedFull(source)
+        source.todoDao().upsertType(TodoTypeEntity(id = "type-custom-1", name = "学习", color = 0xFF9362C8L, createTime = 5))
+        source.todoDao().upsert(TodoEntity(
+            id = "todo-1", title = "跟进", note = "备注", date = "2026-12-25", place = "图书馆", time = "14:30",
+            completed = false, createdAt = 100L, reminderDaysBefore = 2, reminderTime = "09:00",
+            typeId = "type-custom-1", updatedAt = 200L, contactIds = "[1,-1]"))
+        source.todoDao().upsert(TodoEntity(
+            id = "todo-2", title = "只读", note = "", date = "", place = "", time = "",
+            completed = true, createdAt = 300L, reminderDaysBefore = null, reminderTime = null,
+            typeId = "", updatedAt = null, contactIds = "[]"))
+        val before = capture(source)
+        assertThat(before.keys.map { it.substringBefore('/') }).contains("todo")
+        target.withTransaction {
+            val ledger = SyncLedger.load(target)
+            WorkspaceApplier(ledger).bindExisting(before.values.toList())
+            WorkspaceApplier(ledger).apply(before.values.toList())
+            before.values.forEach { ledger.shadow(it.copy(version = "1")) }
+        }
+        val after = capture(target)
+        assertThat(after.mapValues { it.value.value }).isEqualTo(before.mapValues { it.value.value })
+        val sql = target.openHelper.writableDatabase
+        val typeRow = sql.rows("todo_types").single()
+        assertThat(typeRow.str("name")).isEqualTo("学习")
+        val linked = sql.rows("todos").first { it.str("title") == "跟进" }
+        // contactIds 经 codec 规范化排序后往返，只校验集合语义而非顺序
+        assertThat(linked.str("contactIds")!!.trim('[', ']').split(",").map { it.toLong() }.sorted())
+            .isEqualTo(listOf(-1L, 1L))
+        // 目标端 typeId 映射到本机重新分配的类型 id，与 todo_types 行保持一致
+        assertThat(linked.str("typeId")).isEqualTo(typeRow.str("id"))
+        val bare = sql.rows("todos").first { it.str("title") == "只读" }
+        assertThat(bare.str("contactIds")).isEqualTo("[]")
+        assertThat(bare.str("typeId")).isEmpty()
     }
 
     @Test fun deleteEditConflictKeepsContactAndContainerRelationships() = runBlocking<Unit> {

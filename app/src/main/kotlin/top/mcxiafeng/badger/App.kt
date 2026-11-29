@@ -630,7 +630,8 @@ private fun MainTabContent(
         MainTab.TODOS -> TodoRoute(onEdit = {
             Log.d("AppTester", "打开待办编辑页；new=${it.isEmpty()}")
             navController.pushUnique(Route.TodoEditor(it))
-        }, onManageTypes = { navController.pushUnique(Route.TodoTypes) }, isActive = pagerState.currentPage == page)
+        }, onManageTypes = { navController.pushUnique(Route.TodoTypes) }, isActive = pagerState.currentPage == page,
+            accountSync = accountSync)
         MainTab.MY_PAGE -> MyRoute(
             onSettings = { navController.pushUnique(Route.Settings) },
             onAccount = { navController.pushUnique(Route.Accounts()) },

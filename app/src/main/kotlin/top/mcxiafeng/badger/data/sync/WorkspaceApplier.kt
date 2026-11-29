@@ -6,6 +6,7 @@ import top.mcxiafeng.badger.data.MY_CONTACT_ID
 import top.mcxiafeng.badger.network.sync.SyncJson
 import top.mcxiafeng.badger.network.sync.SyncRoot
 import top.mcxiafeng.badger.utils.PinyinUtils
+import java.util.UUID
 
 /** Applies only verified roots, inside the same Room transaction as their shadows. */
 internal class WorkspaceApplier(private val ledger: SyncLedger) {
@@ -46,9 +47,19 @@ internal class WorkspaceApplier(private val ledger: SyncLedger) {
             "person", "selfCard" -> contact(root)
             "collection" -> collection(root)
             "tag" -> tag(root)
+            "todoType" -> todoType(root)
+            "todo" -> todo(root)
         }
         for (root in roots.filter { it.deleted }.sortedByDescending { ORDER.indexOf(it.kind) }) remove(root)
         if (roots.isNotEmpty()) Log.d(TAG, "已应用远端业务变更 roots=${roots.size}")
+    }
+
+    /** 字符串主键表（todos/todo_types）的本地标识：沿用既有映射或分配业务 UUID。 */
+    private suspend fun localStringId(root: SyncRoot): String {
+        ledger.local(root.kind, root.id)?.let { return it.substringAfterLast('/') }
+        val local = UUID.randomUUID().toString()
+        ledger.bind(root.kind, local, root.id)
+        return local
     }
 
     private suspend fun localId(root: SyncRoot): Long {
@@ -216,6 +227,34 @@ internal class WorkspaceApplier(private val ledger: SyncLedger) {
         return id
     }
 
+    private suspend fun todoType(root: SyncRoot) {
+        val value = requireNotNull(root.value)
+        val local = localStringId(root)
+        sql.upsert("todo_types", local, SyncJson.obj("name" to requireNotNull(value.str("name")),
+            "color" to (value["color"]?.takeUnless { it.isJsonNull }?.asLong?.and(COLOR_MASK) ?: DEFAULT_TYPE_COLOR),
+            "createTime" to value.num("createTime")))
+    }
+
+    private suspend fun todo(root: SyncRoot) {
+        val value = requireNotNull(root.value)
+        val local = localStringId(root)
+        val typeRemote = value.str("typeId")
+        val typeLocal = typeRemote?.let { ledger.local("todoType", it) }
+        val contacts = SyncJson.array(value, "contactIds").mapNotNull { remote ->
+            (ledger.local("person", remote.asString) ?: ledger.local("selfCard", remote.asString))?.toLongOrNull()
+        }
+        val reminder = value["reminder"]?.takeUnless { it.isJsonNull }?.asJsonObject
+        sql.upsert("todos", local, SyncJson.obj("title" to requireNotNull(value.str("title")),
+            "note" to (value.str("note") ?: ""), "date" to (value.str("date") ?: ""),
+            "place" to (value.str("place") ?: ""), "time" to (value.str("time") ?: ""),
+            "completed" to value.flag("completed"), "createdAt" to value.num("createdAt"),
+            "reminderDaysBefore" to reminder?.get("daysBefore")?.takeUnless { it.isJsonNull }?.asLong,
+            "reminderTime" to reminder?.str("time"),
+            "typeId" to (typeLocal?.substringAfterLast('/') ?: ""),
+            "updatedAt" to value["updatedAt"]?.takeUnless { it.isJsonNull }?.asLong,
+            "contactIds" to SyncJson.encode(SyncJson.element(contacts))))
+    }
+
     private fun personId(remote: String): Long = (ledger.local("person", remote) ?: ledger.local("selfCard", remote))
         ?.toLong() ?: error("远端成员缺少对应联系人")
 
@@ -223,7 +262,7 @@ internal class WorkspaceApplier(private val ledger: SyncLedger) {
         if (root.kind !in ORDER) return
         val key = ledger.local(root.kind, root.id) ?: return
         require(root.kind != "selfCard") { "不能删除我的名片" }
-        val local = key.substringAfterLast('/').toLong()
+        val local: Any = if (root.kind in STRING_ID_KINDS) key.substringAfterLast('/') else key.substringAfterLast('/').toLong()
         sql.execSQL("DELETE FROM ${table(root.kind, key)} WHERE id = ?", arrayOf(local))
     }
 
@@ -232,12 +271,18 @@ internal class WorkspaceApplier(private val ledger: SyncLedger) {
         "person", "selfCard" -> "contacts"
         "collection" -> "card_collections"
         "tag" -> "tags"
+        "todo" -> "todos"
+        "todoType" -> "todo_types"
         else -> error("不支持的业务资料类型")
     }
 
     companion object {
         private const val TAG = "WorkspaceApplierTester"
         private const val DEFAULT_TAG_COLOR = 0xFF1976D2L
-        private val ORDER = listOf("fieldDefinition", "person", "selfCard", "collection", "tag")
+        private const val DEFAULT_TYPE_COLOR = 0xFF9362C8L
+        private const val COLOR_MASK = 0xFFFFFFFFL
+        private val ORDER = listOf("fieldDefinition", "person", "selfCard", "collection", "tag", "todoType", "todo")
+        /** 主键为业务字符串（UUID）而非自增 Long 的资料类型。 */
+        private val STRING_ID_KINDS = setOf("todo", "todoType")
     }
 }

@@ -52,6 +52,7 @@ class TodoEditorSaveTest {
     private lateinit var directory: File
     private lateinit var context: Context
     private lateinit var repository: LocalTodoRepository
+    private lateinit var repositoryDb: top.mcxiafeng.badger.data.AppDatabase
     private lateinit var viewModel: TodoViewModel
     private var closed = false
     private var closes = 0
@@ -64,12 +65,16 @@ class TodoEditorSaveTest {
         context = object : ContextWrapper(base) { override fun getFilesDir(): File = directory }
         every { dao.getAllContacts() } returns flowOf(emptyList())
         every { contacts.getAllContacts() } returns flowOf(emptyList())
-        repository = LocalTodoRepository(context, dao)
+        repositoryDb = androidx.room.Room.inMemoryDatabaseBuilder(context, top.mcxiafeng.badger.data.AppDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val fixed = top.mcxiafeng.badger.data.account.AccountContext(context, top.mcxiafeng.badger.data.account.AccountScope.local("editor-test"))
+        repository = LocalTodoRepository(fixed, repositoryDb.todoDao(), dao)
     }
 
     @After
     fun tearDown() {
         viewModels.clear()
+        if (::repositoryDb.isInitialized) repositoryDb.close()
         directory.deleteRecursively()
     }
 
@@ -140,7 +145,11 @@ class TodoEditorSaveTest {
                 }
             }
         }
-        compose.waitUntil { viewModel.uiState.value.loaded }
+        compose.waitUntil(timeoutMillis = SAVE_TIMEOUT_MS) {
+            // Real file/Room IO resumes its callback on Robolectric's paused main looper.
+            ShadowLooper.idleMainLooper()
+            viewModel.uiState.value.loaded
+        }
         compose.waitForIdle()
     }
 
@@ -168,6 +177,6 @@ class TodoEditorSaveTest {
     }
 
     private fun reload(): List<LocalTodo> = runBlocking {
-        LocalTodoRepository(context, dao).also { it.load() }.items.value
+        LocalTodoRepository(top.mcxiafeng.badger.data.account.AccountContext(context, top.mcxiafeng.badger.data.account.AccountScope.local("editor-test")), repositoryDb.todoDao(), dao).also { it.load() }.items.value
     }
 }

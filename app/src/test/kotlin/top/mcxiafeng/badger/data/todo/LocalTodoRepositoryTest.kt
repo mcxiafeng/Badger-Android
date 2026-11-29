@@ -3,6 +3,7 @@ package top.mcxiafeng.badger.data.todo
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.room.Room
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
 import io.mockk.every
@@ -38,6 +39,8 @@ class LocalTodoRepositoryTest {
     private lateinit var context: Context
     private lateinit var directory: File
     private lateinit var file: File
+    private lateinit var db: top.mcxiafeng.badger.data.AppDatabase
+    private lateinit var todoDao: top.mcxiafeng.badger.data.TodoDao
     private val contacts = MutableStateFlow(listOf(Contact(id = 1, name = "甲"), Contact(id = 2, name = "乙")))
     private val dao = mockk<ContactDao>()
 
@@ -46,19 +49,30 @@ class LocalTodoRepositoryTest {
         directory = File(base.cacheDir, "todo-${UUID.randomUUID()}").apply { mkdirs() }
         context = object : ContextWrapper(base) { override fun getFilesDir(): File = directory }
         file = File(directory, TodoFileStore.FILE_NAME)
+        db = Room.inMemoryDatabaseBuilder(context, top.mcxiafeng.badger.data.AppDatabase::class.java)
+            .allowMainThreadQueries().build()
+        todoDao = db.todoDao()
         every { dao.getAllContacts() } returns contacts
     }
 
-    @After fun tearDown() { directory.deleteRecursively() }
+    @After fun tearDown() { db.close(); directory.deleteRecursively() }
+
+    private fun repository(scoped: Context = context, database: String? = null): LocalTodoRepository {
+        val fixed = if (top.mcxiafeng.badger.data.account.AccountContext.find(scoped) != null) scoped
+        else top.mcxiafeng.badger.data.account.AccountContext(scoped, AccountScope.local("repo-test"))
+        val dao = if (database == null) todoDao else Room.inMemoryDatabaseBuilder(
+            context, top.mcxiafeng.badger.data.AppDatabase::class.java).allowMainThreadQueries().build().todoDao()
+        return LocalTodoRepository(fixed, dao, this.dao)
+    }
 
     @Test fun completeCrudRetainsAllFieldsAndOtherRecordsAfterReload() = runTest {
-        val repo = LocalTodoRepository(context, dao)
+        val repo = repository()
         val first = LocalTodo(title = " 跟进 ", note = "带资料", date = "2026-12-25", place = "图书馆",
             contactIds = listOf(1, 2, 1, -1, 999))
         val second = LocalTodo(title = "第二条")
         repo.save(first)
         repo.save(second)
-        val reloaded = LocalTodoRepository(context, dao)
+        val reloaded = repository()
         reloaded.load()
         val original = reloaded.items.value.first { it.id == first.id }
         assertEquals(listOf(1L, 2L), original.contactIds)
@@ -77,37 +91,36 @@ class LocalTodoRepositoryTest {
     }
 
     @Test fun batchDeletionPreservesOtherTasksAndAssociationsAfterReload() = runTest {
-        val repo = LocalTodoRepository(context, dao)
+        val repo = repository()
         repo.save(LocalTodo(id = "pending", title = "待删除未完成", contactIds = listOf(1)))
         repo.save(LocalTodo(id = "completed", title = "待删除已完成", completed = true, contactIds = listOf(2)))
         repo.save(LocalTodo(id = "keep", title = "保留", note = "原备注", contactIds = listOf(1, 2)))
         val original = repo.items.value.single { it.id == "keep" }
         val beforeContacts = contacts.value
         repo.deleteAll(setOf("pending", "completed", "already-gone"))
-        val reloaded = LocalTodoRepository(context, dao)
+        val reloaded = repository()
         reloaded.load()
         assertEquals(listOf(original), reloaded.items.value)
         assertEquals(beforeContacts, contacts.value)
     }
 
-    @Test fun batchDeletionWithCorruptStorageDoesNotPublishPartialSuccess() = runTest {
-        val repo = LocalTodoRepository(context, dao)
+    @Test fun batchDeletionWithClosedStorageDoesNotPublishPartialSuccess() = runTest {
+        val repo = repository()
         repo.save(LocalTodo(id = "a", title = "甲"))
         repo.save(LocalTodo(id = "b", title = "乙"))
         val previous = repo.items.value
-        file.writeText("{broken")
+        db.close()
         try {
             repo.deleteAll(setOf("a", "b"))
-            fail("Expected invalid file failure")
-        } catch (expected: JsonParseException) {
+            fail("Expected storage failure")
+        } catch (expected: Exception) {
             assertEquals(previous, repo.items.value)
-            assertEquals("{broken", file.readText())
         }
     }
 
     @Test fun concurrentWritersAndTogglesDoNotLoseUpdates() = runTest {
-        val first = LocalTodoRepository(context, dao)
-        val second = LocalTodoRepository(context, dao)
+        val first = repository()
+        val second = repository()
         (1..CONCURRENT_RECORDS).map { index -> async {
             val repo = if (index % 2 == 0) first else second
             repo.save(LocalTodo(id = "task-$index", title = "待办$index"))
@@ -120,7 +133,7 @@ class LocalTodoRepositoryTest {
     }
 
     @Test fun staleEditorsCannotOverwriteCompletionOrResurrectDeletedTasks() = runTest {
-        val repo = LocalTodoRepository(context, dao)
+        val repo = repository()
         repo.save(LocalTodo(title = "跟进"))
         val original = repo.items.value.single()
         repo.toggle(original.id)
@@ -132,89 +145,57 @@ class LocalTodoRepositoryTest {
     }
 
     @Test fun deletedContactsAreRemovedPersistentlyAndCannotBeRestoredByAnOpenEditor() = runTest {
-        val repo = LocalTodoRepository(context, dao)
+        val repo = repository()
         repo.save(LocalTodo(title = "跟进", contactIds = listOf(1, 2)))
         val original = repo.items.value.single()
         contacts.value = contacts.value.filterNot { it.id == 1L }
         repo.load()
         assertEquals(listOf(2L), repo.items.value.single().contactIds)
         repo.save(original.copy(note = "保留编辑"), original)
-        LocalTodoRepository(context, dao).load()
+        repository().load()
         assertEquals(listOf(2L), repo.items.value.single().contactIds)
         assertEquals("保留编辑", repo.items.value.single().note)
-        assertFalse(file.readText().contains("\"contactIds\":[1"))
+        assertFalse(todoDao.getAll().single().contactIds.contains("1"))
     }
 
-    @Test fun fixedAccountContextsKeepTasksAndInFlightWritesInTheirOriginalSpace() = runTest {
+    @Test fun fixedAccountContextsKeepTasksInTheirOriginalSpace() = runTest {
         val local = AccountContext(context, AccountScope.local("todo-test"))
         val a = AccountContext(context, AccountScope.remote("server", "a", "epoch", "甲", "https://example.test"))
         val nextEpoch = AccountContext(context, AccountScope.remote("server", "a", "next", "甲", "https://example.test"))
-        val oldRepo = LocalTodoRepository(local, dao)
+        val oldRepo = repository(local, "db-local")
         oldRepo.save(LocalTodo(id = "same-id", title = "本地"))
-        val remote = LocalTodoRepository(a, dao)
+        val remote = repository(a, "db-a")
         remote.save(LocalTodo(id = "same-id", title = "账号甲"))
         oldRepo.save(LocalTodo(title = "切换后旧操作"))
-        val newGeneration = LocalTodoRepository(nextEpoch, dao)
+        val newGeneration = repository(nextEpoch, "db-next")
         newGeneration.load()
         assertTrue(newGeneration.items.value.isEmpty())
         assertEquals(2, oldRepo.items.value.size)
         assertEquals("账号甲", remote.items.value.single().title)
-        assertTrue(File(local.filesDir, TodoFileStore.FILE_NAME).exists())
-        assertTrue(File(a.filesDir, TodoFileStore.FILE_NAME).exists())
     }
 
-    @Test fun malformedFilesArePreservedAndNeverPublishedAsEmptySuccess() = runTest {
-        val repo = LocalTodoRepository(context, dao)
-        repo.save(LocalTodo(title = "已存在"))
-        val previous = repo.items.value
-        val invalidFiles = listOf("{broken", """[{"id":"x","title":"标题","date":"bad-date"}]""",
-            """[{"id":"same","title":"一"},{"id":"same","title":"二"}]""")
-        invalidFiles.forEach { malformed ->
-            file.writeText(malformed)
-            try {
-                repo.save(LocalTodo(title = "不可覆盖"))
-                fail("Expected invalid file failure")
-            } catch (expected: Exception) {
-                assertEquals(malformed, file.readText())
-                assertEquals(previous, repo.items.value)
-            }
-        }
-    }
-
-    @Test fun writeFailureDoesNotPublishAnUnstoredTask() = runTest {
-        val blocked = File(directory, "blocked").apply { writeText("keep") }
-        val brokenContext = object : ContextWrapper(context) { override fun getFilesDir(): File = blocked }
-        val repo = LocalTodoRepository(brokenContext, dao)
-        try {
-            repo.save(LocalTodo(title = "保存失败"))
-            fail("Expected file write failure")
-        } catch (expected: IOException) {
-            assertTrue(repo.items.value.isEmpty())
-            assertEquals("keep", blocked.readText())
-        }
-    }
-
-    @Test fun legacyMinimalArraysAndAssociationGenerationRemainReadable() = runTest {
-        file.writeText("""[{"id":"legacy","title":"旧待办"}]""")
-        val repo = LocalTodoRepository(context, dao)
+    @Test fun legacyFileImportsOnceAndThenFollowsRoom() = runTest {
+        file.writeText("""[{"id":"legacy","title":"旧待办","createdAt":10}]""")
+        val repo = repository()
         repo.load()
-        assertEquals("", repo.items.value.single().date)
-        File(directory, TodoFileStore.GENERATION_FILE).writeText("current")
-        file.writeText("""[{"id":"legacy","title":"旧待办","contactIds":[1],"associationGeneration":"old"}]""")
-        repo.load()
-        assertTrue(repo.items.value.single().contactIds.isEmpty())
-        repo.save(LocalTodo(title = "新关联", contactIds = listOf(2)))
-        assertEquals(listOf(2L), repo.items.value.last().contactIds)
+        assertEquals("旧待办", repo.items.value.single().title)
+        // Room 随后为准：文件再次修改不影响已导入数据，导入标记阻止重复导入。
+        file.writeText("""[{"id":"legacy","title":"文件改动"}]""")
+        val fresh = repository()
+        fresh.load()
+        assertEquals("旧待办", fresh.items.value.single().title)
+        fresh.save(LocalTodo(id = "legacy", title = "改自界面"), fresh.items.value.single())
+        assertEquals("改自界面", repository().also { it.load() }.items.value.single().title)
     }
 
     @Test fun extendedFieldsSurviveReloadAndDeletedTypesBecomeUnassigned() = runTest {
-        val repo = LocalTodoRepository(context, dao)
+        val repo = repository()
         val type = TodoType.custom("返图", TodoType.presets.first().color)
         repo.saveType(type)
         val item = LocalTodo(title = "选片", date = "2026-12-25", time = "14:30",
             reminder = TodoReminder(2, "09:00"), typeId = type.id)
         repo.save(item)
-        val reloaded = LocalTodoRepository(context, dao)
+        val reloaded = repository()
         reloaded.load()
         assertEquals(item, reloaded.items.value.single())
         assertEquals(type, reloaded.types.value.last())
@@ -231,7 +212,7 @@ class LocalTodoRepositoryTest {
     }
 
     @Test fun deletingSeveralTypesIsOneWriteAndRejectsAStaleCopy() = runTest {
-        val repo = LocalTodoRepository(context, dao)
+        val repo = repository()
         val first = TodoType.custom("返图", TodoType.presets.first().color)
         val second = TodoType.custom("活动", TodoType.presets[1].color)
         val third = TodoType.custom("选片", TodoType.presets[2].color)
@@ -244,13 +225,13 @@ class LocalTodoRepositoryTest {
         }
         repo.deleteTypes(listOf(first, third))
         assertEquals(TodoType.presets + second, repo.types.value)
-        val reloaded = LocalTodoRepository(context, dao)
+        val reloaded = repository()
         reloaded.load()
         assertEquals(listOf(second), reloaded.types.value.filterNot { it.isPreset })
     }
 
     @Test fun savedManualOrderSurvivesEditingAndModeSwitch() = runTest {
-        val repo = LocalTodoRepository(context, dao)
+        val repo = repository()
         val first = LocalTodo(id = "first", title = "第一条")
         val completed = LocalTodo(id = "completed", title = "已完成", completed = true)
         val second = LocalTodo(id = "second", title = "第二条")
@@ -261,7 +242,7 @@ class LocalTodoRepositoryTest {
         repo.setSortMode(TodoSortMode.CREATED)
         repo.setSortMode(TodoSortMode.MANUAL)
 
-        val reloaded = LocalTodoRepository(context, dao)
+        val reloaded = repository()
         reloaded.load()
         assertEquals(TodoSortPreference(TodoSortMode.MANUAL, order), reloaded.sort.value)
         val records = reloaded.items.value.inManualOrder(reloaded.sort.value.manualOrder)
@@ -270,7 +251,7 @@ class LocalTodoRepositoryTest {
         assertTrue(records.last().completed)
     }
 
-    @Test fun legacySortNamesRemainReadableAsPlainStringsAndJsonModes() = runTest {
+    @Test fun legacySortNamesRemainReadableAsPlainStrings() = runTest {
         val sortFile = File(directory, SORT_FILE_NAME)
         val legacyModes = mapOf(
             "CREATED" to TodoSortMode.CREATED,
@@ -278,19 +259,15 @@ class LocalTodoRepositoryTest {
             "SCHEDULED" to TodoSortMode.SCHEDULED,
             "MANUAL" to TodoSortMode.MANUAL,
         )
-        val repo = LocalTodoRepository(context, dao)
+        // 旧文件的直接解析语义逐一保留；仓库只在 Room 排序行缺失时采用一次。
         for ((name, mode) in legacyModes) {
             sortFile.writeText(name)
-            repo.load()
-            assertEquals(TodoSortPreference(mode), repo.sort.value)
-            sortFile.writeText("""{"mode":"$name","manualOrder":["b","a"]}""")
-            repo.load()
-            assertEquals(TodoSortPreference(mode, listOf("b", "a")), repo.sort.value)
+            assertEquals(TodoSortPreference(mode), TodoFileStore(directory).readSort())
         }
     }
 
-    @Test fun newDirectionsPersistInTheExistingModeFieldWithoutLosingTasksOrManualOrder() = runTest {
-        val repo = LocalTodoRepository(context, dao)
+    @Test fun newDirectionsPersistInTheRoomSortRowWithoutLosingTasksOrManualOrder() = runTest {
+        val repo = repository()
         val tasks = listOf(
             LocalTodo(id = "dated", title = "有日期", date = "2026-12-01", time = "09:00", createdAt = 10),
             LocalTodo(id = "undated", title = "无日期", createdAt = 20),
@@ -304,18 +281,14 @@ class LocalTodoRepositoryTest {
         )
         for (mode in newModes) {
             repo.setSortMode(mode)
-            val stored = JsonParser.parseString(File(directory, SORT_FILE_NAME).readText()).asJsonObject
-            assertEquals(setOf("mode", "manualOrder"), stored.keySet())
-            assertEquals(mode.name, stored.get("mode").asString)
             val expected = TodoSortPreference(mode, order)
-            assertEquals(expected, TodoFileStore(directory).readSort())
-            val reloaded = LocalTodoRepository(context, dao)
+            val reloaded = repository()
             reloaded.load()
             assertEquals(expected, reloaded.sort.value)
             assertEquals(tasks, reloaded.items.value)
         }
         repo.setSortMode(TodoSortMode.MANUAL)
-        val reloaded = LocalTodoRepository(context, dao)
+        val reloaded = repository()
         reloaded.load()
         assertEquals(TodoSortPreference(TodoSortMode.MANUAL, order), reloaded.sort.value)
         assertEquals(order, reloaded.items.value.inManualOrder(reloaded.sort.value.manualOrder).map { it.id })

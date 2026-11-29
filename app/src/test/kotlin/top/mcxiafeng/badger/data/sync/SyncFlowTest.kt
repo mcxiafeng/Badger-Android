@@ -36,6 +36,7 @@ import top.mcxiafeng.badger.data.ContactPlatform
 import top.mcxiafeng.badger.data.CustomField
 import top.mcxiafeng.badger.data.ScanResult
 import top.mcxiafeng.badger.data.Tag
+import top.mcxiafeng.badger.data.TodoEntity
 import top.mcxiafeng.badger.data.UserProfile
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountScope
@@ -253,6 +254,32 @@ class SyncFlowTest {
         assertThat(RemoteAssetReference.read(metadata).id).isEqualTo(assetId)
         assertThat(avatar.delete()).isTrue()
         assertThat(background.isFile && collectionBackground.isFile && image.isFile).isTrue()
+    }
+
+    @Test fun importDoesNotCopyTodoContext() = runBlocking<Unit> {
+        seedLocal()
+        localDb.todoDao().upsert(TodoEntity(id = "local-private-todo", title = "本地私有待办", note = "",
+            date = "", place = "", time = "", completed = false, createdAt = 5L, reminderDaysBefore = null,
+            reminderTime = null, typeId = "", updatedAt = null, contactIds = "[]"))
+        val importer = WorkspaceImport(accounts, coordinator)
+        importer.dismissOffer(scope)
+        val plan = importer.prepare(scope)
+        importer.confirm(scope, plan.id)
+        assertThat(db.todoDao().getAll()).isEmpty()
+        assertThat(localDb.todoDao().getAll().map { it.title }).containsExactly("本地私有待办")
+        assertThat(server.roots().none { it.kind == "todo" || it.kind == "todoType" }).isTrue()
+    }
+
+    @Test fun oldServerKeepsTodoLocalUntilCapabilityDelivered() = runBlocking<Unit> {
+        // 服务器只协商到 schema 2（无 todo 能力）：本地待办必须留在本机，其余资料照常同步。
+        db.todoDao().upsert(TodoEntity(id = "todo-local-1", title = "本地待办", note = "", date = "2026-12-25",
+            place = "", time = "", completed = false, createdAt = 5L, reminderDaysBefore = null,
+            reminderTime = null, typeId = "", updatedAt = null, contactIds = "[]"))
+        server.capabilitiesMaxSchema = 2
+        coordinator.synchronize(scope)
+        assertThat(server.roots().none { it.kind == "todo" || it.kind == "todoType" }).isTrue()
+        assertThat(db.todoDao().getAll().map { it.title }).containsExactly("本地待办")
+        assertThat(coordinator.progress.value[scope.key]?.pending).isFalse()
     }
 
     @Test(timeout = CAPACITY_TIMEOUT_MS) fun textSnapshotCapacity() = runBlocking<Unit> {

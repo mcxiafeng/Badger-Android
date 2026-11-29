@@ -224,6 +224,50 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+/**
+ * v6→v7: 待办从账号 filesDir 的 JSON 文件迁入 Room。
+ * 迁移只建表；文件数据的导入由 [top.mcxiafeng.badger.data.todo.TodoFileImport] 在首次
+ * 打开待办仓库时执行（迁移回调里读 Gson/文件解析会拖慢每个账号库的打开路径）。
+ * 原文件保留不删：云端没有待办时的本机回退与排查需要它。
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS todos (
+                id TEXT NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                note TEXT NOT NULL,
+                date TEXT NOT NULL,
+                place TEXT NOT NULL,
+                time TEXT NOT NULL,
+                completed INTEGER NOT NULL,
+                createdAt INTEGER NOT NULL,
+                reminderDaysBefore INTEGER,
+                reminderTime TEXT,
+                typeId TEXT NOT NULL,
+                updatedAt INTEGER,
+                contactIds TEXT NOT NULL DEFAULT '[]'
+            )
+        """)
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS todo_types (
+                id TEXT NOT NULL PRIMARY KEY,
+                name TEXT NOT NULL,
+                color INTEGER NOT NULL,
+                createTime INTEGER NOT NULL
+            )
+        """)
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS todo_sort (
+                id INTEGER NOT NULL PRIMARY KEY,
+                mode TEXT NOT NULL,
+                manualOrder TEXT NOT NULL
+            )
+        """)
+        Log.d("AccountDatabaseProviderTester", "MIGRATION_6_7: created todo tables; file import deferred to repository")
+    }
+}
+
 @Database(
     entities = [
         Contact::class,
@@ -239,8 +283,11 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
         ContactTagCrossRef::class,
         TagFts::class,
         SyncStateEntity::class,
+        TodoEntity::class,
+        TodoTypeEntity::class,
+        TodoSortEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -258,4 +305,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun contactTagDao(): ContactTagDao
     abstract fun tagFtsDao(): TagFtsDao
     abstract fun syncStateDao(): SyncStateDao
+    abstract fun todoDao(): TodoDao
 }

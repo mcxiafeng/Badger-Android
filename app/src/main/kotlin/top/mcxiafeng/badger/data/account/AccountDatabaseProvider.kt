@@ -11,6 +11,7 @@ import top.mcxiafeng.badger.data.MIGRATION_2_3
 import top.mcxiafeng.badger.data.MIGRATION_3_4
 import top.mcxiafeng.badger.data.MIGRATION_4_5
 import top.mcxiafeng.badger.data.MIGRATION_5_6
+import top.mcxiafeng.badger.data.MIGRATION_6_7
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,7 +32,7 @@ class AccountDatabaseProvider @Inject constructor(@ApplicationContext private va
         Room.databaseBuilder(context, AppDatabase::class.java, expected)
             .addCallback(AccountDatabaseDefaults)
             .addCallback(ContactSearchIndex)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .build()
     }
 

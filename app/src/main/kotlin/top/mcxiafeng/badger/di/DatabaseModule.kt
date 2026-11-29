@@ -22,6 +22,7 @@ import top.mcxiafeng.badger.data.ScanResultDao
 import top.mcxiafeng.badger.data.SyncStateDao
 import top.mcxiafeng.badger.data.TagDao
 import top.mcxiafeng.badger.data.TagFtsDao
+import top.mcxiafeng.badger.data.TodoDao
 import top.mcxiafeng.badger.data.UserProfileDao
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
@@ -64,6 +65,7 @@ object DatabaseModule {
     @Provides fun provideContactTagDao(db: AppDatabase): ContactTagDao = db.contactTagDao()
     @Provides fun provideTagFtsDao(db: AppDatabase): TagFtsDao = db.tagFtsDao()
     @Provides fun provideSyncStateDao(db: AppDatabase): SyncStateDao = db.syncStateDao()
+    @Provides fun provideTodoDao(db: AppDatabase): TodoDao = db.todoDao()
 }
 
 @Module

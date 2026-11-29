@@ -1,18 +1,21 @@
 package top.mcxiafeng.badger.data.account
 
 import androidx.compose.runtime.Immutable
+import com.google.gson.annotations.SerializedName
 import java.security.MessageDigest
 
 /** A fixed business-data space. Never resolve the active account again during an operation. */
 @Immutable
 data class AccountScope(
-    val key: String,
-    val serverId: String?,
-    val userId: String?,
-    val dataEpoch: String?,
-    val username: String,
-    val baseUrl: String,
-    val databaseName: String,
+    // Gson 持久化字段必须显式命名：R8 只保留带 @SerializedName 的字段名，
+    // 无注解字段混淆改名后 AccountStore 反序列化会得到全 null
+    @SerializedName("key") val key: String,
+    @SerializedName("serverId") val serverId: String?,
+    @SerializedName("userId") val userId: String?,
+    @SerializedName("dataEpoch") val dataEpoch: String?,
+    @SerializedName("username") val username: String,
+    @SerializedName("baseUrl") val baseUrl: String,
+    @SerializedName("databaseName") val databaseName: String,
 ) {
     val isLocal: Boolean get() = serverId == null
 

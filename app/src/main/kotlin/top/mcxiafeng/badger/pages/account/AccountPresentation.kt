@@ -1,10 +1,37 @@
 package top.mcxiafeng.badger.pages.account
 
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.mcxiafeng.badger.data.sync.SyncProgress
 
 internal enum class AccountSyncAction { SYNC, LOGIN, CONFLICTS }
 internal enum class AccountSyncTone { NEUTRAL, SUCCESS, ATTENTION }
+
+/**
+ * 页面下拉刷新统一回调：触发当前空间同步，结束时以 [presentAccountSync] 语义化标题提示失败
+ * （ATTENTION 才弹，成功静默）。联系人页与待办页共用，保证下拉失败的提示口径一致。
+ */
+@Composable
+internal fun rememberSyncToastRefresh(accountSync: AccountViewModel): () -> Unit {
+    val context: Context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return remember(accountSync, context, lifecycle) {
+        {
+            accountSync.requestSync { progress ->
+                val status = presentAccountSync(local = false, progress = progress)
+                if (status.tone == AccountSyncTone.ATTENTION && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    Toast.makeText(context, status.title, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+}
 
 @Immutable
 internal data class AccountSyncPresentation(

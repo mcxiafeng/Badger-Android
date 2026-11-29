@@ -32,6 +32,8 @@ internal class SyncServerFixture(private val server: String, private val user: S
     var requestCount = 0
     var snapshotRequests = 0
     @Volatile var beforeCapabilities: (() -> Unit)? = null
+    /** 服务器协商的 schema 上限；低于客户端时待办按 A03 能力握手留在本机。 */
+    @Volatile var capabilitiesMaxSchema: Int = 3
     var assetDownloads = 0
     val personAttempts = mutableListOf<String>()
     val hosts = mutableSetOf<String>()
@@ -43,6 +45,7 @@ internal class SyncServerFixture(private val server: String, private val user: S
     }
 
     fun people(): List<SyncRoot> = roots.values.filter { it.kind == "person" && !it.deleted }
+    fun roots(): List<SyncRoot> = roots.values.toList()
     fun addPeople(count: Int) {
         val start = people().size
         repeat(count) { index ->
@@ -94,13 +97,14 @@ internal class SyncServerFixture(private val server: String, private val user: S
         val request = chain.request()
         requestCount++
         hosts.add(request.url.host)
-        require(request.header("X-Badger-Sync-Schema") == "2")
+        require(request.header("X-Badger-Sync-Schema") in setOf("2", "3"))
         require(request.header("Cookie") == null)
         require(request.header("Authorization") == "Bearer ${"A".repeat(43)}")
         return when {
             request.url.encodedPath.endsWith("/capabilities") -> {
                 beforeCapabilities?.invoke()
-                response(request, SyncJson.obj("minSchemaVersion" to 1, "maxSchemaVersion" to 2, "requiredSchemaVersion" to 2))
+                response(request, SyncJson.obj("minSchemaVersion" to 1, "maxSchemaVersion" to capabilitiesMaxSchema,
+                    "requiredSchemaVersion" to if (capabilitiesMaxSchema >= 3) 3 else 2))
             }
             request.url.encodedPath.endsWith("/assets") -> uploadAsset(request)
             request.url.encodedPath.contains("/assets/") -> {
@@ -227,7 +231,7 @@ internal class SyncServerFixture(private val server: String, private val user: S
         val descriptors = chunks.mapIndexed { index, rows -> SyncJson.obj("pageNumber" to index,
             "rowCount" to rows.size(), "byteCount" to encoded[index].size, "sha256" to SyncJson.hash(encoded[index])) }
         val manifest = SyncJson.obj("serverId" to server, "userId" to user, "dataEpoch" to epoch, "snapshotId" to id,
-            "revision" to revision.toString(), "schemaVersion" to 2, "totalRows" to roots.size,
+            "revision" to revision.toString(), "schemaVersion" to capabilitiesMaxSchema, "totalRows" to roots.size,
             "totalBytes" to encoded.sumOf { it.size }, "pageCount" to chunks.size,
             "expiresAt" to "2099-01-01T00:00:00.000Z", "pages" to descriptors)
         val metadata = manifest.deepCopy().apply {

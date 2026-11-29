@@ -8,6 +8,7 @@ import java.math.BigDecimal
 internal object FullSyncContract {
     private const val MAX_SAFE_INTEGER = 9007199254740991L
     private const val MAX_ARGB = 4294967295L
+    private const val MAX_REMINDER_DAYS = 366L
 
     fun snapshot(roots: List<SyncRoot>) {
         roots.forEach(::validate)
@@ -15,6 +16,7 @@ internal object FullSyncContract {
         val people = live.filter { it.kind == "person" || it.kind == "selfCard" }.map { it.id }.toSet()
         val definitions = live.filter { it.kind == "fieldDefinition" }.map { it.id }.toSet()
         val assets = live.filter { it.kind == "asset" }.map { it.id }.toSet()
+        val todoTypes = live.filter { it.kind == "todoType" }.map { it.id }.toSet()
         val fieldIds = mutableSetOf<String>()
         val platformIds = mutableSetOf<String>()
         val recordIds = mutableSetOf<String>()
@@ -40,6 +42,11 @@ internal object FullSyncContract {
             }
             data.getAsJsonArray("members")?.forEach { require(it.asJsonObject["personId"].asString in people) }
         }
+        for (root in live.filter { it.kind == "todo" }) {
+            val value = requireNotNull(root.value)
+            value["typeId"]?.takeUnless { it.isJsonNull }?.let { require(it.asString in todoTypes) }
+            value.getAsJsonArray("contactIds")?.forEach { require(it.asString in people) }
+        }
     }
 
     fun validate(root: SyncRoot) {
@@ -64,6 +71,26 @@ internal object FullSyncContract {
                 text(value, "fieldName"); listOf("fieldKey", "icon", "fieldType", "options").forEach { text(value, it, true) }
                 bool(value, "isSystem"); bool(value, "isEnabled"); time(value, "createTime")
                 require(SyncJson.long(value, "sortOrder") in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong())
+            }
+            "todoType" -> {
+                shape(value, setOf("name", "color", "createTime"))
+                text(value, "name"); time(value, "createTime")
+                require(SyncJson.long(value, "color") in 0..MAX_ARGB)
+            }
+            "todo" -> {
+                shape(value, setOf("title", "note", "date", "place", "time", "completed", "createdAt",
+                    "updatedAt", "reminder", "typeId", "contactIds"))
+                text(value, "title"); text(value, "note", true); text(value, "date", true)
+                text(value, "place", true); text(value, "time", true)
+                bool(value, "completed"); time(value, "createdAt")
+                value["updatedAt"]?.takeUnless { it.isJsonNull }?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber) }
+                value["reminder"]?.takeUnless { it.isJsonNull }?.asJsonObject?.let {
+                    shape(it, setOf("daysBefore", "time"))
+                    require(SyncJson.long(it, "daysBefore") in 0..MAX_REMINDER_DAYS)
+                    text(it, "time")
+                }
+                nullableId(value, "typeId")
+                SyncJson.array(value, "contactIds").forEach { uuid(it) }
             }
         }
         value["clientData"]?.takeUnless { it.isJsonNull }?.asJsonObject?.let { details(root.kind, it) }

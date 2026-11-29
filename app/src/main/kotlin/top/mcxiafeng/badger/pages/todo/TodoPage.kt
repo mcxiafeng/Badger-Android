@@ -49,8 +49,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.mcxiafeng.badger.data.todo.TodoSortMode
+import top.mcxiafeng.badger.pages.account.AccountViewModel
+import top.mcxiafeng.badger.pages.account.rememberSyncToastRefresh
 import top.mcxiafeng.badger.ui.LocalFloatingBarBottomPadding
 import top.mcxiafeng.badger.ui.components.SkeletonBox
+import top.mcxiafeng.badger.ui.components.WorkspacePullRefresh
 import top.mcxiafeng.badger.ui.components.rememberSkeletonDelayVisible
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
@@ -73,6 +76,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun TodoRoute(
     onEdit: (String) -> Unit, onManageTypes: () -> Unit, isActive: Boolean,
+    accountSync: AccountViewModel? = null,
     viewModel: TodoViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -142,7 +146,18 @@ fun TodoRoute(
             minHeight = BadgerSize.minimumTouchTarget, colors = ButtonDefaults.textButtonColorsPrimary(),
             modifier = Modifier.padding(bottom = LocalFloatingBarBottomPadding.current))
     }) { padding ->
-        TodoContent(state, viewModel, onEdit, padding, list) { TodoHeader(state, searching, query, { query = it }, viewModel::reload) }
+        val sync = accountSync
+        val loggedIn = sync?.canRefresh == true
+        val refreshing = if (loggedIn) sync!!.refreshing else viewModel.refreshing
+        val onRefresh: () -> Unit = if (loggedIn) rememberSyncToastRefresh(sync) else ({ viewModel.refreshFromLocal() })
+        val pullEnabled = state.loaded && !state.selecting && !state.reordering && !state.saving
+        val content: @Composable () -> Unit = {
+            TodoContent(state, viewModel, onEdit, padding, list) {
+                TodoHeader(state, searching, query, { query = it }, viewModel::reload)
+            }
+        }
+        WorkspacePullRefresh(refreshing, onRefresh, Modifier.fillMaxSize(), enabled = pullEnabled,
+            topInset = padding.calculateTopPadding(), content = content)
     }
     val completedCount = state.items.count { it.completed }
     if (clearingCompleted && completedCount > 0) {

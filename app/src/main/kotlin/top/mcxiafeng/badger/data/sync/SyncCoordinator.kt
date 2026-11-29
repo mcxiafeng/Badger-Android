@@ -35,7 +35,9 @@ import javax.inject.Singleton
 
 @Immutable
 data class SyncProgress(val running: Boolean = false, val message: String = "尚未同步", val conflicts: Int = 0,
-    val pending: Boolean = false, val canContinue: Boolean = false, val tagNameConflict: Boolean = false)
+    val pending: Boolean = false, val canContinue: Boolean = false, val tagNameConflict: Boolean = false,
+    /** 最近一次同步尝试失败（连不上/掉登录等）；界面可据此提示，但本地缓存仍可读。 */
+    val failed: Boolean = false)
 
 /** Foreground/offline synchronization. All retryable intent is in the account database, not this singleton. */
 @Singleton
@@ -103,7 +105,7 @@ class SyncCoordinator @Inject constructor(
             Log.e(TAG, "用户空间同步失败，保留待确认状态；type=${e.javaClass.simpleName}")
             publish(scope, SyncProgress(message = failureMessage(e), pending = true,
                 conflicts = readConflictCount(scope, previous.conflicts), tagNameConflict = e is TagNameConflictException ||
-                    (e is SyncHttpException && "NAME_UNAVAILABLE" in e.fieldCodes)))
+                    (e is SyncHttpException && "NAME_UNAVAILABLE" in e.fieldCodes), failed = true))
         } finally {
             if (_progress.value[scope.key]?.running == true) publish(scope, previous.copy(message = "同步已暂停"))
         }
@@ -113,20 +115,22 @@ class SyncCoordinator @Inject constructor(
     private suspend fun syncWorkspace(scope: AccountScope): SyncProgress {
         val session = session(scope)
         val capabilities = transport.json(session, "/api/v1/sync/capabilities")
-        require(SyncJson.long(capabilities, "maxSchemaVersion") >= SyncJson.SCHEMA &&
-            SyncJson.long(capabilities, "minSchemaVersion") <= SyncJson.SCHEMA) { "服务器需升级后才能同步完整资料" }
-        require(SyncJson.long(capabilities, "requiredSchemaVersion") <= SyncJson.SCHEMA) { "此账号需要更新客户端后才能同步" }
+        val serverMax = SyncJson.long(capabilities, "maxSchemaVersion")
+        require(SyncJson.long(capabilities, "minSchemaVersion") <= SyncJson.SCHEMA &&
+            SyncJson.long(capabilities, "requiredSchemaVersion") <= SyncJson.SCHEMA) { "服务器需升级后才能同步完整资料" }
+        // 旧服务器只协商到 schema 2：其余资料照常同步，待办暂不上传（A03 能力握手失败路径）。
+        val todoSyncable = serverMax >= SyncJson.SCHEMA
         val db = databases.open(scope)
         val scoped = AccountContext(context, scope)
         val assets = WorkspaceAssets(scoped)
         assets.upload(db, transport, session)
         recover(db, scoped, session)
         pull(db, scoped, assets, session)
-        if (uploadChanges(db, scoped, assets, session)) pull(db, scoped, assets, session)
+        if (uploadChanges(db, scoped, assets, session, todoSyncable)) pull(db, scoped, assets, session)
         return db.withTransaction {
             val ledger = SyncLedger.load(db)
             val count = ledger.entries("conflict/").size
-            val pending = hasLocalChanges(ledger, scoped)
+            val pending = hasLocalChanges(ledger, scoped, if (todoSyncable) SyncJson.SCHEMA else SERVER_MAX_SCHEMA)
             SyncProgress(message = when { count > 0 -> "$count 项冲突待处理"; pending -> "部分资料待同步"; else -> "已同步" },
                 conflicts = count, pending = pending, canContinue = pending && count == 0)
         }
@@ -134,11 +138,12 @@ class SyncCoordinator @Inject constructor(
 
     private suspend fun hasLocalChanges(scope: AccountScope): Boolean {
         val db = databases.open(scope)
-        return db.withTransaction { hasLocalChanges(SyncLedger.load(db), scopedContext(scope)) }
+        return db.withTransaction { hasLocalChanges(SyncLedger.load(db), scopedContext(scope), SyncJson.SCHEMA) }
     }
 
-    private suspend fun hasLocalChanges(ledger: SyncLedger, scoped: Context): Boolean =
-        ledger.get(PENDING) != null || different(WorkspaceCodec(ledger, scoped).capture(), ledger).isNotEmpty()
+    private suspend fun hasLocalChanges(ledger: SyncLedger, scoped: Context, schema: Int): Boolean =
+        ledger.get(PENDING) != null ||
+            different(WorkspaceCodec(ledger, scoped).capture(), ledger, schema).isNotEmpty()
 
     private suspend fun pull(db: AppDatabase, scoped: Context, assets: WorkspaceAssets, session: AuthSession) {
         val minimum = db.withTransaction { SyncLedger.load(db).get(SyncLedger.HIGH_WATER) ?: "0" }
@@ -151,10 +156,11 @@ class SyncCoordinator @Inject constructor(
     }
 
     /** Returns whether accepted commands still need a verifying snapshot. */
-    private suspend fun uploadChanges(db: AppDatabase, scoped: Context, assets: WorkspaceAssets, session: AuthSession): Boolean {
+    private suspend fun uploadChanges(db: AppDatabase, scoped: Context, assets: WorkspaceAssets, session: AuthSession,
+        todoSyncable: Boolean = true): Boolean {
         var needsVerification = false
         repeat(MAX_COMMANDS_PER_PASS) {
-            val staged = db.withTransaction { stage(db, scoped, session) } ?: return needsVerification
+            val staged = db.withTransaction { stage(db, scoped, session, todoSyncable) } ?: return needsVerification
             assets.upload(db, transport, session)
             if (!send(db, staged, session)) {
                 pull(db, scoped, assets, session)
@@ -166,11 +172,12 @@ class SyncCoordinator @Inject constructor(
         return needsVerification
     }
 
-    private suspend fun stage(db: AppDatabase, scoped: Context, session: AuthSession): String? {
+    private suspend fun stage(db: AppDatabase, scoped: Context, session: AuthSession, todoSyncable: Boolean = true): String? {
         val ledger = SyncLedger.load(db)
         ledger.get(PENDING)?.let { return it }
         val roots = WorkspaceCodec(ledger, scoped).capture()
-        val next = different(roots, ledger).sortedBy { order(it) }.firstOrNull() ?: return null
+        val next = different(roots, ledger, if (todoSyncable) SyncJson.SCHEMA else SERVER_MAX_SCHEMA)
+            .sortedBy { order(it) }.firstOrNull() ?: return null
         val base = ledger.shadow(next.key)
         require(next.kind != "selfCard" || base != null) { "我的名片尚未取得云端基线" }
         require(SyncJson.encode(SyncJson.element(next.value)).toByteArray(Charsets.UTF_8).size <= SyncJson.MAX_VALUE_BYTES) {
@@ -185,10 +192,16 @@ class SyncCoordinator @Inject constructor(
         return encoded
     }
 
-    private fun different(local: Map<String, SyncRoot>, ledger: SyncLedger): List<SyncRoot> {
+    /**
+     * 待同步根列表。schema 低于 3（旧服务器）时待办根被跳过：不参与差异计算，
+     * 已有 shadow 的待办也不作为删除意图发出，本地数据原样保留。
+     */
+    private fun different(local: Map<String, SyncRoot>, ledger: SyncLedger, schema: Int = SyncJson.SCHEMA): List<SyncRoot> {
+        val skipped = if (schema >= SyncJson.SCHEMA) emptySet() else setOf("todo", "todoType")
         val result = mutableListOf<SyncRoot>()
         val held = ledger.entries("held/").keys.map { it.removePrefix("held/").substringAfter('/') }.toSet()
         for (root in local.values) {
+            if (root.kind in skipped) continue
             if (ledger.get("conflict/${root.key}") != null || root.key in held) continue
             val base = ledger.shadow(root.key)
             if (base == null || (!base.deleted && root.value != base.value)) result.add(root)
@@ -196,6 +209,7 @@ class SyncCoordinator @Inject constructor(
         val hasConflicts = ledger.entries("conflict/").isNotEmpty()
         for ((_, encoded) in ledger.entries("shadow/")) {
             val base = SyncRoot.read(SyncJson.parse(encoded))
+            if (base.kind in skipped) continue
             if (base.deleted || local.containsKey(base.key) || ledger.get("conflict/${base.key}") != null) continue
             if (base.kind == "fieldDefinition" && hasConflicts) continue
             result.add(base.copy(deleted = true, value = null))
@@ -293,7 +307,8 @@ class SyncCoordinator @Inject constructor(
         db.withTransaction {
             val ledger = SyncLedger.load(db)
             check(ledger.get(SyncReconciler.INITIALIZED) == "true" && ledger.get(PENDING) == null &&
-                ledger.entries("conflict/").isEmpty() && different(WorkspaceCodec(ledger, scopedContext(scope)).capture(), ledger).isEmpty()) {
+                ledger.entries("conflict/").isEmpty() &&
+                different(WorkspaceCodec(ledger, scopedContext(scope)).capture(), ledger).isEmpty()) {
                 "请先完成同步并处理现有冲突，再导入本地资料"
             }
         }
@@ -345,8 +360,10 @@ class SyncCoordinator @Inject constructor(
         private const val HAN_END = 0x9FFF
         private const val HTTP_CONFLICT = 409
         private const val HTTP_VALIDATION_FAILED = 422
-        private val LIVE_ORDER = listOf("fieldDefinition", "person", "selfCard", "collection", "tag")
-        private val DELETE_ORDER = listOf("tag", "collection", "person", "fieldDefinition")
+        /** 没有 todo 能力的服务器协商上限；低于客户端 schema 时待办跳过差异计算。 */
+        private const val SERVER_MAX_SCHEMA = 2
+        private val LIVE_ORDER = listOf("fieldDefinition", "person", "selfCard", "collection", "tag", "todoType", "todo")
+        private val DELETE_ORDER = listOf("tag", "collection", "todo", "person", "fieldDefinition", "todoType")
         private val REFERENCE_ERROR_CODES = setOf("REFERENCE_NOT_FOUND", "REFERENCE_IN_USE")
         private val VALIDATION_ERROR_STATUSES = setOf(400, 413, 415, 422)
     }

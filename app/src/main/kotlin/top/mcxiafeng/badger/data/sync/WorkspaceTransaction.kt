@@ -10,7 +10,9 @@ internal suspend fun <T> workspaceTransaction(db: AppDatabase, block: suspend ()
     AccountWriteLocks.forDao(db.contactDao()).withLock {
         AccountWriteLocks.forDao(db.userProfileDao()).withLock {
             AccountWriteLocks.forDao(db.cardCollectionDao()).withLock {
-                db.withTransaction { block() }
+                AccountWriteLocks.forDao(db.todoDao()).withLock {
+                    db.withTransaction { block() }
+                }
             }
         }
     }

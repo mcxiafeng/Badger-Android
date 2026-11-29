@@ -133,6 +133,15 @@ internal fun SupportSQLiteDatabase.nextId(table: String): Long {
 }
 
 internal fun SupportSQLiteDatabase.upsert(table: String, id: Long, values: JsonObject) {
+    upsertRaw(table, id, values)
+}
+
+/** 字符串主键表（todos/todo_types）使用；id 为业务字符串标识（UUID）。 */
+internal fun SupportSQLiteDatabase.upsert(table: String, id: String, values: JsonObject) {
+    upsertRaw(table, id, values)
+}
+
+private fun SupportSQLiteDatabase.upsertRaw(table: String, id: Any, values: JsonObject) {
     require(table in BUSINESS_TABLES)
     val fields = values.keySet().toList()
     require(fields.all { COLUMN.matches(it) })
@@ -150,12 +159,17 @@ internal fun SupportSQLiteDatabase.upsert(table: String, id: Long, values: JsonO
     // Android 8/9 ship SQLite versions without ON CONFLICT DO UPDATE. REPLACE would cascade-delete children.
     val updated = update(table, SQLiteDatabase.CONFLICT_ABORT, content, "id = ?", arrayOf(id))
     if (updated == 0) {
-        content.put("id", id)
+        when (id) {
+            is Long -> content.put("id", id)
+            is String -> content.put("id", id)
+            else -> error("不支持的标识类型")
+        }
         // MY_CONTACT_ID is a legitimate rowid of -1; CONFLICT_ABORT propagates actual insert failures.
         insert(table, SQLiteDatabase.CONFLICT_ABORT, content)
     }
 }
 
 internal val BUSINESS_TABLES = arrayOf("contacts", "contact_fields", "custom_fields", "contact_field_values",
-    "contact_platforms", "card_collections", "scan_results", "user_profile", "tags", "contact_tag")
+    "contact_platforms", "card_collections", "scan_results", "user_profile", "tags", "contact_tag",
+    "todos", "todo_types")
 private val COLUMN = Regex("[A-Za-z][A-Za-z0-9_]*")

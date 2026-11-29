@@ -11,6 +11,8 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
@@ -41,6 +43,9 @@ class TodoViewModel @Inject constructor(
     private val query = MutableStateFlow("")
     private var contactJob: Job? = null
     private val manualDraft = MutableStateFlow<List<String>?>(null)
+    private val _refreshing = MutableStateFlow(false)
+    /** 本地用户下拉刷新：从 Room 重读；登录用户的刷新状态由账号同步提供。 */
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
     private val listStatus = combine(status, repository.sort, manualDraft) { current, preference, draft ->
         current.copy(
             sort = if (draft == null) preference.mode else TodoSortMode.MANUAL,
@@ -52,6 +57,8 @@ class TodoViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, TodoUiState())
 
     init {
+        // 列表跟随 Room：云同步写库后无需重进页面即可看到远端待办，并重排提醒
+        repository.bindReactive(viewModelScope)
         reload()
     }
 
@@ -73,6 +80,20 @@ class TodoViewModel @Inject constructor(
             }.collect { current ->
                 contacts.value = current.filter { it.id > 0 }
                 loadTasks()
+            }
+        }
+    }
+
+    /** 下拉刷新（本地用户）：从 Room 重读列表并重排提醒，用刷新指示器反馈。 */
+    fun refreshFromLocal() {
+        if (_refreshing.value) return
+        viewModelScope.launch {
+            _refreshing.value = true
+            try {
+                loadTasks()
+                Log.d(TAG, "本地下拉刷新完成")
+            } finally {
+                _refreshing.value = false
             }
         }
     }

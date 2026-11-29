@@ -87,6 +87,7 @@ class TodoPageInteractionTest {
 
     private fun mount() {
         every { viewModel.uiState } returns state
+        every { viewModel.refreshing } returns MutableStateFlow(false)
         compose.setContent {
             MiuixTheme {
                 RetainedPopupHost {

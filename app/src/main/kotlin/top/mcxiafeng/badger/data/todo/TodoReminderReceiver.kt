@@ -36,6 +36,7 @@ import top.mcxiafeng.badger.data.todo.TodoReminderScheduler.REMINDER_SCHEME
 @InstallIn(SingletonComponent::class)
 interface TodoReminderAccountEntryPoint {
     fun accountStore(): AccountStore
+    fun databaseProvider(): top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 }
 
 class TodoReminderReceiver : BroadcastReceiver() {
@@ -46,10 +47,10 @@ class TodoReminderReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val scopes = EntryPointAccessors.fromApplication(appContext, TodoReminderAccountEntryPoint::class.java)
-                    .accountStore().registeredScopes()
-                if (action == REMINDER_ACTION) deliver(appContext, scopes, intent)
-                else reconcile(appContext, scopes)
+                val entryPoint = EntryPointAccessors.fromApplication(appContext, TodoReminderAccountEntryPoint::class.java)
+                val scopes = entryPoint.accountStore().registeredScopes()
+                if (action == REMINDER_ACTION) deliver(appContext, entryPoint, scopes, intent)
+                else reconcile(appContext, entryPoint, scopes)
             } catch (error: Exception) {
                 Log.e(TAG, "Reminder broadcast failed (${error.javaClass.simpleName})")
             } finally {
@@ -58,7 +59,8 @@ class TodoReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun deliver(context: Context, scopes: List<AccountScope>, intent: Intent) {
+    private suspend fun deliver(context: Context, entryPoint: TodoReminderAccountEntryPoint,
+        scopes: List<AccountScope>, intent: Intent) {
         val data = intent.data ?: return
         if (data.scheme != REMINDER_SCHEME || data.authority != REMINDER_AUTHORITY ||
             data.pathSegments.size != IDENTITY_PARTS
@@ -67,7 +69,7 @@ class TodoReminderReceiver : BroadcastReceiver() {
         val expected = intent.getLongExtra(EXPECTED_TIME, NO_EXPECTED_TIME)
         if (expected == NO_EXPECTED_TIME) return
         val scope = scopes.find { TodoReminderScheduler.spaceToken(it.key) == spaceToken } ?: return
-        withStoredTodos(AccountContext(context, scope)) { items ->
+        withStoredTodos(entryPoint, AccountContext(context, scope)) { items ->
             val task = items.find { TodoReminderScheduler.taskToken(scope.key, it.id) == taskToken }
             if (task?.reminderAt()?.toEpochMilli() == expected && expected <= System.currentTimeMillis()) {
                 notifyTask(context, taskToken)
@@ -77,11 +79,11 @@ class TodoReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun reconcile(context: Context, scopes: List<AccountScope>) {
+    private suspend fun reconcile(context: Context, entryPoint: TodoReminderAccountEntryPoint, scopes: List<AccountScope>) {
         for (scope in scopes) {
             try {
                 val scopedContext = AccountContext(context, scope)
-                withStoredTodos(scopedContext) { TodoReminderScheduler.sync(scopedContext, emptyList(), it) }
+                withStoredTodos(entryPoint, scopedContext) { TodoReminderScheduler.sync(scopedContext, emptyList(), it) }
             } catch (error: Exception) {
                 Log.e(TAG, "Could not reload reminders for a space (${error.javaClass.simpleName})")
             }
@@ -89,10 +91,11 @@ class TodoReminderReceiver : BroadcastReceiver() {
         Log.d(TAG, "Processed system reminder rescheduling broadcast")
     }
 
-    private suspend fun withStoredTodos(context: AccountContext, block: (List<LocalTodo>) -> Unit) {
-        val storage = TodoFileStore(context.filesDir)
-        LocalTodoRepository.reminderMutex(storage.key).withLock {
-            block(storage.read(storage.generation()))
+    private suspend fun withStoredTodos(entryPoint: TodoReminderAccountEntryPoint, context: AccountContext, block: (List<LocalTodo>) -> Unit) {
+        val scope = context.scope
+        val dao = entryPoint.databaseProvider().open(scope).todoDao()
+        LocalTodoRepository.reminderMutex(scope.key).withLock {
+            block(dao.getAll().map { it.toModel() })
         }
     }
 

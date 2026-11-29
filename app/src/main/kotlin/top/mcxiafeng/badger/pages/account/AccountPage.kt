@@ -66,6 +66,7 @@ fun AccountUiHost(onImport: () -> Unit, viewModel: AccountViewModel = hiltViewMo
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.observeForegroundSync() }
     }
     LaunchedEffect(viewModel) { viewModel.refreshImportOffer() }
+    // 前台自动同步失败静默处理：状态在账号页可见；用户主动下拉失败才由各页 toast 提示
     if (state.offerImport) WindowDialog(show = true, title = "导入本地资料？", onDismissRequest = viewModel::dismissOffer) {
         Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.lg)) {
             Text("复制到“${state.name}”，含备注、来源记录和图片；本地原件保留。")

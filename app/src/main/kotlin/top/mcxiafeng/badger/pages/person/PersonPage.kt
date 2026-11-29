@@ -1,7 +1,6 @@
 package top.mcxiafeng.badger.pages.person
 
 import android.util.Log
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,8 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
@@ -66,9 +63,8 @@ import top.mcxiafeng.badger.data.PersonContactRow
 import top.mcxiafeng.badger.data.PersonContactSection
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.UserProfile
-import top.mcxiafeng.badger.pages.account.AccountSyncTone
 import top.mcxiafeng.badger.pages.account.AccountViewModel
-import top.mcxiafeng.badger.pages.account.presentAccountSync
+import top.mcxiafeng.badger.pages.account.rememberSyncToastRefresh
 import top.mcxiafeng.badger.pages.person.contact.ToolbarAction
 import top.mcxiafeng.badger.ui.LocalFloatingBarBottomPadding
 import top.mcxiafeng.badger.ui.LocalMainNavBarHidden
@@ -113,7 +109,7 @@ internal fun PersonScreen(
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val contactCount by viewModel.contactCount.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
-    val onRefresh = if (accountSync?.canRefresh == true) rememberContactRefresh(accountSync) else null
+    val onRefresh = if (accountSync?.canRefresh == true) rememberSyncToastRefresh(accountSync) else null
     val mainNavHidden = LocalMainNavBarHidden.current
     LaunchedEffect(selection.enabled) {
         mainNavHidden.value = selection.enabled
@@ -137,22 +133,6 @@ internal fun PersonScreen(
     }
     PersonSelectionFeedback(viewModel)
     PersonImportDialogs(viewModel)
-}
-
-@Composable
-private fun rememberContactRefresh(accountSync: AccountViewModel): () -> Unit {
-    val context = LocalContext.current.applicationContext
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    return remember(accountSync, context, lifecycle) {
-        {
-            accountSync.requestSync { progress ->
-                val status = presentAccountSync(local = false, progress = progress)
-                if (status.tone == AccountSyncTone.ATTENTION && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                    Toast.makeText(context, status.title, Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
 }
 
 @Composable

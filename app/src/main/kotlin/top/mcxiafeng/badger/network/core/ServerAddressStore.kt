@@ -3,6 +3,7 @@ package top.mcxiafeng.badger.network.core
 import android.content.Context
 import android.util.Log
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -15,8 +16,10 @@ import javax.inject.Singleton
 
 /** 一条连接地址：同一服务器的多入口（内网/公网/动态 IP）别名。 */
 data class ServerAddress(
-    val name: String = "",
-    val url: String,
+    // Gson 持久化字段必须显式命名：R8 只保留带 @SerializedName 的字段名，
+    // 无注解字段混淆改名后重启反序列化会得到全 null
+    @SerializedName("name") val name: String = "",
+    @SerializedName("url") val url: String,
 )
 
 /**

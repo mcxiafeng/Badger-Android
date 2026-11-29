@@ -219,7 +219,11 @@ class WorkspaceImport @Inject constructor(private val accounts: AccountStore, pr
     private suspend fun source(): Map<String, SyncRoot> {
         val local = accounts.localScope()
         val db = coordinator.database(local)
-        return workspaceTransaction(db) { WorkspaceCodec(SyncLedger.load(db), coordinator.scopedContext(local)).capture() }
+        return workspaceTransaction(db) {
+            WorkspaceCodec(SyncLedger.load(db), coordinator.scopedContext(local)).capture()
+                // 待办属私有上下文（A03）：登录导入只复制名片类资料，不复制待办。
+                .filterKeys { it.substringBefore('/') !in IMPORT_EXCLUDED_KINDS }
+        }
     }
 
     private fun candidate(source: SyncRoot, target: SyncRoot): Boolean {
@@ -241,6 +245,8 @@ class WorkspaceImport @Inject constructor(private val accounts: AccountStore, pr
         private const val TAG = "WorkspaceImportTester"
         private const val CURRENT = "import/current"
         private const val PROMPT = "import/promptedFingerprint"
+        /** 登录导入排除的私有上下文资料类型（A03：待办不上云、不随导入复制）。 */
+        private val IMPORT_EXCLUDED_KINDS = setOf("todo", "todoType")
         const val NEW = "new"
         const val SKIP = "skip"
         private fun fingerprint(roots: Collection<SyncRoot>): String {

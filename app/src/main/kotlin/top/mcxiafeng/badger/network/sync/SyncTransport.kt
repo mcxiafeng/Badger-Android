@@ -131,7 +131,8 @@ internal class SnapshotReader(private val transport: SyncTransport) {
         val metadata = transport.json(session, "/api/v1/sync/snapshots", SyncJson.obj(
             "dataEpoch" to session.dataEpoch, "knownRevision" to null, "minRevision" to minRevision))
         identity(metadata, session)
-        require(SyncJson.long(metadata, "schemaVersion") == SyncJson.SCHEMA.toLong()) { "服务器同步格式需要升级" }
+        // 接受 schema 2 与 3：旧服务器仅协商到 2，仍照常同步非待办资料（A03 能力握手，待办留在本机）。
+        require(SyncJson.long(metadata, "schemaVersion") <= SyncJson.SCHEMA.toLong()) { "服务器同步格式需要升级" }
         require(SyncJson.text(metadata, "status") == "snapshot") { "完整快照响应不完整" }
         val revision = requireNotNull(SyncJson.text(metadata, "revision"))
         require(SyncJson.counter(revision) >= SyncJson.counter(minRevision)) { "服务器资料水位回退，已暂停同步" }

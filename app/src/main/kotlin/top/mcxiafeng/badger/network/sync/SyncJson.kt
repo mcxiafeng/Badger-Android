@@ -15,7 +15,9 @@ import java.security.MessageDigest
 
 /** Bounded, duplicate-rejecting JSON boundary. Versions never pass through floating point. */
 internal object SyncJson {
-    const val SCHEMA = 2
+    // Schema 3 adds private todo roots (todo/todoType). Servers below 3 keep serving
+    // schema 2, which the coordinator accepts; todo roots then stay local per A03.
+    const val SCHEMA = 3
     const val MAX_JSON_BYTES = 2 * 1024 * 1024
     const val MAX_VALUE_BYTES = 128 * 1024
     const val MAX_MUTATION_BYTES = 256 * 1024
@@ -181,7 +183,7 @@ internal data class SyncRoot(
     companion object {
         fun read(obj: JsonObject): SyncRoot {
             val kind = requireNotNull(SyncJson.text(obj, "kind"))
-            require(kind in setOf("person", "selfCard", "collection", "tag", "fieldDefinition", "asset", "publishedCard"))
+            require(kind in setOf("person", "selfCard", "collection", "tag", "fieldDefinition", "todo", "todoType", "asset", "publishedCard"))
             val id = SyncJson.id(requireNotNull(SyncJson.text(obj, "id")))
             val version = requireNotNull(SyncJson.text(obj, "version")).also { SyncJson.counter(it) }
             val deleted = obj["deleted"].let { require(it?.isJsonPrimitive == true && it.asJsonPrimitive.isBoolean); it.asBoolean }

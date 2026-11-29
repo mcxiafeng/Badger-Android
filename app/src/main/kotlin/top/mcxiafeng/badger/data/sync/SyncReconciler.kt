@@ -125,10 +125,17 @@ internal class SyncReconciler(private val ledger: SyncLedger, private val contex
 
     private suspend fun captureUncreatedConflicts(local: Map<String, SyncRoot>, remote: Map<String, SyncRoot>, blocked: Set<String>) {
         for (root in local.values.filter { it.key in blocked && it.key !in remote }) {
-            val invalidParent = root.value?.details()?.let { details ->
-                listOf("fields", "records", "members").filter { details.has(it) }.flatMap { details.items(it) }.any { item ->
-                    val id = item.str("personId") ?: item.str("definitionId")
-                    remote.values.any { it.id == id && it.deleted }
+            val invalidParent = root.value?.let { value ->
+                if (root.kind == "todo") {
+                    val type = value.str("typeId")
+                    val contacts = SyncJson.array(value, "contactIds").map { it.asString }
+                    (type != null && remote.values.any { it.id == type && it.deleted }) ||
+                        contacts.any { id -> remote.values.any { it.id == id && it.deleted } }
+                } else value.details()?.let { details ->
+                    listOf("fields", "records", "members").filter { details.has(it) }.flatMap { details.items(it) }.any { item ->
+                        val id = item.str("personId") ?: item.str("definitionId")
+                        remote.values.any { it.id == id && it.deleted }
+                    }
                 }
             } == true
             val absent = root.copy(version = "0", deleted = true, value = null)
@@ -178,7 +185,7 @@ internal class SyncReconciler(private val ledger: SyncLedger, private val contex
     /** Preserve edits and relationships while a referenced person/definition deletion is unresolved. */
     private fun dependencyConflicts(local: Map<String, SyncRoot>, remote: Map<String, SyncRoot>): Set<String> {
         val blocked = mutableSetOf<String>()
-        for (deleted in remote.values.filter { it.deleted && it.kind in setOf("person", "fieldDefinition") }) {
+        for (deleted in remote.values.filter { it.deleted && it.kind in setOf("person", "fieldDefinition", "todoType") }) {
             val mine = local[deleted.key] ?: continue
             val references = local.values.filter { references(it, deleted.id) }
             val edited = mine.value != ledger.shadow(mine.key)?.value || references.any {
@@ -194,14 +201,22 @@ internal class SyncReconciler(private val ledger: SyncLedger, private val contex
 
     private fun references(root: SyncRoot, id: String): Boolean = referencesPart(root, id).isNotEmpty()
     private fun referencesPart(root: SyncRoot, id: String): List<JsonObject> {
-        val details = root.value?.details() ?: return emptyList()
+        val value = root.value ?: return emptyList()
+        if (root.kind == "todo") {
+            val hits = buildList {
+                if (value.str("typeId") == id) add(value)
+                SyncJson.array(value, "contactIds").filter { it.asString == id }.forEach { add(value) }
+            }
+            return hits.ifEmpty { emptyList() }
+        }
+        val details = value.details() ?: return emptyList()
         val field = when (root.kind) { "person", "selfCard" -> "fields"; "collection" -> "records"; "tag" -> "members"; else -> return emptyList() }
         return details.items(field).filter { it.str("personId") == id || it.str("definitionId") == id }
     }
 
     companion object {
         const val INITIALIZED = "space/initialized"
-        val KINDS = setOf("person", "selfCard", "collection", "tag", "fieldDefinition")
+        val KINDS = setOf("person", "selfCard", "collection", "tag", "fieldDefinition", "todo", "todoType")
         private const val TAG = "SyncReconcilerTester"
     }
 }

@@ -6,6 +6,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import top.mcxiafeng.badger.data.MY_CONTACT_ID
 import top.mcxiafeng.badger.network.sync.SyncJson
 import top.mcxiafeng.badger.network.sync.SyncRoot
@@ -25,6 +26,8 @@ internal class WorkspaceCodec(private val ledger: SyncLedger, private val contex
             sql.rows("contacts").forEach { add(contact(it)) }
             sql.rows("card_collections").forEach { add(collection(it)) }
             sql.rows("tags").forEach { add(tag(it)) }
+            addAll(todoTypes())
+            addAll(todos())
         }
         Log.d(TAG, "已读取用户空间业务快照 roots=${roots.size}")
         return roots.associateBy { it.key }
@@ -170,6 +173,32 @@ internal class WorkspaceCodec(private val ledger: SyncLedger, private val contex
 
     private suspend fun referenceContact(local: Long): String = ledger.remote(
         if (local == MY_CONTACT_ID) "selfCard" else "person", local.toString())
+
+    private suspend fun todoTypes(): List<SyncRoot> = sql.rows("todo_types").map { row ->
+        val id = ledger.remote("todoType", row.str("id").orEmpty())
+        SyncRoot("todoType", id, value = SyncJson.obj(
+            "name" to row.str("name").orEmpty(), "color" to (row.num("color") and ARGB_MASK),
+            "createTime" to row.num("createTime")))
+    }
+
+    private suspend fun todos(): List<SyncRoot> = sql.rows("todos").map { row ->
+        val id = ledger.remote("todo", row.str("id").orEmpty())
+        val reminder = row["reminderDaysBefore"]?.takeUnless { it.isJsonNull }?.let { days ->
+            row.str("reminderTime")?.takeIf { it.isNotBlank() }?.let { time -> SyncJson.obj("daysBefore" to days.asLong, "time" to time) }
+        }
+        val contacts = row.str("contactIds")?.takeIf { it.isNotBlank() }?.let { encoded ->
+            JsonParser.parseString(encoded).asJsonArray.map { contactId ->
+                ledger.remote(if (contactId.asLong == MY_CONTACT_ID) "selfCard" else "person", contactId.asString)
+            }.distinct().sorted()
+        }
+        SyncRoot("todo", id, value = SyncJson.obj(
+            "title" to row.str("title").orEmpty(), "note" to row.str("note").orEmpty().ifEmpty { null },
+            "date" to row.str("date").orEmpty().ifEmpty { null }, "place" to row.str("place").orEmpty().ifEmpty { null },
+            "time" to row.str("time").orEmpty().ifEmpty { null }, "completed" to row.flag("completed"),
+            "createdAt" to row.num("createdAt"), "updatedAt" to row["updatedAt"]?.takeUnless { it.isJsonNull }?.asLong,
+            "reminder" to reminder, "typeId" to row.str("typeId")?.takeIf { it.isNotBlank() }?.let { ledger.remote("todoType", it) },
+            "contactIds" to SyncJson.element(contacts ?: emptyList<String>())))
+    }
 
     companion object {
         private const val TAG = "WorkspaceCodecTester"
