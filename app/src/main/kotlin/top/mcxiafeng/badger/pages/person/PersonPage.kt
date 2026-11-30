@@ -16,9 +16,11 @@ import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
@@ -80,6 +82,8 @@ import top.mcxiafeng.badger.ui.glass.IconButton
 import top.mcxiafeng.badger.ui.glass.OverlayListPopup
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.PageActionBar
+import top.mcxiafeng.badger.ui.glass.SaveIconButton
+import top.mcxiafeng.badger.ui.glass.TopAppBar
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import top.mcxiafeng.badger.ui.glass.ListPopupColumn
@@ -116,7 +120,7 @@ internal fun PersonScreen(
     Scaffold(progressiveTopBlur = true, topBar = { PersonTopBar(viewModel, selection, contactCount, onSearch, onCreateContact) },
         floatingActionButton = { PersonScanButton(!selection.enabled, onScan) },
         floatingToolbarPosition = ToolbarPosition.BottomCenter,
-        floatingToolbar = { PersonSelectionToolbar(viewModel, selection) }) { padding ->
+        floatingToolbar = {}) { padding ->
         val modifier = Modifier.fillMaxSize()
         val canPull = onRefresh != null && !selection.enabled
         val content: @Composable () -> Unit = {
@@ -157,13 +161,16 @@ private fun PersonTopBar(
         if (uri != null) viewModel.onQAuxvFileSelected(uri)
     }
     LaunchedEffect(Unit) { Log.d("PersonPageTester", "Full viewport; title and contact count pinned with actions") }
-    PageActionBar(title = if (selection.enabled) "已选择 ${selection.ids.size} 项" else "联系人",
-        subtitle = if (selection.enabled) "" else "共 $contactCount 位联系人", navigationIcon = {
-            if (selection.enabled) IconButton(onClick = viewModel::exitSelection) { Icon(Icons.Default.Close, "取消") }
-        }, actions = {
-            if (selection.enabled) {
-                PersonSelectAllButton(viewModel, selection)
-            } else {
+    if (selection.enabled) {
+        // 选择模式：与编辑信息页同款居中标题栏（title3 居中），
+        // 左侧取消退出选择；右上角"删除"（灰→红，规则同待办多选）
+        // 右侧"确定"（与其他页保存/确定按钮同一圆形玻璃样式）。
+        PersonSelectionTopBar(viewModel, selection)
+    } else {
+        PageActionBar(title = "联系人",
+            subtitle = "共${contactCount}个",
+            // 副标题底部与标题底部对齐：与待办页标题+计数同一位置关系。
+            subtitleBottomAligned = true, navigationIcon = {}, actions = {
                 GlassActionGroup {
                     IconButton(
                         onClick = {
@@ -187,8 +194,47 @@ private fun PersonTopBar(
                         onImport = { launcher.launch("*/*") },
                     )
                 }
-            }
-        })
+            })
+    }
+}
+
+/**
+ * 联系人多选顶栏。标题样式参考编辑信息页（居中 title3"已选择 N 项"）；
+ * 右上角动作与联系人页选择模式一致：删除（灰→红规则同待办多选）
+ * 在左、确定（与其他页 saves 同一圆形玻璃样式）在右。
+ */
+@Composable
+private fun PersonSelectionTopBar(viewModel: PersonViewModel, selection: PersonSelectionState) {
+    TopAppBar(title = "已选择 ${selection.ids.size} 项", navigationIcon = {
+        GlassButtonScope {
+            IconButton(onClick = viewModel::exitSelection) { Icon(Icons.Default.Close, "取消") }
+        }
+    }, actions = {
+        PersonSelectionActions(viewModel, selection)
+    })
+}
+
+/**
+ * 选择模式的右上角动作（联系人页与搜索页共用）：
+ * 删除按钮在左（灰→红规则同待办多选）、确定按钮在右（与其他页同款圆形玻璃样式）。
+ * 删除先弹确认，确认后在本组件内触发删除。
+ */
+@Composable
+internal fun PersonSelectionActions(viewModel: PersonViewModel, selection: PersonSelectionState) {
+    var showDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    // 删除在确定左边：灰→红规则同待办多选（选中即有 ready）。
+    DeleteIconButton(ready = selection.ids.isNotEmpty(), enabled = !selection.deleting,
+        onClick = { showDelete = true }, contentDescription = "删除")
+    Spacer(Modifier.width(BadgerSpacing.md))
+    GlassButtonScope {
+        SaveIconButton(ready = true, enabled = !selection.deleting,
+            onClick = viewModel::exitSelection, contentDescription = "确定")
+    }
+    if (showDelete) PersonDeleteDialog(selection.ids.size, onDismiss = { showDelete = false }, onConfirm = {
+        showDelete = false
+        scope.launch { viewModel.deleteSelectedContacts() }
+    })
 }
 
 @Composable
@@ -233,30 +279,6 @@ private fun PersonScanButton(visible: Boolean, onScan: () -> Unit) {
         FloatingActionButton(onClick = onScan, modifier = Modifier.padding(bottom = LocalFloatingBarBottomPadding.current),
             icon = Icons.Outlined.QrCodeScanner, contentDescription = "扫码")
     }
-}
-
-@Composable
-internal fun PersonSelectionToolbar(viewModel: PersonViewModel, selection: PersonSelectionState) {
-    var showDelete by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    AnimatedVisibility(selection.enabled && selection.ids.isNotEmpty(), enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
-        Box(Modifier.padding(bottom = LocalFloatingBarBottomPadding.current)) {
-            // Same circular delete affordance as the todo list: gray until something is selected,
-            // error red once ready, glass surface following the material setting.
-            GlassButtonScope {
-                DeleteIconButton(
-                    ready = selection.ids.isNotEmpty() && !selection.selectingAll && !selection.deleting,
-                    enabled = !selection.selectingAll && !selection.deleting,
-                    onClick = { showDelete = true },
-                    contentDescription = "删除",
-                )
-            }
-        }
-    }
-    if (showDelete) PersonDeleteDialog(selection.ids.size, onDismiss = { showDelete = false }, onConfirm = {
-        showDelete = false
-        scope.launch { viewModel.deleteSelectedContacts() }
-    })
 }
 
 @Composable

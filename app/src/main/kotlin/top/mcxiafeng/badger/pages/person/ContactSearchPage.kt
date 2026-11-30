@@ -79,7 +79,7 @@ internal fun ContactSearchScreen(viewModel: PersonViewModel, onBack: () -> Unit,
             )
         },
         floatingToolbarPosition = ToolbarPosition.BottomCenter,
-        floatingToolbar = { PersonSelectionToolbar(viewModel, selection) },
+        floatingToolbar = {},
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (!selection.enabled) ContactSearchField(query, { query = it }, dismissKeyboard, focusOnEntry) {
@@ -127,8 +127,9 @@ private fun ContactSearchTopBar(
             }
         },
         actions = {
-            if (selection.enabled) PersonSelectAllButton(viewModel, selection)
-            else if (onSelect != null) PersonMoreMenu(onSelect = onSelect)
+            if (selection.enabled) {
+                PersonSelectionActions(viewModel, selection)
+            } else if (onSelect != null) PersonMoreMenu(onSelect = onSelect)
         },
     )
 }
