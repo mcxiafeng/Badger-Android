@@ -36,6 +36,7 @@ import top.mcxiafeng.badger.ocr.buildLaunchAction
 import top.mcxiafeng.badger.ui.components.LaunchActionButtons
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
+import top.mcxiafeng.badger.ui.designsystem.starSelectedColor
 import top.mcxiafeng.badger.ui.glass.FloatingToolbar
 import top.mcxiafeng.badger.ui.glass.GlassActionGroup
 import top.mcxiafeng.badger.ui.glass.GlassBackButton
@@ -184,7 +185,9 @@ private fun ContactDetailReadTopBar(
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = "添加到名片夹",
-                        tint = if (hasCollections) MiuixTheme.colorScheme.primary
+                        // 已加入名片夹：星标用比强调色饱和度/明度更高的选中色，
+                        // 与未加入时的普通前景色形成明显档差。
+                        tint = if (hasCollections) starSelectedColor()
                         else LocalContentColor.current,
                     )
                 }

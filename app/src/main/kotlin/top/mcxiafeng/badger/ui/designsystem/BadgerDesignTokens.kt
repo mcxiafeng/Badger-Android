@@ -1,9 +1,13 @@
 package top.mcxiafeng.badger.ui.designsystem
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Badger 设计 token（移植自 dev 分支 shared/ui/designsystem/BadgerDesignTokens）。
@@ -165,3 +169,35 @@ object BadgerDesignColors {
     val successDark: Color = Color(0xFF22C55E)
     val contactShareQrDarkBackground: Color = Color(0xFFE0E0E0)
 }
+
+/**
+ * 星标选中色（联系人详情页"加入名片夹"后的 ⭐ tint）相对当前强调色的抬升量：
+ * 色相保持不变，饱和度与明度各抬升一个可感知的档位，让已加入状态明显
+ * 区别于未加入的普通强调色使用（如编辑按钮、导航高亮）。
+ * 数值经 [StarSelectedColorTest] 对全部外观强调色（浅色/深色两套）验证不越界。
+ */
+const val STAR_SELECTED_SATURATION_BOOST = 0.25f
+const val STAR_SELECTED_VALUE_BOOST = 0.15f
+
+/**
+ * 在 HSV 空间抬升饱和度与明度并 clamp 到 [0,1]，色相保持不变。
+ * 用于星标选中色：比强调色饱和度更高、明度更高的变体。
+ */
+fun Color.boostSaturationAndValue(saturationBoost: Float, valueBoost: Float): Color {
+    if (saturationBoost == 0f && valueBoost == 0f) return this
+    val hsv = floatArrayOf(0f, 0f, 0f)
+    android.graphics.Color.colorToHSV(toArgb(), hsv)
+    hsv[1] = (hsv[1] + saturationBoost).coerceIn(0f, 1f)
+    hsv[2] = (hsv[2] + valueBoost).coerceIn(0f, 1f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+/**
+ * 星标选中色：当前主题强调色经饱和度/明度抬升后的变体。
+ * 计算结果按主题缓存，避免每次重组重复做 HSV 往返。
+ */
+@Composable
+fun starSelectedColor(primary: Color = MiuixTheme.colorScheme.primary): Color =
+    remember(primary) {
+        primary.boostSaturationAndValue(STAR_SELECTED_SATURATION_BOOST, STAR_SELECTED_VALUE_BOOST)
+    }
