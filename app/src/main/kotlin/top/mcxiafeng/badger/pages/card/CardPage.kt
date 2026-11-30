@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.card
 
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 
 import android.content.Intent
@@ -652,7 +653,7 @@ fun CardScreen(
     val currentCollectionConflictIndex = importCollectionActions.size
     val currentCollectionConflict = collectionConflicts.getOrNull(currentCollectionConflictIndex)
     if (currentCollectionConflict != null) {
-        WindowDialog(
+        TextEditingWindowDialog(
             show = true,
             title = "导入「${currentCollectionConflict.collectionExport.name}」",
             onDismissRequest = {

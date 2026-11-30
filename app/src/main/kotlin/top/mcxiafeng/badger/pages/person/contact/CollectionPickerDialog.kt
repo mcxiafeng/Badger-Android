@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 
 import androidx.compose.foundation.clickable
@@ -36,7 +37,6 @@ import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.CardCollection
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
@@ -89,7 +89,7 @@ internal fun CollectionPickerDialog(
         }
     }
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "添加到名片夹",
         onDismissRequest = onDismiss

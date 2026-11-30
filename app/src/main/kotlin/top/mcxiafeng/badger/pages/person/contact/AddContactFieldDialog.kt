@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 
 import android.util.Log
@@ -45,7 +46,6 @@ import top.mcxiafeng.badger.ocr.buildPlatformLink
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.components.PlatformIcon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -110,7 +110,7 @@ internal fun AddContactFieldDialog(
     val currentItem = selectedItem
     val currentDef = (currentItem as? GridItem.SystemOrPlatform)?.def
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = if (isGridPhase) "增加联系方式" else "添加 ${currentItem?.displayName ?: ""}",
         onDismissRequest = onDismiss,

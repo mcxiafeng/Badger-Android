@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,7 +41,6 @@ import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.pages.settings.toArgbLong
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.ColorPalette
 import top.yukonga.miuix.kmp.basic.Icon
@@ -92,7 +92,7 @@ internal fun ScanMarkerPickerDialog(
         }
     }
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "本次扫描标记",
         summary = if (selectedId == null) "不标记" else "标记本次扫描涉及的所有联系人",

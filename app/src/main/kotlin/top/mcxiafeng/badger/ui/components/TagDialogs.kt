@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.ui.components
 
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.yukonga.miuix.kmp.basic.ColorPalette
 import top.yukonga.miuix.kmp.basic.TextField
 
@@ -64,7 +65,7 @@ fun TagRenameDialog(
     if (!show) return
     var name by remember(tag.id) { mutableStateOf(tag.name) }
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "重命名标签",
         summary = tag.name,
@@ -347,7 +348,7 @@ fun TagCreateDialog(
     }
     var selectedColor by remember { mutableStateOf(presetColors.first()) }
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "新建标签",
         summary = "为标签设置名称和颜色",

@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +39,6 @@ import top.mcxiafeng.badger.ocr.buildPlatformLink
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
@@ -139,7 +139,7 @@ fun AddPlatformWindowDialog(
         FIELD_DEF_MAP[selectedFieldKey]
     }
 
-    if (show) WindowDialog(
+    if (show) TextEditingWindowDialog(
         show = true,
         title = if (mode == AddEditMode.EDIT) "编辑平台" else if (isGridPhase) "添加社交平台" else "添加 ${currentFieldDef?.displayName ?: customPlatformName}",
         summary = if (isGridPhase) "选择一个平台" else null,

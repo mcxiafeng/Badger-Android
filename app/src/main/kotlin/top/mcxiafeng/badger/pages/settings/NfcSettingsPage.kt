@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.settings
 
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 
 
@@ -396,7 +397,7 @@ internal fun NfcSettingsPage(onBack: () -> Unit) {
         var createUrl by remember { mutableStateOf("") }
         var creating by remember { mutableStateOf(false) }
         var createError by remember { mutableStateOf<String?>(null) }
-        WindowDialog(
+        TextEditingWindowDialog(
             show = true,
             title = "创建短链接",
             onDismissRequest = { showCreateDialog = false }

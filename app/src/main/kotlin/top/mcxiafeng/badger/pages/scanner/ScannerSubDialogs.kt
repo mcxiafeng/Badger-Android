@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.scanner
 
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 
 import android.util.Log
@@ -51,7 +52,7 @@ internal fun ContactPickerDialog(
         .collectAsState(initial = emptyList())
     Log.d("Tester", "ContactPickerDialog: 搜索查询='$searchQuery', 联系人数量=${contacts.size}")
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "选择联系人",
         onDismissRequest = onDismiss

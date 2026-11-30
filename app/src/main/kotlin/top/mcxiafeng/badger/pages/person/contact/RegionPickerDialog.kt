@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import top.mcxiafeng.badger.data.repository.GaodeDistrict
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.yukonga.miuix.kmp.basic.BreadcrumbBar
 import top.yukonga.miuix.kmp.basic.BreadcrumbItem
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
@@ -139,7 +140,7 @@ fun RegionPickerDialog(
         if (country != null) viewModel.loadInitial(country, current, contactId)
     }
 
-    WindowDialog(show = true, title = "选择地区", onDismissRequest = onDismiss) {
+    TextEditingWindowDialog(show = true, title = "选择地区", onDismissRequest = onDismiss) {
         RegionPickerContent(state, country, current, onDismiss, onConfirm, viewModel)
     }
 }

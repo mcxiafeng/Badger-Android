@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.todo
 
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
 
 import android.util.Log
@@ -59,7 +60,6 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
 fun TodoTypeManagerPage(onBack: () -> Unit, viewModel: TodoViewModel = hiltViewModel()) {
@@ -232,7 +232,7 @@ private fun TodoTypeEditor(
 ) {
     var name by rememberSaveable { mutableStateOf(type?.name.orEmpty()) }
     var color by rememberSaveable { mutableStateOf(type?.color ?: TodoType.presets.first().color) }
-    WindowDialog(show = true, title = if (type == null) "新建类型" else "编辑类型", onDismissRequest = onDismiss) {
+    TextEditingWindowDialog(show = true, title = if (type == null) "新建类型" else "编辑类型", onDismissRequest = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
             TextField(cornerRadius = BadgerRadius.surface, value = name, onValueChange = { name = it }, label = "类型名称", enabled = !state.saving,
                 singleLine = true, modifier = Modifier.fillMaxWidth())

@@ -18,9 +18,9 @@ import java.time.Instant
 import java.time.LocalTime
 import top.mcxiafeng.badger.data.todo.TodoReminder
 import top.mcxiafeng.badger.data.todo.at
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
-import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -66,7 +66,7 @@ private fun TodoReminderDialog(value: TodoReminder?, onDismiss: () -> Unit, onCo
     var clock by rememberSaveable { mutableStateOf(value?.time ?: DEFAULT_CLOCK.toString()) }
     var selectTime by rememberSaveable { mutableStateOf(false) }
     val dayCount = days.toIntOrNull()?.takeIf { it >= 0 }
-    WindowDialog(show = true, title = "提醒时间", onDismissRequest = onDismiss) {
+    TextEditingWindowDialog(show = true, title = "提醒时间", onDismissRequest = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
             TextField(cornerRadius = BadgerRadius.surface, value = days, onValueChange = { days = it }, label = "提前天数（0 为当天）",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,

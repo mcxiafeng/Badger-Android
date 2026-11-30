@@ -29,6 +29,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
+import top.mcxiafeng.badger.ui.components.ProvideTextEditingToolbar
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -102,7 +103,7 @@ private fun PopupWindowContent(
     CompositionLocalProvider(LocalDismissState provides dismiss, LocalModalPopupWindow provides modal) {
         Box(Modifier.fillMaxSize().then(closingGate)) {
             if (modal) ModalPopupDim(motion)
-            content()
+            ProvideTextEditingToolbar(content = content)
         }
     }
 }

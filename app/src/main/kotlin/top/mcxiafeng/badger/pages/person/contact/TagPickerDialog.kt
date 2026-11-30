@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -40,7 +41,6 @@ import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
@@ -92,7 +92,7 @@ internal fun TagPickerDialog(
         }
     }
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "选择标签",
         summary = if (checkedMap.values.count { it } > 0) "已选 ${checkedMap.values.count { it }} 个" else "",

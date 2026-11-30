@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.card
 
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 
 import android.graphics.Bitmap
@@ -53,7 +54,6 @@ import top.mcxiafeng.badger.ui.components.ImageCropDialog
 import top.mcxiafeng.badger.utils.Methods
 import top.mcxiafeng.badger.utils.extractDominantColor
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -114,7 +114,7 @@ fun CreateCollectionDialog(
         )
     }
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "新建名片夹",
         onDismissRequest = onDismiss
@@ -263,7 +263,7 @@ fun EditCollectionDialog(
         )
     }
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "编辑名片夹",
         onDismissRequest = discardChanges
@@ -370,7 +370,7 @@ fun ContactSelectDialog(
     val contacts by repository.searchContacts(searchQuery).collectAsState(initial = emptyList())
     val available = contacts.filter { it.id !in existingContactIds }
 
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "添加联系人",
         onDismissRequest = onDismiss

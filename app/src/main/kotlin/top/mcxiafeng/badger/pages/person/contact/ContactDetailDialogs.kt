@@ -45,6 +45,7 @@ import top.mcxiafeng.badger.ui.components.CropConfig
 import top.mcxiafeng.badger.ui.components.CropMode
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.components.ImageCropDialog
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.utils.BILIBILI_HEADERS
 import top.mcxiafeng.badger.utils.HttpUtil
 import top.mcxiafeng.badger.utils.Methods
@@ -66,7 +67,7 @@ internal fun ContactDetailEditNameDialog(
     onSave: (newName: String) -> Unit,
 ) {
     if (!show) return
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = "编辑姓名",
         summary = "",

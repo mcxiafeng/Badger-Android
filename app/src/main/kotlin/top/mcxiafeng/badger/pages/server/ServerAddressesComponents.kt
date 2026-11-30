@@ -3,6 +3,7 @@ package top.mcxiafeng.badger.pages.server
 import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +45,6 @@ import top.mcxiafeng.badger.network.core.ServerAddress
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
@@ -322,7 +322,7 @@ internal fun AddressEditorDialog(
     onSave: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    WindowDialog(
+    TextEditingWindowDialog(
         show = true,
         title = if (editingUrl == null) "添加连接地址" else "编辑连接地址",
         summary = "为同一服务器添加内网、公网等地址，按照列表顺序尝试连接。",

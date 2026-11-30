@@ -19,6 +19,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import top.mcxiafeng.badger.data.AppearanceMode
 import top.mcxiafeng.badger.data.AppearanceState
 import top.mcxiafeng.badger.pages.settings.AppearanceViewModel
+import top.mcxiafeng.badger.ui.components.ProvideTextEditingToolbar
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.glass.LocalAppDarkTheme
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -74,8 +75,9 @@ internal fun AppTheme(appearance: AppearanceState, content: @Composable () -> Un
         CompositionLocalProvider(
             LocalContentColor provides MiuixTheme.colorScheme.onBackground,
             LocalAppDarkTheme provides dark,
-            content = content,
-        )
+        ) {
+            ProvideTextEditingToolbar(content = content)
+        }
     }
 }
 
