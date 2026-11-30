@@ -65,21 +65,21 @@ fun CreateContactPage(
 
 @Composable
 private fun ContactDraftTopBar(state: ContactDraftUiState, isEditing: Boolean, onBack: () -> Unit, onSave: () -> Unit) {
-    TopAppBar(title = if (isEditing) "编辑名片" else "新建名片", navigationIcon = {
+    TopAppBar(title = if (isEditing) "编辑名片" else "新建联系人", navigationIcon = {
         IconButton(onClick = onBack, enabled = !state.isSaving) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
         }
     }, actions = {
         IconButton(onClick = onSave, enabled = state.canSave) {
             if (state.isSaving) CircularProgressIndicator()
-            else Icon(Icons.Default.Check, "保存名片")
+            else Icon(Icons.Default.Check, "保存联系人")
         }
     })
 }
 
 @Composable
 private fun ContactDraftDiscardDialog(isEditing: Boolean, onDismiss: () -> Unit, onDiscard: () -> Unit) {
-    WindowDialog(show = true, title = if (isEditing) "放弃编辑？" else "放弃新建名片？",
+    WindowDialog(show = true, title = if (isEditing) "放弃编辑？" else "放弃新建联系人？",
         summary = if (isEditing) "本次对名片的修改尚未保存。" else "填写的内容尚未保存。",
         onDismissRequest = onDismiss) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

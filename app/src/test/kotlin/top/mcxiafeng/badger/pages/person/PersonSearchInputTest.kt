@@ -279,7 +279,7 @@ class PersonSearchInputTest {
         composeRule.runOnIdle { draftState.value = draftState.value.copy(dirty = true) }
 
         composeRule.runOnIdle { backDispatcher.onBackPressed() }
-        composeRule.onNodeWithText("放弃新建名片？").assertIsDisplayed()
+        composeRule.onNodeWithText("放弃新建联系人？").assertIsDisplayed()
         composeRule.onNodeWithText("继续编辑").performClick()
         composeRule.onNodeWithText("姓名 / 昵称（必填）").assertIsDisplayed()
     }
