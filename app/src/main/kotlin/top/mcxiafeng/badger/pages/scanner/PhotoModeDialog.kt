@@ -38,8 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
-import top.mcxiafeng.badger.data.repository.ContactRepository
-import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.MergeChoice
 import top.mcxiafeng.badger.network.ContactType
 import top.mcxiafeng.badger.network.adapter.PlatformAdapterRegistry
@@ -74,8 +72,7 @@ internal fun PhotoModeDialog(
     existingContact: Contact? = null,
     hasMergeableFields: Boolean = true,
     isImportToProfile: Boolean = false,
-    repository: ContactRepository,
-    tagRepository: TagRepository? = null,
+    viewModel: ScannerViewModel,
     markerConfig: ScanMarkerConfig = ScanMarkerConfig(),
     onMarkerConfigChange: (ScanMarkerConfig) -> Unit = {},
     onDismiss: () -> Unit,
@@ -302,14 +299,12 @@ internal fun PhotoModeDialog(
         }
         Column(modifier = Modifier.fillMaxWidth()) {
             // 顶部「本次扫描标记 Tag」配置面板 —— isImportToProfile=true 时跳过
-            if (tagRepository != null) {
-                ScanMarkerConfigRow(
-                    markerConfig = markerConfig,
-                    onMarkerConfigChange = onMarkerConfigChange,
-                    tagRepository = tagRepository,
-                    enabled = !isImportToProfile,
-                )
-            }
+            ScanMarkerConfigRow(
+                markerConfig = markerConfig,
+                onMarkerConfigChange = onMarkerConfigChange,
+                viewModel = viewModel,
+                enabled = !isImportToProfile,
+            )
             // 主行：头像 + 名字 + 平台标签
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -706,7 +701,7 @@ internal fun PhotoModeDialog(
     // 联系人选择器
     if (showContactPicker) {
         ContactPickerDialog(
-            repository = repository,
+            viewModel = viewModel,
             onDismiss = { showContactPicker = false },
             onContactSelected = { contact ->
                 showContactPicker = false

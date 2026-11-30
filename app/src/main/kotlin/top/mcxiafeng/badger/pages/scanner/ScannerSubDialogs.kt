@@ -19,7 +19,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
-import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.network.NetworkResolveResult
 import top.mcxiafeng.badger.ocr.AiOcrConfig
 import top.mcxiafeng.badger.ocr.ALIAS_TO_KEY_MAP
@@ -42,13 +41,13 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
  */
 @Composable
 internal fun ContactPickerDialog(
-    repository: ContactRepository,
+    viewModel: ScannerViewModel,
     onDismiss: () -> Unit,
     onContactSelected: (Contact) -> Unit
 ) {
     Log.d("Tester", "ContactPickerDialog: 显示对话框")
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    val contacts by repository.searchContacts(searchQuery)
+    val contacts by viewModel.searchContacts(searchQuery)
         .collectAsState(initial = emptyList())
     Log.d("Tester", "ContactPickerDialog: 搜索查询='$searchQuery', 联系人数量=${contacts.size}")
 

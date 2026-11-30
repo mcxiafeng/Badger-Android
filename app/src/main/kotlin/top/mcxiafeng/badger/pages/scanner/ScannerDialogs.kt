@@ -18,9 +18,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.data.Contact
-import top.mcxiafeng.badger.data.repository.ContactRepository
-import top.mcxiafeng.badger.data.repository.FieldRepository
-import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.MergeChoice
 import top.mcxiafeng.badger.network.ContactNetworkResolver
 import top.mcxiafeng.badger.network.ContactType
@@ -66,7 +63,7 @@ data class ScanMarkerConfig(
 internal fun ScanMarkerConfigRow(
     markerConfig: ScanMarkerConfig,
     onMarkerConfigChange: (ScanMarkerConfig) -> Unit,
-    tagRepository: TagRepository,
+    viewModel: ScannerViewModel,
     enabled: Boolean = true,
 ) {
     if (!enabled) return  // 导入到我的名片时跳过
@@ -142,7 +139,7 @@ internal fun ScanMarkerConfigRow(
     if (showPicker) {
         ScanMarkerPickerDialog(
             show = true,
-            tagRepository = tagRepository,
+            viewModel = viewModel,
             currentTagId = markerConfig.tagId,
             onDismiss = { showPicker = false },
             onPicked = { pickedId, pickedName, pickedColor ->
@@ -184,8 +181,7 @@ internal fun ScanMarkerConfigRow(
  */
 @Composable
 internal fun ResultDialog(
-    repository: ContactRepository,
-    fieldRepository: FieldRepository,
+    viewModel: ScannerViewModel,
     show: Boolean,
     qrCodeContents: List<String>,
     ocrExtractedInfo: ExtractedContactInfo? = null,
@@ -194,7 +190,6 @@ internal fun ResultDialog(
     aiOcrError: String? = null,
     photoNoResult: Boolean = false,
     isImportToProfile: Boolean = false,
-    tagRepository: TagRepository? = null,
     onDismiss: () -> Unit,
     onConfirm: (List<Pair<String, ExtractedContactInfo>>, Contact?, Map<String, MergeChoice>, ScanMarkerConfig) -> Unit,
     onAttachToExisting: (Contact, ExtractedContactInfo, ScanMarkerConfig) -> Unit
@@ -441,17 +436,12 @@ internal fun ResultDialog(
             duplicateFieldKeys = emptySet()
             return@LaunchedEffect
         }
-        val dupResult = withContext(Dispatchers.IO) {
-            repository.checkDuplicate(
-                newContactName = ocrExtractedInfo?.name ?: "未知联系人",
-                fieldValues = fieldValues,
-                customFieldValues = emptyMap()
-            )
-        }
+        val dupResult = viewModel.checkDuplicate(
+            newContactName = ocrExtractedInfo?.name ?: "未知联系人",
+            fieldValues = fieldValues
+        )
         if (dupResult.existingContact != null) {
-            val existingMap = withContext(Dispatchers.IO) {
-                fieldRepository.getFieldValueMapByContact(dupResult.existingContact.id)
-            }
+            val existingMap = viewModel.fieldValueMap(dupResult.existingContact.id)
             // 同 key 同值 → 重复（黄色标签，禁止选择）
             duplicateFieldKeys = fieldValues.keys.filter { key ->
                 val newValue = fieldValues[key] ?: return@filter false
@@ -498,8 +488,7 @@ internal fun ResultDialog(
             existingContact = duplicateExistingContact,
             hasMergeableFields = hasMergeableFields,
             isImportToProfile = isImportToProfile,
-            repository = repository,
-            tagRepository = tagRepository,
+            viewModel = viewModel,
             markerConfig = markerConfig,
             onMarkerConfigChange = { markerConfig = it },
             onDismiss = dismissRequest,
@@ -517,8 +506,7 @@ internal fun ResultDialog(
             existingContact = duplicateExistingContact,
             hasMergeableFields = hasMergeableFields,
             isImportToProfile = isImportToProfile,
-            repository = repository,
-            tagRepository = tagRepository,
+            viewModel = viewModel,
             markerConfig = markerConfig,
             onMarkerConfigChange = { markerConfig = it },
             onDismiss = dismissRequest,

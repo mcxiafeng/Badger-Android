@@ -37,7 +37,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.pages.settings.toArgbLong
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -60,7 +59,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
  * - 提供新建入口(输入名字 + 选颜色,与 TagPickerDialog 类似的体验)
  *
  * @param show 是否显示
- * @param tagRepository 注入:用于 observeAllTags + upsertTag
+ * @param viewModel 提供标签列表与新建标签（observeAllTags + upsertTag）
  * @param currentTagId 当前已选 Tag.id(给 chip 标记选中态);`null` 表示「无」
  * @param onDismiss 关闭回调
  * @param onPicked 用户点选 chip 后的回调:`Pair(tagId, tagName, tagColor)` 或 `Triple(null, "", default)` 表示「无」
@@ -69,7 +68,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 @Composable
 internal fun ScanMarkerPickerDialog(
     show: Boolean,
-    tagRepository: TagRepository,
+    viewModel: ScannerViewModel,
     currentTagId: Long?,
     onDismiss: () -> Unit,
     onPicked: (tagId: Long?, tagName: String, tagColor: Long) -> Unit,
@@ -86,7 +85,7 @@ internal fun ScanMarkerPickerDialog(
     var selectedId by remember(currentTagId) { mutableStateOf(currentTagId) }
 
     LaunchedEffect(Unit) {
-        tagRepository.observeAllTags().collect { list ->
+        viewModel.observeAllTags().collect { list ->
             allTags = list
             isLoading = false
         }
@@ -215,7 +214,7 @@ internal fun ScanMarkerPickerDialog(
                                 if (name.isNotBlank()) {
                                     scope.launch {
                                         try {
-                                            val newId = tagRepository.upsertTag(name, newTagColor, source = "manual")
+                                            val newId = viewModel.upsertTag(name, newTagColor, source = "manual")
                                             Log.d(TAG, "新建标记 Tag: id=$newId name=$name")
                                             onPicked(newId, name, newTagColor)
                                             newTagName = ""

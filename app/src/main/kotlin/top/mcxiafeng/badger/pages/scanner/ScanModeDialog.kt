@@ -14,10 +14,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
-import top.mcxiafeng.badger.data.repository.ContactRepository
-import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.MergeChoice
+import top.mcxiafeng.badger.ocr.BARE_DIGIT_ACCOUNT
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
+import top.mcxiafeng.badger.ocr.MAINLAND_PHONE
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -43,8 +43,7 @@ internal fun ScanModeDialog(
     existingContact: Contact? = null,
     hasMergeableFields: Boolean = true,
     isImportToProfile: Boolean = false,
-    repository: ContactRepository,
-    tagRepository: TagRepository? = null,
+    viewModel: ScannerViewModel,
     markerConfig: ScanMarkerConfig = ScanMarkerConfig(),
     onMarkerConfigChange: (ScanMarkerConfig) -> Unit = {},
     onDismiss: () -> Unit,
@@ -87,14 +86,12 @@ internal fun ScanModeDialog(
 
         Column(modifier = Modifier.fillMaxWidth()) {
             // 顶部「本次扫描标记 Tag」配置面板 —— isImportToProfile=true 时跳过
-            if (tagRepository != null) {
-                ScanMarkerConfigRow(
-                    markerConfig = markerConfig,
-                    onMarkerConfigChange = onMarkerConfigChange,
-                    tagRepository = tagRepository,
-                    enabled = !isImportToProfile,
-                )
-            }
+            ScanMarkerConfigRow(
+                markerConfig = markerConfig,
+                onMarkerConfigChange = onMarkerConfigChange,
+                viewModel = viewModel,
+                enabled = !isImportToProfile,
+            )
             if (content == null) {
                 Text(
                     text = "未识别到有效信息",
@@ -421,7 +418,7 @@ internal fun ScanModeDialog(
     // 联系人选择器
     if (showContactPicker) {
         ContactPickerDialog(
-            repository = repository,
+            viewModel = viewModel,
             onDismiss = { showContactPicker = false },
             onContactSelected = { contact ->
                 showContactPicker = false
@@ -459,11 +456,11 @@ internal fun parseLocalContent(content: String): ExtractedContactInfo? {
     } else if (Regex("^[a-zA-Z0-9_-]+@[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)+$").matches(content)) {
         email = content
         matched = true
-    } else if (Regex("^1[3-9]\\d{9}$").matches(content)) {
+    } else if (MAINLAND_PHONE.matches(content)) {
         phone = content
         matched = true
-    } else if (Regex("^\\d{5,15}$").matches(content)) {
-        // 纯数字 5-15 位，可能是 QQ 号
+    } else if (BARE_DIGIT_ACCOUNT.matches(content)) {
+        // 纯数字 5-15 位，可能是 QQ 号（规则与添加平台输入共用，见 PlatformFields.BARE_DIGIT_ACCOUNT）
         platforms["qq"] = content
         matched = true
     } else if (content.contains("qq.com") || content.contains("tencent.com")) {
