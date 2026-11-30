@@ -617,6 +617,7 @@ private fun MainTabContent(
     when (MainTab.entries[page]) {
         MainTab.MY_CARD -> SocialRoute(
             accountSync = accountSync,
+            isActive = pagerState.currentPage == page,
             onReauthenticate = navigateToAuth,
             navigateToContacts = { scope.launch { pagerState.animateScrollToPage(MainTab.CONTACTS.ordinal) } },
             onNavigateToProfile = { navController.pushUnique(Route.ContactDetail(contactId = -1L)) },

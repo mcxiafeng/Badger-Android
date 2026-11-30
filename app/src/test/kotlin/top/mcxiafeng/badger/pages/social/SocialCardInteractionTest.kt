@@ -98,6 +98,30 @@ class SocialCardInteractionTest {
     }
 
     @Test
+    fun exchangeControlsShowCancelAndKeepRetryExplicit() {
+        var state by mutableStateOf(HceViewModel.HceUiState(supported = true, enabled = true))
+        var starts = 0
+        composeRule.setContent {
+            MiuixTheme {
+                Scaffold {
+                    HceControlCard(state, null, {}, {}, onStart = {
+                        starts++
+                        state = state.copy(receiving = true)
+                    }, onDiscardRetry = { state = state.copy(retryAvailable = false) }, onCancel = {
+                        state = state.copy(receiving = false, retryAvailable = true)
+                    })
+                }
+            }
+        }
+        composeRule.onNodeWithText("发起交换").performClick()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.onNodeWithText("重试上次发送").assertExists()
+        composeRule.onNodeWithText("放弃重试").performClick()
+        composeRule.onNodeWithText("发起交换").assertExists()
+        composeRule.runOnIdle { assertThat(starts).isEqualTo(1) }
+    }
+
+    @Test
     fun titleAndSignatureStayAtBottomLeftWithAndWithoutBackgroundImage() {
         var cover by mutableStateOf<Bitmap?>(null)
         composeRule.setContent {

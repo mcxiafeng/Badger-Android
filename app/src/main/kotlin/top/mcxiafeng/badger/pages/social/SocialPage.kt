@@ -6,6 +6,7 @@ import android.os.Build
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,7 +38,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.hilt.navigation.compose.hiltViewModel
-import top.mcxiafeng.badger.NfcIntentBus
 import top.mcxiafeng.badger.network.ShortLinkService
 import top.mcxiafeng.badger.data.isDeveloperMode
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
@@ -77,6 +78,7 @@ private const val CARD_IMAGE_FILE_NAME = "card_image.webp"
 @Composable
 fun SocialRoute(
     accountSync: AccountViewModel,
+    isActive: Boolean = true,
     navigateToContacts: () -> Unit = {},
     onNavigateToProfile: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
@@ -93,6 +95,7 @@ fun SocialRoute(
     val hceHandler = rememberHceHandler()
     SocialScreen(
         uiState = uiState,
+        isActive = isActive,
         reloginWarning = needsRelogin,
         onReauthenticate = onReauthenticate,
         onSelectPlatform = viewModel::selectPlatform,
@@ -107,15 +110,15 @@ fun SocialRoute(
         onHceToggle = { enabled ->
             val selected = uiState.platforms.getOrNull(uiState.selectedPlatformIndex)
             val url = selected?.second?.jumpLink?.takeIf { it.isNotBlank() }
-            hceViewModel.setEnabled(enabled, url, uiState.profile?.name, uiState.profile?.bio, hceHandler)
+            hceViewModel.setEnabled(enabled, url, uiState.profile?.name, uiState.profile?.bio)
         },
-        onHceStartReceive = { handler -> hceViewModel.startReceive(handler) },
-        onHceCancelReceive = { handler -> hceViewModel.cancelReceive(handler) },
-        onHceSave = { hceViewModel.saveIncoming() },
-        onHceDismiss = { hceViewModel.dismissIncoming() },
-        onResumeForegroundDispatch = { handler -> hceViewModel.onResumeForegroundDispatch(handler) },
-        onPauseForegroundDispatch = { handler -> hceViewModel.onPauseForegroundDispatch(handler) },
-        onNfcIntent = { tag -> hceViewModel.onNfcIntent(tag) },
+        onHceStartReceive = hceViewModel::startReceive,
+        onHceCancelReceive = hceViewModel::cancelReceive,
+        onHceSave = hceViewModel::saveIncoming,
+        onHceDismiss = hceViewModel::dismissIncoming,
+        onHceAccepting = hceViewModel::setAccepting,
+        onHceDiscardRetry = hceViewModel::discardRetry,
+        onHceResume = hceViewModel::refreshHardware,
         hceRefreshEmulation = {
             val selected = uiState.platforms.getOrNull(uiState.selectedPlatformIndex)
             hceViewModel.refreshEmulation(
@@ -134,6 +137,7 @@ fun SocialRoute(
 @Composable
 fun SocialScreen(
     uiState: SocialUiState,
+    isActive: Boolean = true,
     reloginWarning: Boolean = false,
     onReauthenticate: () -> Unit = {},
     onSelectPlatform: (Int) -> Unit = {},
@@ -146,25 +150,25 @@ fun SocialScreen(
     hceState: HceViewModel.HceUiState = HceViewModel.HceUiState(),
     hceHandler: HceActivityHandler? = null,
     onHceToggle: (Boolean) -> Unit = {},
-    onHceStartReceive: (HceActivityHandler) -> Unit = {},
-    onHceCancelReceive: (HceActivityHandler) -> Unit = {},
-    onHceSave: () -> Unit = {},
-    onHceDismiss: () -> Unit = {},
+    onHceStartReceive: (HceActivityHandler, Boolean) -> Unit = { _, _ -> },
+    onHceCancelReceive: () -> Unit = {},
+    onHceSave: (String) -> Unit = {},
+    onHceDismiss: (String) -> Unit = {},
+    onHceAccepting: (Boolean) -> Unit = {},
+    onHceDiscardRetry: () -> Unit = {},
+    onHceResume: () -> Unit = {},
     hceRefreshEmulation: () -> Unit = {},
-    onResumeForegroundDispatch: (HceActivityHandler) -> Unit = {},
-    onPauseForegroundDispatch: (HceActivityHandler) -> Unit = {},
-    onNfcIntent: (android.nfc.Tag?) -> Unit = {},
     onNavigateToProfile: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToAddPlatform: () -> Unit = {},
     onLoadPlatformProfile: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val activity = context as? android.app.Activity
+    val activity = LocalActivity.current
     val nfcHandler = remember(activity) {
         object : NfcActivityHandler {
             override fun startWriting(uri: String) {
-                Log.d("Tester", "NfcActivityHandler.startWriting: uri=$uri")
+                Log.d("SocialPageTester", "发起实体 NFC 标签写入")
                 val act = activity ?: run {
                     Log.w("Tester", "NfcActivityHandler.startWriting: activity is null")
                     return
@@ -282,29 +286,20 @@ fun SocialScreen(
     val selectedHceUrl = uiState.platforms.getOrNull(uiState.selectedPlatformIndex)?.second?.jumpLink
     LaunchedEffect(hceState.enabled, selectedHceUrl, uiState.profile?.name, uiState.profile?.bio) {
         if (hceState.enabled && uiState.profile != null) {
-            Log.d("SocialPageTester", "HCE 模拟内容刷新: url=$selectedHceUrl")
+            Log.d("SocialPageTester", "刷新 HCE 分享内容")
             hceRefreshEmulation()
         }
     }
 
-    // 接收模式 BackHandler：返回键取消接收（未传 handler 时禁用）
-    BackHandler(enabled = hceState.receiving && hceHandler != null) {
-        hceHandler?.let(onHceCancelReceive)
-    }
-
-    // HCE 前台分发生命周期：页面可见 + 卡模拟开启时持有，把系统标签 intent 收进 App
-    val activeHceHandler = hceHandler
-    if (activeHceHandler != null) {
-        androidx.lifecycle.compose.LifecycleResumeEffect(activeHceHandler) {
-            onResumeForegroundDispatch(activeHceHandler)
+    BackHandler(enabled = isActive && hceState.receiving && hceHandler != null, onBack = onHceCancelReceive)
+    if (isActive && activity != null) {
+        LifecycleResumeEffect(activity) {
+            onHceResume()
             onPauseOrDispose {
-                onPauseForegroundDispatch(activeHceHandler)
-            }
-        }
-        // 订阅标签总线：App 已在前台时 onNewIntent 直达、不触发 resume，必须持续收集
-        LaunchedEffect(Unit) {
-            NfcIntentBus.tag.collect { tag ->
-                if (tag != null) onNfcIntent(tag)
+                onHceCancelReceive()
+                NfcHelper.stopWriting(activity, immediate = true)
+                NfcReaderMode.stopAll(activity)
+                onDismissNfcWriteDialog(nfcHandler)
             }
         }
     }
@@ -422,42 +417,27 @@ fun SocialScreen(
                 }
             }
 
-            // HCE 碰一碰：开关 + 接收状态 + 接收结果（Card Row）。
-            // 开关是"设一次不用动"的次级控制，排在主交互（名片 + 平台轮选）之后，
-            // 与上方平台卡保持标准卡片间距（cardGap=12dp，底线 12dp）；
-            // 接收提示/结果作为开关卡的临时伴生状态紧随其后，同一间距成组。
-            if (uiState.nfcSupported && uiState.profile != null) {
+            if (hceState.supported && uiState.profile != null && hceHandler != null) {
                 item(key = "hce_control") {
                     HceControlCard(
-                        enabled = hceState.enabled,
-                        supported = hceState.supported,
-                        emulatingUrl = uiState.platforms.getOrNull(uiState.selectedPlatformIndex)?.second?.jumpLink,
+                        state = hceState,
+                        emulatingUrl = selectedHceUrl,
                         onToggle = onHceToggle,
-                        modifier = Modifier
-                            .padding(top = BadgerSpacing.cardGap)
-                            .padding(horizontal = BadgerSpacing.lg),
+                        onAccepting = onHceAccepting,
+                        onStart = { onHceStartReceive(hceHandler, hceState.retryAvailable) },
+                        onDiscardRetry = onHceDiscardRetry,
+                        onCancel = onHceCancelReceive,
+                        modifier = Modifier.padding(top = BadgerSpacing.cardGap).padding(horizontal = BadgerSpacing.lg),
                     )
                 }
-                if (hceState.receiving) {
-                    item(key = "hce_receiving") {
-                        HceReceivingHint(
-                            onCancel = { activeHceHandler?.let(onHceCancelReceive) },
-                            modifier = Modifier
-                                .padding(top = BadgerSpacing.cardGap)
-                                .padding(horizontal = BadgerSpacing.lg),
-                        )
-                    }
-                }
-                hceState.outcome?.let { outcome ->
-                    item(key = "hce_outcome") {
+                hceState.contact?.let { contact ->
+                    item(key = "hce_outcome_${contact.id}") {
                         HceIncomingRow(
-                            outcome = outcome,
+                            contact = contact,
                             saving = hceState.saving,
-                            onSave = onHceSave,
-                            onDismiss = onHceDismiss,
-                            modifier = Modifier
-                                .padding(top = BadgerSpacing.cardGap)
-                                .padding(horizontal = BadgerSpacing.lg),
+                            onSave = { onHceSave(contact.id) },
+                            onDismiss = { onHceDismiss(contact.id) },
+                            modifier = Modifier.padding(top = BadgerSpacing.cardGap).padding(horizontal = BadgerSpacing.lg),
                         )
                     }
                 }

@@ -15,6 +15,8 @@ import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.repository.CollectionRepositoryImpl
 import top.mcxiafeng.badger.data.repository.ContactRepositoryImpl
 import top.mcxiafeng.badger.data.repository.FieldRepositoryImpl
+import top.mcxiafeng.badger.nfc.hce.BadgerExchangePayload
+import top.mcxiafeng.badger.nfc.hce.HcePrefs
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
 import top.mcxiafeng.badger.testutil.InMemoryDatabaseRule
 
@@ -31,6 +33,7 @@ class SaveScannedContactUseCaseTest {
 
     private lateinit var contactRepository: ContactRepositoryImpl
     private lateinit var useCase: SaveScannedContactUseCase
+    private lateinit var nfcSave: SaveNfcContactUseCase
 
     @Before
     fun setUp() {
@@ -46,6 +49,7 @@ class SaveScannedContactUseCaseTest {
             db.cardCollectionDao(), db.scanResultDao(), db.contactDao(),
         )
         useCase = SaveScannedContactUseCase(contactRepository, fieldRepository, collectionRepository)
+        nfcSave = SaveNfcContactUseCase(db, collectionRepository, useCase)
     }
 
     @Test
@@ -81,5 +85,18 @@ class SaveScannedContactUseCaseTest {
         val contact = database.db.contactDao().getAllContacts().first().single()
         assertThat(contact.name).isEqualTo("Bob")
         assertThat(contactRepository.getContactPlatforms(contact.id)).isEmpty()
+    }
+    @Test
+    fun nfcReceiptAndContactCommitOnceAcrossDifferentTapIds() = runTest {
+        val url = "https://example.com/alice"
+        val first = HcePrefs.Pending("first", BadgerExchangePayload("Alice", "Hello", url), "nfc_hce")
+        assertThat(nfcSave(first)).isTrue()
+        assertThat(nfcSave(first)).isFalse()
+        assertThat(nfcSave(first.copy(id = "second"))).isFalse()
+        val contact = database.db.contactDao().getAllContacts().first().single()
+        assertThat(contact.bio).isEqualTo("Hello")
+        assertThat(contactRepository.getContactPlatforms(contact.id).single().jumpLink).isEqualTo(url)
+        assertThat(database.db.scanResultDao().getScanResultsByContact(contact.id).first().single().sourceType)
+            .isEqualTo("nfc_hce")
     }
 }

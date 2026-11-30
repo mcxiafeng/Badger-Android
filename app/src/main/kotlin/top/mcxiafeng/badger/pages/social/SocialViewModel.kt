@@ -277,6 +277,8 @@ class SocialViewModel @Inject constructor(
 
     // --- NFC 标签写入 ---
 
+    private var nfcWriteGeneration = 0L
+
     fun showNfcWriteDialog() {
         val now = System.currentTimeMillis()
         if (now - lastNfcWriteTime < NFC_WRITE_DEBOUNCE_MS) {
@@ -284,6 +286,7 @@ class SocialViewModel @Inject constructor(
             return
         }
         lastNfcWriteTime = now
+        ++nfcWriteGeneration
         _uiState.value = _uiState.value.copy(
             showNfcWriteDialog = true,
             nfcWriteState = NfcWriteState.PREPARING,
@@ -292,6 +295,7 @@ class SocialViewModel @Inject constructor(
     }
 
     fun dismissNfcWriteDialog(handler: NfcActivityHandler) {
+        ++nfcWriteGeneration
         Log.d("Tester", "SocialViewModel.dismissNfcWriteDialog: handler=$handler")
         if (NfcHelper.isWriting) {
             handler.stopWriting()
@@ -320,30 +324,34 @@ class SocialViewModel @Inject constructor(
         }
 
         val targetUrl = selectedPlatform.second.jumpLink
+        val token = ++nfcWriteGeneration
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(nfcWriteState = NfcWriteState.PREPARING)
 
             val urlToWrite = prepareNfcWriteUseCase(applicationContext, targetUrl) { errorMsg ->
-                _uiState.value = _uiState.value.copy(
+                if (token == nfcWriteGeneration) _uiState.value = _uiState.value.copy(
                     nfcWriteState = NfcWriteState.ERROR,
                     nfcWriteMessage = errorMsg
                 )
             } ?: return@launch
+            if (token != nfcWriteGeneration || !_uiState.value.showNfcWriteDialog) return@launch
 
             _uiState.value = _uiState.value.copy(
                 nfcWriteState = NfcWriteState.READY,
                 shortUrl = urlToWrite
             )
             handler.startWriting(urlToWrite)
-            Log.d(TAG, "链接就绪，等待 NFC 标签: $urlToWrite")
+            Log.d(TAG, "链接就绪，等待 NFC 标签")
         }
     }
 
     fun onNfcWriteSuccess(handler: NfcActivityHandler) {
         Log.d("Tester", "SocialViewModel.onNfcWriteSuccess: handler=$handler")
         handler.stopWriting()
+        val token = nfcWriteGeneration
         viewModelScope.launch {
             delay(1500)
+            if (token != nfcWriteGeneration) return@launch
             _uiState.value = _uiState.value.copy(
                 showNfcWriteDialog = false,
                 nfcWriteState = NfcWriteState.IDLE,

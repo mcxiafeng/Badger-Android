@@ -3,6 +3,7 @@ package top.mcxiafeng.badger.domain
 import android.util.Log
 import kotlinx.coroutines.flow.first
 import top.mcxiafeng.badger.data.Contact
+import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.FieldRepository
@@ -30,13 +31,27 @@ class SaveScannedContactUseCase @Inject constructor(
         ocrText: String? = null,
         qrCodeContent: String? = null
     ) {
+        save(contact, extractedInfo, collectionId, sourceType, rawData, ocrText, qrCodeContent,
+            contactRepository::updateContactPlatform)
+    }
+
+    internal suspend fun save(
+        contact: Contact,
+        extractedInfo: ExtractedContactInfo,
+        collectionId: Long,
+        sourceType: String,
+        rawData: String?,
+        ocrText: String? = null,
+        qrCodeContent: String? = null,
+        writePlatform: suspend (Long, String, PlatformEntry) -> Unit,
+    ): Long {
         val contactId = contactRepository.insertContact(contact)
 
         // 平台条目写入 contact_platforms（与扫码链路 ScannerSaver 一致；
         // 此前缺失导致 HCE 碰一碰收到的联系人丢失网站等平台条目）
         val platformEntries = buildPlatformEntries(extractedInfo)
         for ((key, entry) in platformEntries) {
-            contactRepository.updateContactPlatform(contactId, key, entry)
+            writePlatform(contactId, key, entry)
         }
         Log.d(TAG, "保存联系人平台条目: contactId=$contactId, keys=${platformEntries.keys}")
 
@@ -63,6 +78,7 @@ class SaveScannedContactUseCase @Inject constructor(
             ocrText = ocrText,
             qrCodeContent = qrCodeContent
         )
+        return contactId
     }
 
     private companion object {

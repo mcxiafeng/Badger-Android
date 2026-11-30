@@ -11,14 +11,13 @@ import android.nfc.NfcManager
 import android.nfc.Tag
 import android.nfc.tech.Ndef
 import android.nfc.tech.NdefFormatable
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * NFC 标签写入工具类
@@ -41,17 +40,14 @@ object NfcHelper {
 
     // --- NFC 写入状态 ---
 
-    private var _pendingUri: String? = null
+    @Volatile private var _pendingUri: String? = null
     val isWriting: Boolean get() = _pendingUri != null
 
     private val _writeResult = MutableStateFlow<WriteResult?>(null)
     val writeResult: StateFlow<WriteResult?> = _writeResult.asStateFlow()
 
-    // 防抖：避免短时间内对同一标签重复写入
-    private var lastWriteTime = 0L
-    private const val WRITE_DEBOUNCE_MS = 3000L
-    /** 停止写入后延迟禁用 ReaderMode 的时间（毫秒），防止系统弹出标签选择对话框 */
-    private const val READER_MODE_DISABLE_DELAY_MS = 3000L
+    private val generation = AtomicLong()
+    private val writeLock = Any()
 
     // --- NFC 硬件检测 ---
 
@@ -69,116 +65,46 @@ object NfcHelper {
 
     // --- 写入控制 ---
 
-    // 当前 Activity 引用（WeakReference 避免泄漏），用于延迟禁用 ReaderMode
-    private var _currentActivityRef: WeakReference<Activity>? = null
-
-    // 延迟禁用 ReaderMode 的 Handler，防止写入成功后立即 disable 导致系统弹出"选择操作"
-    private val handler = Handler(Looper.getMainLooper())
-    private var disableRunnable: Runnable? = null
-
-    /**
-     * ReaderMode 回调：检测到标签时直接写入
-     */
-    private val readerCallback = NfcAdapter.ReaderCallback { tag ->
-        Log.d(TAG, "ReaderMode 检测到标签: techList=${tag.techList.toList()}")
-        val uri = _pendingUri
-        if (uri == null) {
-            Log.w(TAG, "ReaderMode: 无待写入 URI，忽略")
-            return@ReaderCallback
-        }
-
-        // 防抖：3秒内不重复写入
-        val now = System.currentTimeMillis()
-        if (now - lastWriteTime < WRITE_DEBOUNCE_MS) {
-            Log.d(TAG, "写入防抖，忽略 (间隔 ${now - lastWriteTime}ms)")
-            return@ReaderCallback
-        }
-        lastWriteTime = now
-
-        try {
-            val success = writeUriToTag(tag, uri)
-            _writeResult.value = WriteResult(
-                success = success,
-                message = if (success) "NFC 标签写入成功" else "写入失败，标签可能不支持或已损坏"
-            )
-            Log.d(TAG, "ReaderMode: 写入结果=$success")
-
-            // 写入成功后不立即禁用 ReaderMode！
-            // ReaderMode 活跃时拥有标签排他权，系统不会触发标签分发（"选择操作"弹窗）。
-            // 只有在用户主动关闭对话框时才 disableReaderMode，此时标签已远离手机。
-        } catch (e: Exception) {
-            Log.e(TAG, "写入 NFC 标签失败", e)
-            _writeResult.value = WriteResult(false, "写入失败：${e.localizedMessage}")
-        }
-    }
-
     fun startWriting(activity: Activity, uri: String) {
-        // 取消之前可能存在的延迟禁用
-        disableRunnable?.let { handler.removeCallbacks(it) }
-        disableRunnable = null
-
+        val token = generation.incrementAndGet()
+        val writing = AtomicBoolean()
         _pendingUri = uri
         _writeResult.value = null
-        _currentActivityRef = WeakReference(activity)
-        enableReaderMode(activity)
-        Log.d(TAG, "NFC 写入模式已启动，目标 URI: $uri")
+        val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
+            NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
+        val started = NfcReaderMode.start(activity, NfcReaderMode.Owner.WRITE, flags) { tag ->
+            if (token == generation.get() && writing.compareAndSet(false, true)) {
+                val result = synchronized(writeLock) {
+                    if (token != generation.get()) return@start
+                    writeTag(tag, uri)
+                }
+                if (token == generation.get()) _writeResult.value = result
+                if (!result.success) writing.set(false)
+            }
+        }
+        if (!started) {
+            _pendingUri = null
+            _writeResult.value = WriteResult(false, "无法启动标签写入，请检查 NFC 状态")
+        }
+        Log.d(TAG, "实体标签 ReaderMode 启动=$started")
     }
 
-    fun stopWriting(activity: Activity) {
-        // 立即清除写入状态，防止 readerCallback 再写入
+    private fun writeTag(tag: Tag, uri: String): WriteResult = try {
+        val success = writeUriToTag(tag, uri)
+        Log.d(TAG, "实体标签写入成功=$success")
+        WriteResult(success, if (success) "NFC 标签写入成功" else "写入失败，标签可能不支持或已损坏")
+    } catch (e: Exception) {
+        Log.e(TAG, "写入 NFC 标签失败", e)
+        WriteResult(false, "NFC 标签写入失败")
+    }
+
+    fun stopWriting(activity: Activity, immediate: Boolean = false) {
+        val wasWriting = _pendingUri != null
+        generation.incrementAndGet()
         _pendingUri = null
         _writeResult.value = null
-
-        // 延迟 3 秒后才真正 disableReaderMode
-        // 原因：写入成功后如果标签仍在附近，立即 disableReaderMode 会让系统获得标签分发权，
-        // 弹出"选择操作"对话框（Tags、钱包等）。保持 ReaderMode 活跃可以阻止系统分发，
-        // 延迟 3 秒给用户足够时间将标签拿开。
-        disableRunnable?.let { handler.removeCallbacks(it) }
-        val runnable = Runnable {
-            try {
-                val adapter = NfcAdapter.getDefaultAdapter(activity)
-                if (adapter != null) {
-                    adapter.disableReaderMode(activity)
-                    Log.d(TAG, "延迟禁用 ReaderMode 完成")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "延迟禁用 ReaderMode 失败", e)
-            }
-            _currentActivityRef = null
-        }
-        disableRunnable = runnable
-        handler.postDelayed(runnable, READER_MODE_DISABLE_DELAY_MS)
-        Log.d(TAG, "NFC 写入状态已清除，ReaderMode 将在 3 秒后禁用")
-    }
-
-    // --- ReaderMode 调度 ---
-
-    /**
-     * 启用 ReaderMode：直接通过回调接收 Tag，不走 PendingIntent，不受 BAL 限制。
-     */
-    fun enableReaderMode(activity: Activity) {
-        val adapter = NfcAdapter.getDefaultAdapter(activity) ?: run {
-            Log.w(TAG, "设备不支持 NFC")
-            return
-        }
-        if (!adapter.isEnabled) {
-            Log.w(TAG, "NFC 未开启")
-            return
-        }
-
-        try {
-            // FLAG_READER_NFC_A | FLAG_READER_NFC_B | FLAG_READER_NFC_F | FLAG_READER_NFC_V
-            // 覆盖所有常见 NFC 标签类型
-            val flags = NfcAdapter.FLAG_READER_NFC_A or
-                    NfcAdapter.FLAG_READER_NFC_B or
-                    NfcAdapter.FLAG_READER_NFC_F or
-                    NfcAdapter.FLAG_READER_NFC_V or
-                    NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
-            adapter.enableReaderMode(activity, readerCallback, flags, null)
-            Log.d(TAG, "NFC ReaderMode 已启用")
-        } catch (e: Exception) {
-            Log.e(TAG, "启用 NFC ReaderMode 失败", e)
-        }
+        val delay = if (wasWriting && !immediate) NfcReaderMode.WRITE_RELEASE_DELAY_MS else 0L
+        NfcReaderMode.stop(activity, NfcReaderMode.Owner.WRITE, delay)
     }
 
     // --- 底层写入 ---

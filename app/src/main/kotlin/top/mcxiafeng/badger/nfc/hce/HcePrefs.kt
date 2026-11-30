@@ -3,108 +3,222 @@ package top.mcxiafeng.badger.nfc.hce
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 import org.json.JSONObject
+import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.utils.EncryptedPrefs
+import java.security.MessageDigest
+import java.util.UUID
 
-/**
- * HCE 卡模拟功能开关存储
- *
- * 开关状态按账号作用域存入加密偏好（与 short_link_credentials 同一套 Tink AEAD 体系），
- * 首页开关与 HCE 服务共享同一份状态。
- */
-object HcePrefs {
-
+internal object HcePrefs {
     private const val TAG = "HcePrefsTester"
-
-    /** 加密偏好文件名；需加入 BadgerApplication 启动预热清单 */
     const val ENCRYPTED_PREFS_NAME = "hce_card_emulation"
-
     private const val KEY_ENABLED = "hce_enabled"
     private const val KEY_PROFILE = "hce_profile_v2"
-    private const val KEY_PENDING_INCOMING = "hce_pending_incoming_v2"
+    private const val KEY_ACCEPTING = "hce_accepting_v1"
+    private const val KEY_JOURNAL = "hce_journal_v1"
+    private const val MAX_PENDING = 16
 
-    data class Profile(val name: String, val bio: String?, val url: String?)
+    data class Pending(val id: String, val profile: BadgerExchangePayload, val source: String, val peerId: UUID? = null)
+    data class Outgoing(val id: UUID, val profileBytes: ByteArray, val peerId: UUID?)
+    enum class Acceptance { ACCEPTED, DUPLICATE, CONFLICT, UNAVAILABLE }
 
-    /** HCE Service 独立于 Activity 生命周期，卡片快照必须持久化。 */
-    fun saveProfile(context: Context, profile: Profile?) {
-        try {
-            val editor = prefs(context).edit()
-            if (profile == null) editor.remove(KEY_PROFILE) else {
-                val json = JSONObject().apply {
-                    put("name", profile.name)
-                    put("bio", profile.bio ?: "")
-                    put("url", profile.url ?: "")
-                }
-                editor.putString(KEY_PROFILE, json.toString())
-            }
-            check(editor.commit()) { "profile commit failed" }
-        } catch (e: Exception) {
-            Log.e(TAG, "保存 HCE 名片快照失败", e)
+    private data class Journal(
+        val pending: List<Pending> = emptyList(),
+        val receipts: Map<String, String> = emptyMap(),
+        val outgoing: Outgoing? = null,
+    )
+
+    // SharedPreferences can expose a failed commit in memory. Publish only confirmed journals.
+    private val committed = mutableMapOf<String, Journal>()
+    private val _revision = MutableStateFlow(0L)
+    val revision = _revision.asStateFlow()
+
+    private data class Settings(val enabled: Boolean, val accepting: Boolean, val profile: BadgerExchangePayload?)
+    private val committedSettings = mutableMapOf<String, Settings>()
+
+    @Synchronized
+    fun isEnabled(context: Context, scope: AccountScope): Boolean = settings(context, scope)?.enabled == true
+
+    @Synchronized
+    fun isAccepting(context: Context, scope: AccountScope): Boolean = settings(context, scope)?.accepting == true
+
+    @Synchronized
+    fun loadProfile(context: Context, scope: AccountScope): BadgerExchangePayload? = settings(context, scope)?.profile
+
+    @Synchronized
+    fun setEnabled(context: Context, scope: AccountScope, enabled: Boolean, profile: BadgerExchangePayload?): Boolean =
+        writeSettings(context, scope) { it.copy(enabled = enabled, profile = profile.takeIf { enabled }) }
+
+    @Synchronized
+    fun setAccepting(context: Context, scope: AccountScope, accepting: Boolean): Boolean =
+        writeSettings(context, scope) { it.copy(accepting = accepting) }
+
+    @Synchronized
+    fun saveProfile(context: Context, scope: AccountScope, profile: BadgerExchangePayload): Boolean =
+        writeSettings(context, scope) { if (it.enabled) it.copy(profile = profile) else it }
+
+    private fun settings(context: Context, scope: AccountScope): Settings? = try {
+        committedSettings.getOrPut(scope.key) {
+            val store = prefs(context)
+            Settings(store.getBoolean(key(scope, KEY_ENABLED), false), store.getBoolean(key(scope, KEY_ACCEPTING), true),
+                store.getString(key(scope, KEY_PROFILE), null)?.let { profileFromJson(JSONObject(it)) })
         }
+    } catch (e: Exception) {
+        Log.e(TAG, "读取已提交的 NFC 设置失败", e)
+        null
     }
 
-    fun loadProfile(context: Context): Profile? {
+    private fun writeSettings(context: Context, scope: AccountScope, transform: (Settings) -> Settings): Boolean {
+        val before = settings(context, scope) ?: return false
+        val after = transform(before)
+        if (before == after) return true
         return try {
-            if (!isEnabled(context)) null else {
-                val raw = prefs(context).getString(KEY_PROFILE, null)
-                if (raw == null) null else {
-                    val json = JSONObject(raw)
-                    Profile(json.optString("name"), json.optString("bio").ifBlank { null }, json.optString("url").ifBlank { null })
-                        .takeIf { it.name.isNotBlank() || it.url != null }
-                }
-            }
+            val succeeded = prefs(context).edit()
+                .putBoolean(key(scope, KEY_ENABLED), after.enabled)
+                .putBoolean(key(scope, KEY_ACCEPTING), after.accepting)
+                .putString(key(scope, KEY_PROFILE), after.profile?.let { profileToJson(it).toString() })
+                .commit()
+            if (succeeded) committedSettings[scope.key] = after
+            Log.d(TAG, "NFC 设置提交=$succeeded")
+            succeeded
         } catch (e: Exception) {
-            Log.e(TAG, "恢复 HCE 名片快照失败", e)
-            null
-        }
-    }
-
-    /** 卡端收到读卡方反向写入的名片；先持久化，再通知当前进程 UI。 */
-    fun savePendingIncoming(context: Context, payload: BadgerExchangePayload): Boolean {
-        return try {
-            val json = JSONObject().apply {
-                put("name", payload.name); put("bio", payload.bio ?: ""); put("url", payload.url ?: "")
-            }
-            prefs(context).edit().putString(KEY_PENDING_INCOMING, json.toString()).commit()
-        } catch (e: Exception) { Log.e(TAG, "持久化反向名片失败", e); false }
-    }
-
-    fun loadPendingIncoming(context: Context): BadgerExchangePayload? {
-        return try {
-            val raw = prefs(context).getString(KEY_PENDING_INCOMING, null)
-            if (raw == null) null else {
-                val json = JSONObject(raw)
-                BadgerExchangePayload(json.optString("name"), json.optString("bio").ifBlank { null }, json.optString("url").ifBlank { null })
-                    .takeIf { it.name.isNotBlank() }
-            }
-        } catch (e: Exception) { Log.e(TAG, "恢复反向名片失败", e); null }
-    }
-
-    fun clearPendingIncoming(context: Context) {
-        try { prefs(context).edit().remove(KEY_PENDING_INCOMING).commit() }
-        catch (e: Exception) { Log.e(TAG, "清除待处理名片失败", e) }
-    }
-
-    fun isEnabled(context: Context): Boolean {
-        return try {
-            prefs(context).getBoolean(KEY_ENABLED, false)
-        } catch (e: Exception) {
-            Log.e(TAG, "读取 HCE 开关失败，按关闭处理", e)
+            Log.e(TAG, "提交 NFC 设置失败", e)
             false
         }
     }
 
-    fun setEnabled(context: Context, enabled: Boolean) {
-        try {
-            val editor = prefs(context).edit().putBoolean(KEY_ENABLED, enabled)
-            if (!enabled) editor.remove(KEY_PROFILE)
-            check(editor.commit()) { "HCE enabled commit failed" }
-            Log.d(TAG, "HCE 开关已写入: $enabled")
-        } catch (e: Exception) {
-            Log.e(TAG, "写入 HCE 开关失败", e)
+    @Synchronized
+    fun receive(context: Context, scope: AccountScope, record: Pending, allowNew: Boolean = true): Acceptance = try {
+        val before = journal(context, scope)
+        val digest = fingerprint(record.profile)
+        val receipt = before.receipts[record.id]
+        when {
+            receipt != null && receipt != digest -> Acceptance.CONFLICT
+            receipt != null -> Acceptance.DUPLICATE
+            !allowNew || before.pending.size >= MAX_PENDING -> Acceptance.UNAVAILABLE
+            else -> {
+                val samePending = before.pending.any { sameProfile(it, record) }
+                val after = before.copy(
+                    pending = if (samePending) before.pending else before.pending + record,
+                    receipts = before.receipts + (record.id to digest),
+                )
+                if (persist(context, scope, after)) Acceptance.ACCEPTED else Acceptance.UNAVAILABLE
+            }
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "提交待确认名片失败", e)
+        Acceptance.UNAVAILABLE
+    }
+
+    private fun sameProfile(first: Pending, second: Pending): Boolean {
+        if (first.profile != second.profile) return false
+        return if (first.peerId != null || second.peerId != null) first.peerId == second.peerId
+        else first.profile.url != null
+    }
+
+    @Synchronized
+    fun pending(context: Context, scope: AccountScope): Pending? = try {
+        journal(context, scope).pending.firstOrNull()
+    } catch (e: Exception) {
+        Log.e(TAG, "恢复待确认名片失败", e)
+        null
+    }
+
+    @Synchronized
+    fun clearPending(context: Context, scope: AccountScope, id: String): Boolean = update(context, scope) { before ->
+        before.copy(pending = before.pending.filterNot { it.id == id })
+    }
+
+    @Synchronized
+    fun outgoing(context: Context, scope: AccountScope): Outgoing? = try {
+        journal(context, scope).outgoing
+    } catch (e: Exception) {
+        Log.e(TAG, "恢复未确认发送失败", e)
+        null
+    }
+
+    @Synchronized
+    fun saveOutgoing(context: Context, scope: AccountScope, record: Outgoing): Boolean = update(context, scope) { before ->
+        if (before.outgoing != null && before.outgoing.id != record.id) before else before.copy(outgoing = record)
+    } && journal(context, scope).outgoing?.id == record.id
+
+    @Synchronized
+    fun clearOutgoing(context: Context, scope: AccountScope, id: UUID): Boolean = update(context, scope) { before ->
+        if (before.outgoing?.id == id) before.copy(outgoing = null) else before
+    }
+
+    private fun update(context: Context, scope: AccountScope, transform: (Journal) -> Journal): Boolean = try {
+        val before = journal(context, scope)
+        val after = transform(before)
+        after == before || persist(context, scope, after)
+    } catch (e: Exception) {
+        Log.e(TAG, "更新 NFC 记录失败", e)
+        false
+    }
+
+    private fun journal(context: Context, scope: AccountScope): Journal = committed.getOrPut(scope.key) {
+        val raw = prefs(context).getString(key(scope, KEY_JOURNAL), null)
+        if (raw == null) Journal() else decodeJournal(JSONObject(raw))
+    }
+
+    private fun persist(context: Context, scope: AccountScope, journal: Journal): Boolean {
+        val stored = prefs(context).edit().putString(key(scope, KEY_JOURNAL), encodeJournal(journal).toString()).commit()
+        if (stored) {
+            committed[scope.key] = journal
+            _revision.value++
+        }
+        Log.d(TAG, "NFC 交换记录提交=$stored")
+        return stored
+    }
+
+    private fun encodeJournal(journal: Journal): JSONObject = JSONObject().apply {
+        val pending = JSONArray()
+        journal.pending.forEach { item ->
+            pending.put(profileToJson(item.profile).put("id", item.id).put("source", item.source)
+                .put("peer", item.peerId?.toString()))
+        }
+        put("pending", pending)
+        put("receipts", JSONObject(journal.receipts))
+        journal.outgoing?.let {
+            put("outgoing", JSONObject().put("id", it.id.toString())
+                .put("body", it.profileBytes.decodeToString()).put("peer", it.peerId?.toString()))
         }
     }
 
-    private fun prefs(context: Context): SharedPreferences =
-        EncryptedPrefs.open(context, ENCRYPTED_PREFS_NAME)
+    private fun decodeJournal(json: JSONObject): Journal {
+        val pending = json.getJSONArray("pending")
+        val receipts = json.getJSONObject("receipts")
+        val outgoing = json.optJSONObject("outgoing")?.let {
+            Outgoing(UUID.fromString(it.getString("id")), it.getString("body").encodeToByteArray(),
+                it.optString("peer").takeIf(String::isNotBlank)?.let(UUID::fromString))
+        }
+        return Journal(
+            pending = List(pending.length()) { index ->
+                val item = pending.getJSONObject(index)
+                Pending(item.getString("id"), profileFromJson(item), item.getString("source"),
+                    item.optString("peer").takeIf(String::isNotBlank)?.let(UUID::fromString))
+            },
+            receipts = receipts.keys().asSequence().associateWith { receipts.getString(it) },
+            outgoing = outgoing,
+        )
+    }
+
+    fun fingerprint(profile: BadgerExchangePayload): String = MessageDigest.getInstance("SHA-256")
+        .digest(profileToJson(profile).toString().encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun profileToJson(profile: BadgerExchangePayload) = JSONObject().apply {
+        put("name", profile.name)
+        put("bio", profile.bio.orEmpty())
+        put("url", profile.url.orEmpty())
+    }
+
+    private fun profileFromJson(json: JSONObject) = BadgerExchangePayload(
+        json.optString("name"), json.optString("bio").ifBlank { null }, json.optString("url").ifBlank { null },
+    )
+
+    private fun key(scope: AccountScope, name: String): String = "${scope.key}/$name"
+    private fun prefs(context: Context): SharedPreferences = EncryptedPrefs.open(context, ENCRYPTED_PREFS_NAME)
 }
