@@ -58,4 +58,7 @@
     <string name="btn_scan">扫码</string>
     <string name="btn_photo_ocr">拍照识别</string>
     <string name="title_qr_scan">二维码扫描</string>
+
+    <!-- HCE 卡模拟 -->
+    <string name="hce_service_description">Badger 电子名片碰一碰分享</string>
 </resources>

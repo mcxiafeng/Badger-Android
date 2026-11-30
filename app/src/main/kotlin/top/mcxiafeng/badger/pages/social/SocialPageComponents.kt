@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -104,7 +105,8 @@ fun BlueBusinessCard(
     onCardClick: () -> Unit,
     onShowNfcMenu: () -> Unit,
     onDismissNfcMenu: () -> Unit,
-    onPickImage: () -> Unit
+    onPickImage: () -> Unit,
+    onOpenNfcWrite: () -> Unit = {},
 ) {
     val cardShape = BadgerShapes.Surface
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
@@ -225,7 +227,7 @@ fun BlueBusinessCard(
             }
         }
 
-        // 长按菜单（仅图片相关）
+        // 长按菜单（更改图片 + 写卡备选入口）
         OverlayListPopup(
             show = showNfcMenu,
             alignment = PopupPositionProvider.Align.TopEnd,
@@ -250,6 +252,29 @@ fun BlueBusinessCard(
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
                             text = if (cardBitmap != null) "更改图片" else "设置图片",
+                            style = MiuixTheme.textStyles.body1, color = MiuixTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+                // 写卡备选：HCE 卡模拟之外的物理标签写入（原 NFC 写卡功能保留为备用选项）
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            Log.d("SocialPage", "长按菜单选择写卡备选")
+                            onDismissNfcMenu()
+                            onOpenNfcWrite()
+                        }
+                        .padding(horizontal = 24.dp, vertical = 16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Filled.Nfc, contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "写入 NFC 标签（备用）",
                             style = MiuixTheme.textStyles.body1, color = MiuixTheme.colorScheme.onBackground
                         )
                     }

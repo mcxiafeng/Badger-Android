@@ -23,7 +23,7 @@ Badger 是一款 Android 电子名片夹应用，核心功能：扫码存联系�
 | 分页 | Paging 3 |
 | 相机/扫码 | CameraX + WeChatQRCode + ML Kit Chinese |
 | 网络 | OkHttp |
-| NFC | ReaderMode（非 ForegroundDispatch） |
+| NFC | ReaderMode（标签读写）+ ForegroundDispatch（HCE 场景收系统分发，FLAG_MUTABLE） |
 | 导航 | 自定义栈式导航器（非 Jetpack Navigation） |
 
 ## 项目结构
@@ -170,7 +170,6 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 - **禁止 `fallbackToDestructiveMigration`、禁止清空数据库**；表重建保留原始数据并验证 FTS/外键/`sqlite_sequence`（参照 MIGRATION_4_5 模式）
 - 删除已分发版本迁移、重置数据库版本，必须先说明影响并获用户明确批准
 
-
 ---
 
 ## Miuix 组件使用规范
@@ -256,7 +255,8 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 - `cameraProviderFuture`（lambda）作为 key 不稳定，Dialog 重组会导致相机重绑定
 
 ### NFC
-- **必须用 ReaderMode**，不要用 ForegroundDispatch（Android 12+ BAL 限制会清空 Tag 数据）
+- **标签读写必须用 ReaderMode**；ForegroundDispatch 仅用于 HCE 场景下收系统标签分发（见下条）
+- **ForegroundDispatch"清空 Tag 数据"是历史误伤**：真实根因是 PendingIntent 用了 `FLAG_IMMUTABLE`（系统无法填入 Tag extras 返回 null），Android 12+ 改用 `FLAG_MUTABLE` 即可正常拿到 Tag。HCE 卡模拟开启且页面可见时启用 F-D 可把系统标签 intent 收进 App（否则弹浏览器/选择框）；F-D 与 ReaderMode 物理互斥，进 ReaderMode 前必须禁用 F-D。实现见 `pages/social/HceForegroundDispatch.kt` + `MainActivity.NfcIntentBus`
 - 写入成功后延迟 3s 再 `disableReaderMode`
 
 ### API 陷阱

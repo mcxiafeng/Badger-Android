@@ -23,6 +23,7 @@ import top.mcxiafeng.badger.data.repository.GaodeConfig
 import top.mcxiafeng.badger.di.DatabaseEntryPoint
 import top.mcxiafeng.badger.network.ShortLinkService
 import top.mcxiafeng.badger.network.auth.AuthSessionStore
+import top.mcxiafeng.badger.nfc.hce.HcePrefs
 import top.mcxiafeng.badger.ocr.AiOcrConfig
 import top.mcxiafeng.badger.ui.navigation.NavBarConfig
 import top.mcxiafeng.badger.utils.EncryptedPrefs
@@ -129,6 +130,7 @@ class BadgerApplication : Hilt_BadgerApplication(), SingletonImageLoader.Factory
             AiOcrConfig.ENCRYPTED_PREFS_NAME,
             ShortLinkService.ENCRYPTED_PREFS_NAME,
             GaodeConfig.ENCRYPTED_PREFS_NAME,
+            HcePrefs.ENCRYPTED_PREFS_NAME,
         )
 
         @Volatile

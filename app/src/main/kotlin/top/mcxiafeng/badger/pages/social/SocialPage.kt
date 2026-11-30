@@ -2,6 +2,7 @@ package top.mcxiafeng.badger.pages.social
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -35,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.hilt.navigation.compose.hiltViewModel
+import top.mcxiafeng.badger.NfcIntentBus
 import top.mcxiafeng.badger.network.ShortLinkService
 import top.mcxiafeng.badger.data.isDeveloperMode
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
@@ -82,10 +84,13 @@ fun SocialRoute(
     onReauthenticate: () -> Unit = {},
 ) {
     val viewModel: SocialViewModel = hiltViewModel()
+    val hceViewModel: HceViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val hceState by hceViewModel.uiState.collectAsStateWithLifecycle()
     val accountState by accountSync.state.collectAsStateWithLifecycle()
     val syncProgress by accountSync.progress.collectAsStateWithLifecycle()
     val needsRelogin = !accountState.local && needsAccountLogin(syncProgress.message)
+    val hceHandler = rememberHceHandler()
     SocialScreen(
         uiState = uiState,
         reloginWarning = needsRelogin,
@@ -97,6 +102,28 @@ fun SocialRoute(
         onDismissNfcWriteDialog = viewModel::dismissNfcWriteDialog,
         onStartNfcWrite = viewModel::startNfcWrite,
         onNfcWriteSuccess = viewModel::onNfcWriteSuccess,
+        hceState = hceState,
+        hceHandler = hceHandler,
+        onHceToggle = { enabled ->
+            val selected = uiState.platforms.getOrNull(uiState.selectedPlatformIndex)
+            val url = selected?.second?.jumpLink?.takeIf { it.isNotBlank() }
+            hceViewModel.setEnabled(enabled, url, uiState.profile?.name, uiState.profile?.bio, hceHandler)
+        },
+        onHceStartReceive = { handler -> hceViewModel.startReceive(handler) },
+        onHceCancelReceive = { handler -> hceViewModel.cancelReceive(handler) },
+        onHceSave = { hceViewModel.saveIncoming() },
+        onHceDismiss = { hceViewModel.dismissIncoming() },
+        onResumeForegroundDispatch = { handler -> hceViewModel.onResumeForegroundDispatch(handler) },
+        onPauseForegroundDispatch = { handler -> hceViewModel.onPauseForegroundDispatch(handler) },
+        onNfcIntent = { tag -> hceViewModel.onNfcIntent(tag) },
+        hceRefreshEmulation = {
+            val selected = uiState.platforms.getOrNull(uiState.selectedPlatformIndex)
+            hceViewModel.refreshEmulation(
+                selected?.second?.jumpLink?.takeIf { it.isNotBlank() },
+                uiState.profile?.name,
+                uiState.profile?.bio
+            )
+        },
         onNavigateToProfile = onNavigateToProfile,
         onNavigateToSettings = onNavigateToSettings,
         onNavigateToAddPlatform = onNavigateToAddPlatform,
@@ -116,6 +143,17 @@ fun SocialScreen(
     onDismissNfcWriteDialog: (NfcActivityHandler) -> Unit = {},
     onStartNfcWrite: (NfcActivityHandler) -> Unit = {},
     onNfcWriteSuccess: (NfcActivityHandler) -> Unit = {},
+    hceState: HceViewModel.HceUiState = HceViewModel.HceUiState(),
+    hceHandler: HceActivityHandler? = null,
+    onHceToggle: (Boolean) -> Unit = {},
+    onHceStartReceive: (HceActivityHandler) -> Unit = {},
+    onHceCancelReceive: (HceActivityHandler) -> Unit = {},
+    onHceSave: () -> Unit = {},
+    onHceDismiss: () -> Unit = {},
+    hceRefreshEmulation: () -> Unit = {},
+    onResumeForegroundDispatch: (HceActivityHandler) -> Unit = {},
+    onPauseForegroundDispatch: (HceActivityHandler) -> Unit = {},
+    onNfcIntent: (android.nfc.Tag?) -> Unit = {},
     onNavigateToProfile: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToAddPlatform: () -> Unit = {},
@@ -240,6 +278,37 @@ fun SocialScreen(
         onSetNfcSupported(NfcHelper.isNfcSupported(context))
     }
 
+    // HCE 开关开着时，平台切换/我的资料变化 → 刷新常驻模拟内容（模拟 URL 随平台切换而变化）
+    val selectedHceUrl = uiState.platforms.getOrNull(uiState.selectedPlatformIndex)?.second?.jumpLink
+    LaunchedEffect(hceState.enabled, selectedHceUrl, uiState.profile?.name, uiState.profile?.bio) {
+        if (hceState.enabled && uiState.profile != null) {
+            Log.d("SocialPageTester", "HCE 模拟内容刷新: url=$selectedHceUrl")
+            hceRefreshEmulation()
+        }
+    }
+
+    // 接收模式 BackHandler：返回键取消接收（未传 handler 时禁用）
+    BackHandler(enabled = hceState.receiving && hceHandler != null) {
+        hceHandler?.let(onHceCancelReceive)
+    }
+
+    // HCE 前台分发生命周期：页面可见 + 卡模拟开启时持有，把系统标签 intent 收进 App
+    val activeHceHandler = hceHandler
+    if (activeHceHandler != null) {
+        androidx.lifecycle.compose.LifecycleResumeEffect(activeHceHandler) {
+            onResumeForegroundDispatch(activeHceHandler)
+            onPauseOrDispose {
+                onPauseForegroundDispatch(activeHceHandler)
+            }
+        }
+        // 订阅标签总线：App 已在前台时 onNewIntent 直达、不触发 resume，必须持续收集
+        LaunchedEffect(Unit) {
+            NfcIntentBus.tag.collect { tag ->
+                if (tag != null) onNfcIntent(tag)
+            }
+        }
+    }
+
     // NFC 写入对话框打开时自动开始写入流程
     LaunchedEffect(uiState.showNfcWriteDialog) {
         if (uiState.showNfcWriteDialog) {
@@ -328,9 +397,12 @@ fun SocialScreen(
                         photoPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
-                    }
+                    },
+                    onOpenNfcWrite = onShowNfcWriteDialog,
                 )
+            }
 
+            item {
                 // 平台选择卡片：profile 加载完成后才渲染，
                 // 避免 pager pageCount 首帧 1→N 跳变导致 currentPage 落错页；
                 // 未到达期间渲染同构骨架占住高度
@@ -347,6 +419,47 @@ fun SocialScreen(
                     )
                 } else {
                     PlatformPagerSkeleton(modifier = Modifier.padding(horizontal = BadgerSpacing.lg))
+                }
+            }
+
+            // HCE 碰一碰：开关 + 接收状态 + 接收结果（Card Row）。
+            // 开关是"设一次不用动"的次级控制，排在主交互（名片 + 平台轮选）之后，
+            // 与上方平台卡保持标准卡片间距（cardGap=12dp，底线 12dp）；
+            // 接收提示/结果作为开关卡的临时伴生状态紧随其后，同一间距成组。
+            if (uiState.nfcSupported && uiState.profile != null) {
+                item(key = "hce_control") {
+                    HceControlCard(
+                        enabled = hceState.enabled,
+                        supported = hceState.supported,
+                        emulatingUrl = uiState.platforms.getOrNull(uiState.selectedPlatformIndex)?.second?.jumpLink,
+                        onToggle = onHceToggle,
+                        modifier = Modifier
+                            .padding(top = BadgerSpacing.cardGap)
+                            .padding(horizontal = BadgerSpacing.lg),
+                    )
+                }
+                if (hceState.receiving) {
+                    item(key = "hce_receiving") {
+                        HceReceivingHint(
+                            onCancel = { activeHceHandler?.let(onHceCancelReceive) },
+                            modifier = Modifier
+                                .padding(top = BadgerSpacing.cardGap)
+                                .padding(horizontal = BadgerSpacing.lg),
+                        )
+                    }
+                }
+                hceState.outcome?.let { outcome ->
+                    item(key = "hce_outcome") {
+                        HceIncomingRow(
+                            outcome = outcome,
+                            saving = hceState.saving,
+                            onSave = onHceSave,
+                            onDismiss = onHceDismiss,
+                            modifier = Modifier
+                                .padding(top = BadgerSpacing.cardGap)
+                                .padding(horizontal = BadgerSpacing.lg),
+                        )
+                    }
                 }
             }
         }

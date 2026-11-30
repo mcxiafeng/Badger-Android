@@ -1,6 +1,9 @@
 package top.mcxiafeng.badger
 
+import android.content.Intent
 import android.graphics.Color
+import android.nfc.NfcAdapter
+import android.nfc.Tag
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -19,6 +22,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountScope
@@ -28,6 +34,21 @@ import top.mcxiafeng.badger.data.account.AccountStore
 @InstallIn(SingletonComponent::class)
 interface AccountActivityEntryPoint {
     fun accountStore(): AccountStore
+}
+
+/**
+ * NFC 前台分发标签的进程内中转：MainActivity.onNewIntent 写入，
+ * "我的名片"页订阅消费转交 HceViewModel 处理。
+ * 用 StateFlow 而非一次性槽位：App 已在前台时 onNewIntent 直达、不触发 resume，
+ * 订阅式消费才能覆盖该主路径；贴靠方向随机，重复贴靠以最新一次为准。
+ */
+object NfcIntentBus {
+    private val _tag = MutableStateFlow<Tag?>(null)
+    val tag: StateFlow<Tag?> = _tag.asStateFlow()
+
+    fun post(tag: Tag) {
+        _tag.value = tag
+    }
 }
 
 /** Each Activity instance and its complete ViewModelStore belong to one fixed account space. */
@@ -63,6 +84,25 @@ class MainActivity : Hilt_MainActivity() {
         }
         observeAccountChanges(accounts)
         Log.d(TAG, "Created account-bound Activity; restored=$canRestore")
+    }
+
+    /**
+     * NFC 前台分发送来的标签 intent（launchMode=standard，onNewIntent 送达）。
+     * 系统只保证填 EXTRA_TAG，action 可能为 null，直接提取 Tag 入总线。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val tag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(NfcAdapter.EXTRA_TAG, Tag::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra<Tag>(NfcAdapter.EXTRA_TAG)
+        }
+        if (tag != null) {
+            NfcIntentBus.post(tag)
+            Log.d(TAG, "NFC 标签 intent 已入总线")
+        }
     }
 
     private fun observeAccountChanges(accounts: AccountStore) {

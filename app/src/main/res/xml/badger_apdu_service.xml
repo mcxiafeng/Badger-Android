@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Badger 卡模拟：NDEF T4T 标准 AID（被任何手机/读卡器当普通标签读出 URL）
+     + Badger 私有 AID（双 Badger 碰一碰时完成名片互换）。category=other 不与支付类冲突。 -->
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/hce_service_description"
+    android:requireDeviceUnlock="false">
+    <aid-group
+        android:category="other"
+        android:description="@string/hce_service_description">
+        <aid-filter android:name="D2760000850101" />
+        <aid-filter android:name="F04241444701" />
+    </aid-group>
+</host-apdu-service>
