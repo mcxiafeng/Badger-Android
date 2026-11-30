@@ -105,12 +105,8 @@ internal fun ContactDetailTopBar(
             ContactDetailEditTopBar(
                 requiredFieldsReady = requiredFieldsReady,
                 scrollBehavior = scrollBehavior,
-                moreMenuItems = moreMenuItems,
-                showMoreMenu = showMoreMenu,
-                onShowMoreMenuChange = onShowMoreMenuChange,
                 onCancelEdit = onExitEdit,
                 onConfirmEdit = onExitEdit,
-                onMoreItemSelected = onMoreItemSelected,
             )
         } else {
             ContactDetailReadTopBar(
@@ -131,18 +127,15 @@ internal fun ContactDetailTopBar(
 /**
  * 编辑态顶栏（参照新建待办页）：左上角取消（叉号）退出编辑，
  * 中间居中"编辑信息"小字，右侧确定按钮在必填信息未填时置灰不可用。
- * 更多菜单与阅览态一致（含红色"删除联系人"），危险操作在两态下都可直达。
+ * 编辑态只保留取消 / 标题 / 确定三个元素，不提供更多菜单
+ * （删除等危险操作在阅览态更多菜单中执行）。
  */
 @Composable
 private fun ContactDetailEditTopBar(
     requiredFieldsReady: Boolean,
     scrollBehavior: ScrollBehavior,
-    moreMenuItems: List<ContactDetailMoreMenuItem>,
-    showMoreMenu: Boolean,
-    onShowMoreMenuChange: (Boolean) -> Unit,
     onCancelEdit: () -> Unit,
     onConfirmEdit: () -> Unit,
-    onMoreItemSelected: (index: Int) -> Unit,
 ) {
     TopAppBar(
         title = EDIT_TOP_BAR_TITLE,
@@ -161,12 +154,6 @@ private fun ContactDetailEditTopBar(
             }
         },
         actions = {
-            ContactDetailMoreMenu(
-                items = moreMenuItems,
-                show = showMoreMenu,
-                onShowChange = onShowMoreMenuChange,
-                onItemSelected = onMoreItemSelected,
-            )
             // 与新建待办页保存按钮同一玻璃样式：必填未填时中性灰不可用，
             // 填好后强调色可确定。
             GlassButtonScope {

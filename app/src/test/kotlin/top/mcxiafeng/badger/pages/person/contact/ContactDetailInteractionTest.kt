@@ -438,12 +438,14 @@ class ContactDetailInteractionTest {
     }
 
     @Test
-    fun editModeTopBarAlsoOffersMoreMenu() {
+    fun editModeTopBarKeepsOnlyCancelTitleAndConfirm() {
         mount()
         enterEditMode()
-        composeRule.onNodeWithContentDescription("更多").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("删除联系人").assertIsDisplayed()
+        // 编辑态顶栏只有取消 / 标题 / 确定，不提供更多入口
+        composeRule.onNodeWithContentDescription("取消编辑").assertIsDisplayed()
+        composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("确定").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("更多").assertDoesNotExist()
     }
 
     private fun assertNoToolbarOrDialog() {
