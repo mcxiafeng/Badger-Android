@@ -32,11 +32,11 @@ class NavBarConfigTest {
     }
 
     @Test
-    fun defaultsKeepFloatingNavigationAndLiquidEnabled() {
+    fun defaultsKeepFloatingNavigationOnAndLiquidOff() {
         assertThat(NavBarConfig.floatingFlow.value).isTrue()
-        assertThat(NavBarConfig.liquidFlow.value).isTrue()
+        assertThat(NavBarConfig.liquidFlow.value).isFalse()
         assertThat(NavBarConfig.isFloatingEnabled(context)).isTrue()
-        assertThat(NavBarConfig.isLiquidEnabled(context)).isTrue()
+        assertThat(NavBarConfig.isLiquidEnabled(context)).isFalse()
     }
 
     @Test
@@ -92,7 +92,7 @@ class NavBarConfigTest {
 
         NavBarConfig.initialize(context)
 
-        assertChoices(floating = true, liquid = true)
+        assertChoices(floating = true, liquid = false)
     }
 
     private fun assertChoices(floating: Boolean, liquid: Boolean) {

@@ -14,7 +14,7 @@ object NavBarConfig {
     private const val KEY_LIQUID_ENABLED = "nav_liquid_enabled"
 
     private val _floatingFlow = MutableStateFlow(true)
-    private val _liquidFlow = MutableStateFlow(true)
+    private val _liquidFlow = MutableStateFlow(false)
 
     val floatingFlow: StateFlow<Boolean> = _floatingFlow.asStateFlow()
     val liquidFlow: StateFlow<Boolean> = _liquidFlow.asStateFlow()
@@ -22,7 +22,7 @@ object NavBarConfig {
     fun initialize(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _floatingFlow.value = prefs.getBoolean(KEY_FLOATING_ENABLED, true)
-        _liquidFlow.value = prefs.getBoolean(KEY_LIQUID_ENABLED, true)
+        _liquidFlow.value = prefs.getBoolean(KEY_LIQUID_ENABLED, false)
         Log.d(TAG, "Initialized: floating=${_floatingFlow.value}, liquid=${_liquidFlow.value}")
     }
 
@@ -38,10 +38,10 @@ object NavBarConfig {
         Log.d(TAG, "Saved: floating=$enabled")
     }
 
-    /** 液态导航栏是悬浮底栏的材质开关：只有悬浮开启时才生效，独立于悬浮形态持久化。 */
+    /** 液态导航栏是悬浮底栏的材质开关：只有悬浮开启时才生效，独立于悬浮形态持久化；默认关闭。 */
     fun isLiquidEnabled(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(KEY_LIQUID_ENABLED, true)
+        return prefs.getBoolean(KEY_LIQUID_ENABLED, false)
     }
 
     fun saveLiquidEnabled(context: Context, enabled: Boolean) {

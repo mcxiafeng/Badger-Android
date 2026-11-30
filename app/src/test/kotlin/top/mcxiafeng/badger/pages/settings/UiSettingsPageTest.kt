@@ -70,10 +70,8 @@ class UiSettingsPageTest {
     fun theLiquidSwitchFollowsTheFloatingOne() {
         showPage()
 
-        // 先有悬浮再有液态：悬浮开启时液态开关才出现，且可关闭悬浮底栏的玻璃材质。
+        // 先有悬浮再有液态：悬浮开启时液态开关才出现，默认不启用玻璃材质。
         compose.onNodeWithText("液态导航栏").assertIsDisplayed().assertIsEnabled()
-        assertChoices(floating = true, liquid = true)
-        compose.onNodeWithText("液态导航栏").performClick()
         assertChoices(floating = true, liquid = false)
         compose.onNodeWithText("液态导航栏").performClick()
         assertChoices(floating = true, liquid = true)
@@ -136,7 +134,7 @@ class UiSettingsPageTest {
         }
     }
 
-    private fun assertChoices(floating: Boolean, liquid: Boolean = true) {
+    private fun assertChoices(floating: Boolean, liquid: Boolean = false) {
         // 只统计导航卡内的悬浮/液态开关，避免外观卡「深浅模式跟随系统」开关混入计数。
         val switchCount = if (floating) 2 else 1
         val switches = compose.onAllNodes(
