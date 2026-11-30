@@ -6,7 +6,9 @@ import java.net.URISyntaxException
 import javax.inject.Inject
 import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.ocr.ADDABLE_PLATFORMS
+import top.mcxiafeng.badger.ocr.BARE_DIGIT_ACCOUNT
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
+import top.mcxiafeng.badger.ocr.MAINLAND_PHONE
 import top.mcxiafeng.badger.ocr.LinkSource
 import top.mcxiafeng.badger.ocr.SHORT_LINK_DOMAINS
 import top.mcxiafeng.badger.ocr.buildPlatformLink
@@ -59,8 +61,17 @@ class ParsePlatformInputUseCase @Inject constructor() {
         }
         val urls = URL_PATTERN.findAll(line).toList()
         if (urls.size != 1) {
+            // 与扫码页本地识别同一规则：裸纯数字按 QQ 号处理，无需“平台：账号”前缀；
+            // 手机号先于该规则排除（本页只加平台，电话走联系人详情的基础信息字段）。
+            if (urls.isEmpty() && BARE_DIGIT_ACCOUNT.matches(line)) {
+                if (MAINLAND_PHONE.matches(line)) {
+                    return PlatformInputResult(lineNumber = lineNumber,
+                        error = "手机号请在联系人详情的基础信息中添加，此处支持粘贴平台主页链接或 QQ 号")
+                }
+                return manual("qq", line).copy(lineNumber = lineNumber)
+            }
             return PlatformInputResult(lineNumber = lineNumber, error =
-                if (urls.size > 1) "一行请只输入一个链接" else "未识别平台，请使用“平台：账号”或手动添加")
+                if (urls.size > 1) "一行请只输入一个链接" else "未识别平台，请粘贴主页链接，或通过手动添加选择平台")
         }
         val url = urls.single().value.trimEnd(*TRAILING_PUNCTUATION)
         val uri = parseWebUrl(url)

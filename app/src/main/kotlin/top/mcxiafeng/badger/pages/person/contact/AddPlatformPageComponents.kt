@@ -99,7 +99,7 @@ private fun AutomaticPlatformInput(state: AddPlatformUiState, onInputChange: (St
             maxLines = AUTOMATIC_MAX_LINES,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text("每行一条，账号需注明平台，如 QQ：123456", style = MiuixTheme.textStyles.body2,
+        Text("每行一条，粘贴主页链接或账号即可自动识别", style = MiuixTheme.textStyles.body2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
     }
 }

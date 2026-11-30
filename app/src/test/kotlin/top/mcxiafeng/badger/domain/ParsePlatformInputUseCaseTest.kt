@@ -28,8 +28,27 @@ class ParsePlatformInputUseCaseTest {
     }
 
     @Test
+    fun bareDigitAccountsAreRecognizedAsQqWithoutALabel() {
+        val results = parser("123456\n\n 987654321 ")
+
+        assertThat(results.map { it.fieldKey }).containsExactly("qq", "qq").inOrder()
+        assertThat(results.map { it.lineNumber }).containsExactly(1, 3).inOrder()
+        assertThat(results[0].entry?.value).isEqualTo("123456")
+        assertThat(results[0].entry?.jumpLink).isEqualTo("https://tool.gljlw.com/qq/?qq=123456")
+    }
+
+    @Test
+    fun mainlandPhoneNumbersAreNotMisreadAsQqAccounts() {
+        val result = parser("13812345678").single()
+
+        assertThat(result.fieldKey).isNull()
+        assertThat(result.entry).isNull()
+        assertThat(result.error).isNotNull()
+    }
+
+    @Test
     fun ambiguousAccountsAndMultipleLinksRequireCorrection() {
-        val results = parser("123456\n@someone\nhttps://github.com/a https://x.com/b")
+        val results = parser("@someone\nhttps://github.com/a https://x.com/b")
 
         assertThat(results.all { it.entry == null && it.error != null }).isTrue()
     }

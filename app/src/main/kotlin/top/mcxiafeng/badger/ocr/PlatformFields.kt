@@ -187,6 +187,15 @@ val ALIAS_TO_KEY_MAP: Map<String, String> = buildMap {
     }
 }
 
+/**
+ * 裸账号自动识别：纯数字 5-15 位视为 QQ 号；大陆手机号（1[3-9]开头 11 位）优先于该规则。
+ * 添加平台的多行输入与扫码页本地识别（parseLocalContent）共用同一组规则，改动需两处同步验证。
+ */
+val BARE_DIGIT_ACCOUNT = Regex("^\\d{5,15}$")
+
+/** 大陆手机号：裸数字识别为 QQ 前必须先排除，避免 11 位手机号被误判成 QQ 号。 */
+val MAINLAND_PHONE = Regex("^1[3-9]\\d{9}$")
+
 /** 已知短链域名 → fieldKey 映射 */
 val SHORT_LINK_DOMAINS: Map<String, String> = mapOf(
     "v.douyin.com" to "douyin",

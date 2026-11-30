@@ -142,9 +142,9 @@ class AddPlatformScreenTest {
     @Test
     fun unresolvedInputDisablesSaveAndShowsAnActionableReason() {
         mount()
-        composeRule.onAllNodes(hasSetTextAction())[0].performTextInput("123456")
+        composeRule.onAllNodes(hasSetTextAction())[0].performTextInput("@someone")
         composeRule.onNodeWithText("保存").assertIsNotEnabled()
-        composeRule.onNodeWithText("未识别平台，请使用“平台：账号”或手动添加").assertExists()
+        composeRule.onNodeWithText("未识别平台，请粘贴主页链接，或通过手动添加选择平台").assertExists()
         coVerify(exactly = 0) { repository.addContactPlatforms(any(), any()) }
     }
 
