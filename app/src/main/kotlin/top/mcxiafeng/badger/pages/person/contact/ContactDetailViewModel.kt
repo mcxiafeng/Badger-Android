@@ -21,6 +21,7 @@ import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.ContactFieldDisplay
 import top.mcxiafeng.badger.data.ContactPlatform
 import top.mcxiafeng.badger.data.ContactWithFields
+import top.mcxiafeng.badger.data.MY_CONTACT_ID
 import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.repository.CollectionRepository
@@ -33,6 +34,9 @@ import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
 import top.mcxiafeng.badger.ocr.buildPlatformLink
 import top.mcxiafeng.badger.utils.PinyinUtils
 import javax.inject.Inject
+
+/** 详情页 ViewModel 日志标签（新增逻辑统一使用，便于 adb 过滤排查）。 */
+private const val TAG = "ContactDetailViewModelTester"
 
 /**
  * 平台解析结果（不含本地文件路径，头像由 UI 层下载保存）
@@ -48,6 +52,9 @@ data class ResolvedPlatformInfo(
 sealed class ContactDetailEvent {
     data class ShowToast(val message: String) : ContactDetailEvent()
     data object RefreshData : ContactDetailEvent()
+
+    /** 联系人已被删除（仅普通联系人可删；"我的名片"不可删），页面据此返回上一级。 */
+    data object ContactDeleted : ContactDetailEvent()
 }
 
 @HiltViewModel
@@ -487,6 +494,34 @@ class ContactDetailViewModel @Inject constructor(
     }
 
     // ========== 字段值增删改 ==========
+
+    /**
+     * 删除整个联系人（更多菜单 → 删除联系人）。
+     *
+     * [contactId] 为 MY_CONTACT_ID(-1) 时拒绝删除：那是"我的名片"，与普通联系人同表存储，
+     * 删除会破坏个人资料。成功后发送 [ContactDetailEvent.ContactDeleted] 让页面退出。
+     */
+    fun deleteContact(contactId: Long) {
+        if (contactId == MY_CONTACT_ID) {
+            Log.w(TAG, "拒绝删除我的名片: contactId=$contactId")
+            viewModelScope.launch { _events.send(ContactDetailEvent.ShowToast("我的名片不可删除")) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                repository.deleteByIds(listOf(contactId))
+                Log.d(TAG, "联系人已删除: contactId=$contactId")
+                _events.send(ContactDetailEvent.ShowToast("已删除联系人"))
+                _events.send(ContactDetailEvent.RefreshData)
+                _events.send(ContactDetailEvent.ContactDeleted)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "删除联系人失败: contactId=$contactId", e)
+                _events.send(ContactDetailEvent.ShowToast("删除失败，请重试"))
+            }
+        }
+    }
 
     /** 删除指定字段值 */
     fun deleteFieldValue(contactId: Long, valueId: Long) {

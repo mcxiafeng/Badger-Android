@@ -18,6 +18,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -368,23 +369,81 @@ class ContactDetailInteractionTest {
         composeRule.waitForIdle()
     }
 
-    private fun mount(onBack: () -> Unit = {}, onAddPlatform: () -> Unit = {}, contactName: String = "测试联系人") {
+    private fun mount(onBack: () -> Unit = {}, onAddPlatform: () -> Unit = {}, contactName: String = "测试联系人", contactId: Long = CONTACT_ID) {
         // 姓名变体经 mock 仓库下发（loadContact 从 getContactWithFieldsById 读数据）
-        if (contactName != "测试联系人") {
-            coEvery { repository.getContactWithFieldsById(CONTACT_ID) } returns ContactWithFields(
-                contact = Contact(id = CONTACT_ID, name = contactName),
+        if (contactName != "测试联系人" || contactId != CONTACT_ID) {
+            coEvery { repository.getContactWithFieldsById(contactId) } returns ContactWithFields(
+                contact = Contact(id = contactId, name = contactName),
                 fieldValues = listOf(field("phone", "电话", PHONE), field(null, "公司", "测试公司")),
             )
         }
         composeRule.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides pickerOwner) {
                 MiuixTheme {
-                    ContactDetailPage(contactId = CONTACT_ID, onBack = onBack,
+                    ContactDetailPage(contactId = contactId, onBack = onBack,
                         onNavigateToAddPlatform = onAddPlatform, viewModel = viewModel)
                 }
             }
         }
         composeRule.waitUntil { !viewModel.isLoading.value }
+    }
+
+    private fun openMoreMenu() {
+        composeRule.onNodeWithContentDescription("更多").performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun moreMenuOffersRedDeleteContactAndConfirmsBeforeDeleting() {
+        var backCalls = 0
+        coEvery { repository.deleteByIds(any()) } returns Unit
+        mount(onBack = { backCalls++ })
+        openMoreMenu()
+
+        // 删除项存在并排在菜单末尾
+        composeRule.onNodeWithText("删除联系人").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        // 先弹确认，不立即删除
+        composeRule.onAllNodes(isDialog()).assertCountEquals(1)
+        composeRule.onNodeWithText("确定要删除", substring = true).assertIsDisplayed()
+        coVerify(exactly = 0) { repository.deleteByIds(any()) }
+
+        // 确认后才真正删除并离开详情页
+        composeRule.onAllNodesWithText("删除").onLast().performClick()
+        composeRule.waitForIdle()
+        coVerify(exactly = 1) { repository.deleteByIds(listOf(CONTACT_ID)) }
+        assertThat(backCalls).isEqualTo(1)
+    }
+
+    @Test
+    fun cancellingDeleteContactConfirmationKeepsContact() {
+        coEvery { repository.deleteByIds(any()) } returns Unit
+        mount()
+        openMoreMenu()
+        composeRule.onNodeWithText("删除联系人").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodes(isDialog()).assertCountEquals(0)
+        coVerify(exactly = 0) { repository.deleteByIds(any()) }
+    }
+
+    @Test
+    fun myCardMoreMenuHasNoDeleteContact() {
+        // MY_CONTACT_ID(-1)：我的名片不可删除，菜单不出现该项
+        mount(contactName = "我的名片", contactId = -1L)
+        openMoreMenu()
+        composeRule.onNodeWithText("附加到已有联系人").assertIsDisplayed()
+        composeRule.onNodeWithText("删除联系人").assertDoesNotExist()
+    }
+
+    @Test
+    fun editModeTopBarAlsoOffersMoreMenu() {
+        mount()
+        enterEditMode()
+        composeRule.onNodeWithContentDescription("更多").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("删除联系人").assertIsDisplayed()
     }
 
     private fun assertNoToolbarOrDialog() {

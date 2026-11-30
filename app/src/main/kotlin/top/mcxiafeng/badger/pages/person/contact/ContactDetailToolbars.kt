@@ -45,6 +45,7 @@ import top.mcxiafeng.badger.ui.glass.IconButton
 import top.mcxiafeng.badger.ui.glass.OverlayListPopup
 import top.mcxiafeng.badger.ui.glass.SaveIconButton
 import top.mcxiafeng.badger.ui.glass.TopAppBar
+import top.yukonga.miuix.kmp.basic.DropdownDefaults
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.mcxiafeng.badger.ui.glass.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.Icon
@@ -53,6 +54,15 @@ import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * 详情页顶栏更多菜单的一项。[danger] 为 true 时文字使用错误红
+ * （当前仅"删除联系人"，危险操作需要在展开菜单里一眼可辨）。
+ */
+internal data class ContactDetailMoreMenuItem(
+    val label: String,
+    val danger: Boolean = false,
+)
 
 /**
  * 详情页顶栏：阅览 / 编辑两态整行切换。
@@ -73,7 +83,7 @@ internal fun ContactDetailTopBar(
     /** 编辑态必填信息是否已填（当前契约：姓名非空）。为 false 时确定按钮置灰不可用。 */
     requiredFieldsReady: Boolean,
     scrollBehavior: ScrollBehavior,
-    moreMenuItems: List<String>,
+    moreMenuItems: List<ContactDetailMoreMenuItem>,
     showMoreMenu: Boolean,
     onShowMoreMenuChange: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -95,8 +105,12 @@ internal fun ContactDetailTopBar(
             ContactDetailEditTopBar(
                 requiredFieldsReady = requiredFieldsReady,
                 scrollBehavior = scrollBehavior,
+                moreMenuItems = moreMenuItems,
+                showMoreMenu = showMoreMenu,
+                onShowMoreMenuChange = onShowMoreMenuChange,
                 onCancelEdit = onExitEdit,
                 onConfirmEdit = onExitEdit,
+                onMoreItemSelected = onMoreItemSelected,
             )
         } else {
             ContactDetailReadTopBar(
@@ -117,13 +131,18 @@ internal fun ContactDetailTopBar(
 /**
  * 编辑态顶栏（参照新建待办页）：左上角取消（叉号）退出编辑，
  * 中间居中"编辑信息"小字，右侧确定按钮在必填信息未填时置灰不可用。
+ * 更多菜单与阅览态一致（含红色"删除联系人"），危险操作在两态下都可直达。
  */
 @Composable
 private fun ContactDetailEditTopBar(
     requiredFieldsReady: Boolean,
     scrollBehavior: ScrollBehavior,
+    moreMenuItems: List<ContactDetailMoreMenuItem>,
+    showMoreMenu: Boolean,
+    onShowMoreMenuChange: (Boolean) -> Unit,
     onCancelEdit: () -> Unit,
     onConfirmEdit: () -> Unit,
+    onMoreItemSelected: (index: Int) -> Unit,
 ) {
     TopAppBar(
         title = EDIT_TOP_BAR_TITLE,
@@ -142,6 +161,12 @@ private fun ContactDetailEditTopBar(
             }
         },
         actions = {
+            ContactDetailMoreMenu(
+                items = moreMenuItems,
+                show = showMoreMenu,
+                onShowChange = onShowMoreMenuChange,
+                onItemSelected = onMoreItemSelected,
+            )
             // 与新建待办页保存按钮同一玻璃样式：必填未填时中性灰不可用，
             // 填好后强调色可确定。
             GlassButtonScope {
@@ -159,12 +184,60 @@ private fun ContactDetailEditTopBar(
     )
 }
 
+/**
+ * 顶栏更多菜单（阅览/编辑两态共用）。[ContactDetailMoreMenuItem.danger] 的条目
+ * 文字使用错误红，通过 [DropdownDefaults.dropdownColors] 的 contentColor 生效；
+ * 其余条目保持主题默认文字色。
+ */
+@Composable
+private fun ContactDetailMoreMenu(
+    items: List<ContactDetailMoreMenuItem>,
+    show: Boolean,
+    onShowChange: (Boolean) -> Unit,
+    onItemSelected: (index: Int) -> Unit,
+) {
+    Box {
+        IconButton(onClick = { onShowChange(true) }) {
+            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+        }
+        OverlayListPopup(
+            show = show,
+            alignment = PopupPositionProvider.Align.TopEnd,
+            popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
+            onDismissRequest = { onShowChange(false) },
+        ) {
+            ListPopupColumn {
+                items.forEachIndexed { index, item ->
+                    DropdownImpl(
+                        text = item.label,
+                        optionSize = items.size,
+                        isSelected = false,
+                        index = index,
+                        dropdownColors = if (item.danger) {
+                            DropdownDefaults.dropdownColors(
+                                contentColor = MiuixTheme.colorScheme.error,
+                                selectedContentColor = MiuixTheme.colorScheme.error,
+                            )
+                        } else {
+                            DropdownDefaults.dropdownColors()
+                        },
+                        onSelectedIndexChange = { selectedIdx ->
+                            onShowChange(false)
+                            onItemSelected(selectedIdx)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** 阅览态顶栏：返回 / 名片夹星标 / 编辑入口 / 更多菜单。 */
 @Composable
 private fun ContactDetailReadTopBar(
     hasCollections: Boolean,
     scrollBehavior: ScrollBehavior,
-    moreMenuItems: List<String>,
+    moreMenuItems: List<ContactDetailMoreMenuItem>,
     showMoreMenu: Boolean,
     onShowMoreMenuChange: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -202,32 +275,12 @@ private fun ContactDetailReadTopBar(
                         tint = MiuixTheme.colorScheme.onSurface,
                     )
                 }
-                Box {
-                    IconButton(onClick = { onShowMoreMenuChange(true) }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "更多")
-                    }
-                    OverlayListPopup(
-                        show = showMoreMenu,
-                        alignment = PopupPositionProvider.Align.TopEnd,
-                        popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
-                        onDismissRequest = { onShowMoreMenuChange(false) },
-                    ) {
-                        ListPopupColumn {
-                            moreMenuItems.forEachIndexed { index, text ->
-                                DropdownImpl(
-                                    text = text,
-                                    optionSize = moreMenuItems.size,
-                                    isSelected = false,
-                                    index = index,
-                                    onSelectedIndexChange = { selectedIdx ->
-                                        onShowMoreMenuChange(false)
-                                        onMoreItemSelected(selectedIdx)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
+                ContactDetailMoreMenu(
+                    items = moreMenuItems,
+                    show = showMoreMenu,
+                    onShowChange = onShowMoreMenuChange,
+                    onItemSelected = onMoreItemSelected,
+                )
             }
         },
     )

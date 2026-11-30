@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.ContactFieldDisplay
+import top.mcxiafeng.badger.data.MY_CONTACT_ID
 import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.domain.platformNicknameOrNull
 import top.mcxiafeng.badger.network.ContactNetworkResolver
@@ -33,11 +34,13 @@ import top.mcxiafeng.badger.network.adapter.PlatformAdapterRegistry
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
 import top.mcxiafeng.badger.ocr.PLATFORM_FIELD_KEYS
 import top.mcxiafeng.badger.ocr.buildLaunchAction
+import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.components.executeLaunchAction
 import top.mcxiafeng.badger.utils.BILIBILI_HEADERS
 import top.mcxiafeng.badger.utils.HttpUtil
 import top.mcxiafeng.badger.utils.Methods
 import top.mcxiafeng.badger.ui.glass.Scaffold
+import top.mcxiafeng.badger.ui.glass.WindowDialog
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.ToolbarPosition
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
@@ -88,6 +91,8 @@ fun ContactDetailPage(
     var editMode by rememberSaveable { mutableStateOf(false) }
 
     var showMoreMenu by remember { mutableStateOf(false) }
+    // 更多菜单 → 删除联系人 的确认弹窗
+    var showDeleteContactDialog by remember { mutableStateOf(false) }
     var showContextMenu by remember { mutableStateOf(false) }
     var selectedField by remember { mutableStateOf<ContactFieldDisplay?>(null) }
     var showFieldDeleteDialog by remember { mutableStateOf(false) }
@@ -127,6 +132,11 @@ fun ContactDetailPage(
             when (event) {
                 is ContactDetailEvent.ShowToast -> Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
                 is ContactDetailEvent.RefreshData -> onRefreshData?.invoke()
+                // 删除成功后离开详情页，回到联系人列表
+                is ContactDetailEvent.ContactDeleted -> {
+                    Log.d("ContactDetailPageTester", "联系人已删除，退出详情页, contactId=$contactId")
+                    onBack()
+                }
             }
         }
     }
@@ -354,8 +364,17 @@ fun ContactDetailPage(
     // 分享联系方式文本
     fun buildShareText(): String = buildContactShareText(contact, fields)
 
-    // 更多菜单选项（编辑入口已由顶栏编辑按钮承担）
-    val moreMenuItems = remember { listOf("附加到已有联系人", "分享联系方式") }
+    // 更多菜单选项（编辑入口已由顶栏编辑按钮承担）。
+    // "删除联系人"是危险操作，菜单内用错误红文字；"我的名片"不可删除，不出现该项。
+    val moreMenuItems = remember(contactId) {
+        buildList {
+            add(ContactDetailMoreMenuItem("附加到已有联系人"))
+            add(ContactDetailMoreMenuItem("分享联系方式"))
+            if (contactId != MY_CONTACT_ID) {
+                add(ContactDetailMoreMenuItem("删除联系人", danger = true))
+            }
+        }
+    }
 
     // 名片夹关联(用于 CollectionPickerDialog 的 currentCollectionIds 与 ⭐ tint 状态)
     // [修复防御]: 提前到 Scaffold 之前,让 TopAppBar ⭐ IconButton 也能根据是否有名片夹切换 tint。
@@ -383,9 +402,9 @@ fun ContactDetailPage(
                 onExitEdit = exitEditMode,
                 onCollectionClick = { showCollectionPicker = true },
                 onMoreItemSelected = { selectedIdx ->
-                    when (selectedIdx) {
-                        0 -> showContactPicker = true
-                        1 -> {
+                    when (moreMenuItems.getOrNull(selectedIdx)?.label) {
+                        "附加到已有联系人" -> showContactPicker = true
+                        "分享联系方式" -> {
                             val shareText = buildShareText()
                             if (shareText.isNotBlank()) {
                                 val intent = Intent().apply {
@@ -395,6 +414,11 @@ fun ContactDetailPage(
                                 }
                                 context.startActivity(Intent.createChooser(intent, "分享联系方式"))
                             }
+                        }
+                        // 删除联系人：先弹确认，避免误触无法恢复
+                        "删除联系人" -> {
+                            Log.d("ContactDetailPageTester", "更多菜单请求删除联系人, contactId=$contactId")
+                            showDeleteContactDialog = true
                         }
                     }
                 },
@@ -529,6 +553,27 @@ fun ContactDetailPage(
             onPlatformSync = platformSyncAction,
             onPlatformDelete = platformDeleteAction,
         )
+    }
+
+    // 删除联系人确认弹窗（更多菜单 → 红色"删除联系人"）
+    // Pattern A：外层 if 控制挂载/卸载，三条路径都复位 flag。
+    if (showDeleteContactDialog) {
+        WindowDialog(
+            show = true,
+            title = "删除联系人",
+            summary = "确定要删除「${contact?.name.orEmpty()}」吗？该联系人的名片、字段和平台信息将一并删除，此操作不可撤销。",
+            onDismissRequest = { showDeleteContactDialog = false },
+        ) {
+            DialogButtonRow(
+                positiveText = "删除",
+                onNegative = { showDeleteContactDialog = false },
+                onPositive = {
+                    showDeleteContactDialog = false
+                    viewModel.deleteContact(contactId)
+                },
+                isDestructive = true,
+            )
+        }
     }
 
     // 基础信息编辑 Dialog(性别 / 生日 / 国家 / 地区) —— 详情页直接编辑
