@@ -99,6 +99,9 @@ internal fun ContactFieldSection(
 
 /**
  * 支持长按的 ArrowPreference（带 Miuix 点击反馈效果）
+ *
+ * [hint] 非空时在标题右侧追加小字（如"点击编辑"），
+ * 仅在详情页编辑状态下由调用方传入；保留 ArrowPreference 语义与长按入口。
  */
 @Composable
 internal fun LongPressArrowPreference(
@@ -108,6 +111,7 @@ internal fun LongPressArrowPreference(
     onLongClick: () -> Unit,
     icon: ImageVector? = null,
     showArrow: Boolean = true,
+    hint: String? = null,
 ) {
     Row(
         modifier = Modifier
@@ -135,11 +139,22 @@ internal fun LongPressArrowPreference(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(
-                text = title,
-                style = MiuixTheme.textStyles.headline1,
-                color = MiuixTheme.colorScheme.onBackground,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = MiuixTheme.textStyles.headline1,
+                    color = MiuixTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (!hint.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = hint,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                }
+            }
             if (summary != null) {
                 Text(
                     text = summary,
@@ -244,11 +259,13 @@ internal fun SectionCard(
  * - Row 内每个 Cell 用 `Modifier.weight(1f)` 平分宽度,中间留 8dp 间距
  *
  * 每个 Cell 整体可点击 → 弹出对应编辑 Dialog(性别=滚轮,生日=日期,国家/地区=选择器)。
+ * [editMode] 为 true 时每个 Cell 值下方追加"点击编辑"小字，仅详情页编辑状态打开。
  */
 @Composable
 internal fun BasicInfoCard(
     fields: List<ContactFieldDisplay>,
     enabled: Boolean = true,
+    editMode: Boolean = false,
     onCellClick: (fieldKey: String, currentValue: String?) -> Unit = { _, _ -> },
 ) {
     val byKey = remember(fields) { fields.associateBy { it.fieldKey } }
@@ -267,9 +284,9 @@ internal fun BasicInfoCard(
         // [修复防御]: 删除 SmallTitle("基础信息") 灰色标题;2x2 Cell 直接呈现。
         // 之前注释里提到的灰字起点对齐(28dp)不再适用 —— 现在整页统一无 SmallTitle。
         Column(modifier = Modifier.padding(horizontal = 12.dp)) {
-            BasicInfoRow(cells = row1, byKey = byKey, enabled = enabled, onCellClick = onCellClick)
+            BasicInfoRow(cells = row1, byKey = byKey, enabled = enabled, editMode = editMode, onCellClick = onCellClick)
             Spacer(modifier = Modifier.height(8.dp))
-            BasicInfoRow(cells = row2, byKey = byKey, enabled = enabled, onCellClick = onCellClick)
+            BasicInfoRow(cells = row2, byKey = byKey, enabled = enabled, editMode = editMode, onCellClick = onCellClick)
             Spacer(modifier = Modifier.height(12.dp))
         }
     }
@@ -281,6 +298,7 @@ private fun BasicInfoRow(
     cells: List<BasicInfoCellRef>,
     byKey: Map<String?, ContactFieldDisplay>,
     enabled: Boolean,
+    editMode: Boolean,
     onCellClick: (fieldKey: String, currentValue: String?) -> Unit,
 ) {
     Row(modifier = Modifier.fillMaxWidth()) {
@@ -292,6 +310,7 @@ private fun BasicInfoRow(
                 cell = cell,
                 value = byKey[cell.key]?.value,
                 enabled = enabled,
+                editMode = editMode,
                 onClick = { onCellClick(cell.key, byKey[cell.key]?.value) },
                 // [修复防御]: 两个 Cell 平分宽度,各 weight=1f
                 modifier = Modifier.weight(1f),
@@ -305,12 +324,14 @@ private fun BasicInfoRow(
  *
  * 设计:左 icon + 上下两行文字(label + value),紧凑、纯净。
  * 取消 arrow(图标已经在左),让两格并排不拥挤。
+ * [editMode] 为 true 时在值下方追加"点击编辑"提示，让可点语义可见。
  */
 @Composable
 private fun BasicInfoSmallCard(
     cell: BasicInfoCellRef,
     value: String?,
     enabled: Boolean,
+    editMode: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -353,9 +374,20 @@ private fun BasicInfoSmallCard(
                 else MiuixTheme.colorScheme.onBackground,
                 maxLines = 1,
             )
+            if (editMode && enabled) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = EDIT_MODE_HINT,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }
+
+/** 详情页编辑态的可编辑提示文案（基础信息格、字段行、平台行共用） */
+internal const val EDIT_MODE_HINT = "点击编辑"
 
 /** BasicInfoCard 的单个格子数据。提到顶层以避免在 Composable 内嵌 data class。 */
 internal data class BasicInfoCellRef(

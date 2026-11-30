@@ -130,6 +130,12 @@ internal fun ThinDivider(modifier: Modifier = Modifier) {
  *
  * "我的名片"编辑入口也经 ContactDetailPage 使用本组件，数据由调用方按 contactId 提供。
  * [showBasicInfo]/[showTags]/[showCreateTime] 控制对应区块的可见性。
+ *
+ * [editMode] 控制阅览/编辑两态：
+ * - false（阅览态）：所有信息纯展示，头像/姓名/基础信息格/字段行/平台行/介绍/标签均不响应编辑，
+ *   仅保留"查看"类交互（平台跳转、复制）；不渲染任何编辑提示；
+ * - true（编辑态）：原有信息布局不变，各可编辑区域追加提示
+ *   （头像相机角标、姓名旁笔图标、"点击编辑"小字、添加平台行、AI 标签按钮），点击即改。
  */
 @Composable
 internal fun ContactDetailPageContent(
@@ -143,6 +149,7 @@ internal fun ContactDetailPageContent(
     platformFields: List<Pair<String, PlatformEntry>>,
     bio: String?,
     tags: List<Tag>,
+    editMode: Boolean = false,
     onAvatarClick: () -> Unit,
     onEditNameClick: () -> Unit,
     onFieldClick: (ContactFieldDisplay) -> Unit,
@@ -151,6 +158,7 @@ internal fun ContactDetailPageContent(
     onPlatformLongPress: (String, PlatformEntry) -> Unit,
     onAddPlatformClick: () -> Unit,
     onBioClick: () -> Unit,
+    onNoteClick: () -> Unit = {},
     onTagsClick: () -> Unit,
     onAiTagsClick: () -> Unit = {},
     onBasicInfoCellClick: (fieldKey: String, currentValue: String?) -> Unit = { _, _ -> },
@@ -198,11 +206,13 @@ internal fun ContactDetailPageContent(
                         .padding(horizontal = 24.dp, vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // 头像(含相机图标提示)
+                    // 头像：阅览态纯展示；编辑态显示相机角标并可点进头像页
                     Box(
                         modifier = Modifier
                             .size(80.dp)
-                            .clickable { onAvatarClick() }
+                            .then(
+                                if (editMode) Modifier.clickable { onAvatarClick() } else Modifier
+                            )
                     ) {
                         if (avatarBitmap != null) {
                             Image(
@@ -227,54 +237,67 @@ internal fun ContactDetailPageContent(
                                 )
                             }
                         }
-                        // 相机图标覆盖层
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .buttonGlassOrBackground(12.dp, MiuixTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CameraAlt,
-                                contentDescription = "更换头像",
-                                modifier = Modifier.size(14.dp),
-                                tint = glassButtonForeground(MiuixTheme.colorScheme.onPrimary)
-                            )
+                        // 相机图标覆盖层（仅编辑态：提示头像可更换）
+                        if (editMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .buttonGlassOrBackground(12.dp, MiuixTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CameraAlt,
+                                    contentDescription = "更换头像",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = glassButtonForeground(MiuixTheme.colorScheme.onPrimary)
+                                )
+                            }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    val enabledGlass = LocalGlassStyle.current.buttonsEnabled
-                    val feedback = rememberButtonTouchFeedback(enabledGlass)
-                    Row(
-                        modifier = Modifier
-                            .glassPressFeedback(enabledGlass, 24.dp, feedback)
-                            .clip(BadgerShapes.Capsule)
-                            .buttonGlass(24.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = if (enabledGlass) null else LocalIndication.current,
-                            ) { onEditNameClick() }
-                            .buttonPressContentAlpha(feedback)
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
+                    if (editMode) {
+                        // 编辑态：姓名胶囊可点，旁附笔图标提示可修改
+                        val enabledGlass = LocalGlassStyle.current.buttonsEnabled
+                        val feedback = rememberButtonTouchFeedback(enabledGlass)
+                        Row(
+                            modifier = Modifier
+                                .glassPressFeedback(enabledGlass, 24.dp, feedback)
+                                .clip(BadgerShapes.Capsule)
+                                .buttonGlass(24.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = if (enabledGlass) null else LocalIndication.current,
+                                ) { onEditNameClick() }
+                                .buttonPressContentAlpha(feedback)
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = contact.name,
+                                color = glassButtonForeground(MiuixTheme.colorScheme.onBackground),
+                                style = MiuixTheme.textStyles.title1,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "编辑姓名",
+                                modifier = Modifier.size(16.dp),
+                                tint = MiuixTheme.colorScheme.primary
+                            )
+                        }
+                    } else {
+                        // 阅览态：姓名纯展示，不提供隐藏的点击入口
                         Text(
                             text = contact.name,
-                            color = glassButtonForeground(MiuixTheme.colorScheme.onBackground),
+                            color = MiuixTheme.colorScheme.onBackground,
                             style = MiuixTheme.textStyles.title1,
                             fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "编辑姓名",
-                            modifier = Modifier.size(16.dp),
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
                     }
 
@@ -283,8 +306,20 @@ internal fun ContactDetailPageContent(
                         Text(
                             text = contact.note,
                             style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onBackgroundVariant
+                            color = MiuixTheme.colorScheme.onBackgroundVariant,
+                            modifier = if (editMode) Modifier.clickable { onNoteClick() } else Modifier,
                         )
+                        if (editMode) {
+                            Text(
+                                text = EDIT_MODE_HINT,
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.primary,
+                            )
+                        }
+                    } else if (editMode) {
+                        // 编辑态留出备注入口，避免"没有备注就无处添加"
+                        Spacer(modifier = Modifier.height(4.dp))
+                        GlassActionText("添加备注", onNoteClick, style = MiuixTheme.textStyles.body2)
                     }
                 }
             }
@@ -294,6 +329,8 @@ internal fun ContactDetailPageContent(
                 item(key = "basic_info") {
                     BasicInfoCard(
                         fields = systemFields,
+                        enabled = editMode,
+                        editMode = editMode,
                         onCellClick = onBasicInfoCellClick,
                     )
                 }
@@ -323,7 +360,8 @@ internal fun ContactDetailPageContent(
                         // [修复防御]:每两个 LongPressArrowPreference 之间显式插入
                         // ThinDivider(),修复 SectionCard 拆 Box padding 后 border 消失、
                         // 多行视觉重叠的问题。
-                        val totalRows = platformFields.size + 1 // 平台项 + "添加社交平台"
+                        // 阅览态不显示"添加社交平台"行，分隔线只算平台项本身。
+                        val totalRows = platformFields.size + if (editMode) 1 else 0
                         platformFields.forEachIndexed { index, (fieldKey, entry) ->
                             val displayName = FIELD_DEF_MAP[fieldKey]?.displayName ?: fieldKey
                             val summary = buildString {
@@ -341,6 +379,8 @@ internal fun ContactDetailPageContent(
                                 entry = entry,
                                 displayName = displayName,
                                 summary = summary,
+                                hint = if (editMode) EDIT_MODE_HINT else null,
+                                editable = editMode,
                                 selectedPlatformKey = selectedPlatformKey,
                                 onClick = { onPlatformClick(fieldKey, entry) },
                                 onLongClick = { onPlatformLongPress(fieldKey, entry) },
@@ -354,15 +394,18 @@ internal fun ContactDetailPageContent(
                                 ThinDivider()
                             }
                         }
-                        LongPressArrowPreference(
-                            title = "添加社交平台",
-                            summary = "添加对方的社交账号",
-                            onClick = onAddPlatformClick,
-                            onLongClick = { /* 无长按动作 */ },
-                        )
+                        // 添加平台是明确的编辑动作，仅在编辑态出现
+                        if (editMode) {
+                            LongPressArrowPreference(
+                                title = "添加社交平台",
+                                summary = "添加对方的社交账号",
+                                onClick = onAddPlatformClick,
+                                onLongClick = { /* 无长按动作 */ },
+                            )
+                        }
                     }
                 }
-            } else {
+            } else if (editMode) {
                 item(key = "platforms_add") {
                     SectionCard(title = "社交平台") {
                         LongPressArrowPreference(
@@ -388,6 +431,7 @@ internal fun ContactDetailPageContent(
 
             // ========== 个人介绍 Section ==========
             // [修复防御]: bio 框固定 96dp 最小高度 + 四向 16dp padding,文字 Box 内垂直水平居中。
+            // 阅览态只展示内容;编辑态整段可点并追加"点击编辑"提示,
             // 空态只有"点击添加"四字可点(主色),其余灰字不可点;避免"整张卡片误点编辑"。
             item(key = "bio") {
                 SectionCard(title = "个人介绍") {
@@ -395,27 +439,43 @@ internal fun ContactDetailPageContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 96.dp)
+                            .then(if (editMode) Modifier.clickable { onBioClick() } else Modifier)
                             .padding(16.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         if (bio.isNullOrBlank()) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "该人暂无介绍，",
+                                    text = "该人暂无介绍",
                                     style = MiuixTheme.textStyles.body2,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 )
-                                GlassActionText("点击添加", onBioClick, style = MiuixTheme.textStyles.body2)
+                                if (editMode) {
+                                    Text(
+                                        text = "，",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    )
+                                    GlassActionText("点击添加", onBioClick, style = MiuixTheme.textStyles.body2)
+                                }
                             }
                         } else {
-                            Text(
-                                text = bio,
-                                style = MiuixTheme.textStyles.body1,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onBioClick() },
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = bio,
+                                    style = MiuixTheme.textStyles.body1,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (editMode) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = EDIT_MODE_HINT,
+                                        style = MiuixTheme.textStyles.footnote2,
+                                        color = MiuixTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -426,6 +486,7 @@ internal fun ContactDetailPageContent(
                 item(key = "tags") {
                     ContactTagsCard(
                         tags = tags,
+                        editMode = editMode,
                         onTagsClick = onTagsClick,
                         onAiTagsClick = onAiTagsClick,
                     )
@@ -468,9 +529,9 @@ private val PLATFORM_FIELD_KEYS = top.mcxiafeng.badger.ocr.PLATFORM_FIELD_KEYS
 /**
  * 联系人详情页"标签"Section 卡片。
  *
- * - 顶部一行：左侧"标签"标题，右侧 ✨ AI 按钮(永远可见;无 bio 时弹错而非置灰,符合"始终可发现")
- * - 空态:ArrowPreference "添加标签"
- * - 非空态:FlowRow 多框(与 TagPicker 排版一致),整体 Section clickable → 调整标签。
+ * - 顶部一行：左侧"标签"标题，右侧 ✨ AI 按钮(编辑态可见;无 bio 时弹错而非置灰,符合"始终可发现")
+ * - 空态:编辑态 ArrowPreference "添加标签"；阅览态纯文本"暂未添加标签"
+ * - 非空态:FlowRow 多框(与 TagPicker 排版一致),编辑态整体 Section clickable → 调整标签。
  *
  * 设计:整张 Section 卡片作为一个可点击块,内部不再放冗余二级 ArrowPreference。
  */
@@ -480,6 +541,7 @@ internal fun ContactTagsCard(
     tags: List<Tag>,
     onTagsClick: () -> Unit,
     onAiTagsClick: () -> Unit,
+    editMode: Boolean = false,
 ) {
     // [修复防御]: SectionCard 不渲染 title,所以这里自绘 header 行(标题左 + ✨ IconButton 右),
     // ✨ 用 IconButton 自带 48dp 触控区,避免与下面 FlowRow 的点击区重叠。
@@ -497,32 +559,50 @@ internal fun ContactTagsCard(
                 color = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(
-                onClick = onAiTagsClick,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AutoAwesome,
-                    contentDescription = "AI 推荐标签",
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
+            if (editMode) {
+                if (tags.isNotEmpty()) {
+                    Text(
+                        text = EDIT_MODE_HINT,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(
+                    onClick = onAiTagsClick,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = "AI 推荐标签",
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
         if (tags.isEmpty()) {
-            ArrowPreference(
-                title = "添加标签",
-                summary = "暂未添加",
-                onClick = onTagsClick,
-            )
+            if (editMode) {
+                ArrowPreference(
+                    title = "添加标签",
+                    summary = "暂未添加",
+                    onClick = onTagsClick,
+                )
+            } else {
+                Text(
+                    text = "暂未添加标签",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
         } else {
             // 标签内容块使用统一内容轮廓，保留标签语义色与现有点击入口。
             // 用 FlowRow 横向流式换行,每框宽度由内容自然撑开(不填满 maxWidth);
-            // 整段 clickable 触发 TagPicker。
+            // 编辑态整段 clickable 触发 TagPicker，阅览态纯展示。
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onTagsClick() }
+                    .then(if (editMode) Modifier.clickable { onTagsClick() } else Modifier)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),

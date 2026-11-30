@@ -2,8 +2,10 @@ package top.mcxiafeng.badger.pages.person.contact
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import com.google.common.truth.Truth.assertThat
@@ -51,6 +53,22 @@ class BasicInfoCardInteractionTest {
             cancel()
         }
         compose.runOnIdle { assertThat(edits).isEmpty() }
+    }
+
+    @Test
+    fun editModeAddsTheTapToEditHintToEveryCell() {
+        compose.setContent {
+            MiuixTheme { BasicInfoCard(emptyList(), editMode = true) }
+        }
+        compose.onAllNodesWithText(EDIT_MODE_HINT).assertCountEquals(4)
+    }
+
+    @Test
+    fun readModeDoesNotShowTheTapToEditHint() {
+        compose.setContent {
+            MiuixTheme { BasicInfoCard(emptyList(), editMode = false) }
+        }
+        compose.onAllNodesWithText(EDIT_MODE_HINT).assertCountEquals(0)
     }
 
     private companion object {

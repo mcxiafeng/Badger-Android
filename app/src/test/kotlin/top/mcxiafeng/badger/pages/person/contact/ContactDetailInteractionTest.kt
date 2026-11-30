@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -57,6 +58,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 class ContactDetailInteractionTest {
     @get:Rule val composeRule = createComposeRule()
     private lateinit var viewModel: ContactDetailViewModel
+    private lateinit var repository: ContactRepository
     private val pickerOwner = object : ViewModelStoreOwner {
         override val viewModelStore = ViewModelStore()
     }
@@ -73,7 +75,7 @@ class ContactDetailInteractionTest {
         }
         val pickers = ViewModelProvider(pickerOwner, pickerFactory)
         pickers[RegionPickerViewModel::class.java]
-        val repository = mockk<ContactRepository>(relaxed = true)
+        repository = mockk(relaxed = true)
         val collections = mockk<CollectionRepository>(relaxed = true)
         val tags = mockk<TagRepository>(relaxed = true)
         coEvery { repository.getContactWithFieldsById(CONTACT_ID) } returns ContactWithFields(
@@ -114,8 +116,20 @@ class ContactDetailInteractionTest {
     }
 
     @Test
-    fun holdingPhoneShowsToolbarWithoutLaunchingDialer() {
+    fun readOnlyLongPressOffersCopyButNotModifyingActions() {
         mount()
+        composeRule.onNodeWithText("电话").performScrollTo().performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("复制").assertIsDisplayed()
+        composeRule.onNodeWithText("删除").assertDoesNotExist()
+        composeRule.onNodeWithText("同步信息").assertDoesNotExist()
+        assertThat(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity).isNull()
+    }
+
+    @Test
+    fun editModeLongPressKeepsFullFieldToolbar() {
+        mount()
+        enterEditMode()
         composeRule.onNodeWithText("电话").performScrollTo().performTouchInput { longClick() }
         assertToolbarWithoutLaunch()
     }
@@ -123,6 +137,7 @@ class ContactDetailInteractionTest {
     @Test
     fun holdingPlatformShowsToolbarWithoutOpeningLink() {
         mount()
+        enterEditMode()
         composeRule.onNodeWithText("网站").performScrollTo().performTouchInput { longClick() }
         assertToolbarWithoutLaunch()
     }
@@ -136,6 +151,7 @@ class ContactDetailInteractionTest {
         assertThat(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity).isNull()
         assertNoToolbarOrDialog()
 
+        enterEditMode()
         company.performTouchInput { longClick() }
         assertToolbarWithoutLaunch()
     }
@@ -248,7 +264,8 @@ class ContactDetailInteractionTest {
 
         val footer = composeRule.onNodeWithText("创建于", substring = true)
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val lastSection = composeRule.onNodeWithText("添加标签")
+        // 阅览态最后一个分区是标签卡（空态提示"暂未添加标签"）
+        val lastSection = composeRule.onNodeWithText("暂未添加标签")
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertThat(footer.top).isAtLeast(lastSection.bottom)
         composeRule.onAllNodesWithText("创建于", substring = true).assertCountEquals(1)
@@ -263,13 +280,102 @@ class ContactDetailInteractionTest {
         assertThat(backCalls).isEqualTo(1)
         assertThat(addPlatformCalls).isEqualTo(0)
 
+        // 添加平台是明确的编辑动作：编辑态才出现
+        enterEditMode()
         composeRule.onNodeWithText("添加社交平台").performScrollTo().performClick()
         assertThat(backCalls).isEqualTo(1)
         assertThat(addPlatformCalls).isEqualTo(1)
         assertThat(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity).isNull()
     }
 
-    private fun mount(onBack: () -> Unit = {}, onAddPlatform: () -> Unit = {}) {
+    @Test
+    fun readModeShowsNoEditingHintsAndEditModeShowsThem() {
+        mount()
+        // 阅览态：无编辑提示、无相机角标、无笔图标，只有编辑入口按钮
+        composeRule.onAllNodesWithText(EDIT_MODE_HINT).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("更换头像").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("编辑姓名").assertDoesNotExist()
+        composeRule.onNodeWithText("添加社交平台").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("编辑名片").assertIsDisplayed()
+        // 阅览态无编辑顶栏元素
+        composeRule.onNodeWithText("编辑信息").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("取消编辑").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("确定").assertDoesNotExist()
+
+        enterEditMode()
+
+        // 编辑态：原有布局不变，各可编辑区域补上提示
+        composeRule.onNodeWithContentDescription("更换头像").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("编辑姓名").assertIsDisplayed()
+        composeRule.onNode(hasText("性别") and hasText(EDIT_MODE_HINT)).assertExists()
+        composeRule.onNode(hasText("网站") and hasText(EDIT_MODE_HINT)).performScrollTo().assertIsDisplayed()
+        // 编辑态顶栏：居中"编辑信息"小字 + 左侧取消 + 右侧确定
+        composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("取消编辑").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("确定").assertIsDisplayed()
+    }
+
+    @Test
+    fun editTopBarConfirmFollowsRequiredNameField() {
+        mount()
+        enterEditMode()
+        // 姓名非空（必填信息已填）：确定可用；确定退出编辑而非离开页面
+        composeRule.onNodeWithContentDescription("确定").assertIsEnabled()
+        composeRule.onNodeWithContentDescription("确定").performClick()
+        composeRule.waitForIdle()
+        assertThat(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity).isNull()
+        composeRule.onNodeWithText("编辑信息").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("编辑名片").assertIsDisplayed()
+    }
+
+    @Test
+    fun editTopBarConfirmStaysDisabledWhileRequiredNameIsBlank() {
+        mount(contactName = "   ")
+        enterEditMode()
+        // 必填信息未填（姓名仅空白）：确定按钮灰色不可用，点击不退出编辑态
+        composeRule.onNodeWithContentDescription("确定").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("确定").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
+    }
+
+    @Test
+    fun editTopBarCancelExitsEditModeWithoutLeavingPage() {
+        var backCalls = 0
+        mount(onBack = { backCalls++ })
+        enterEditMode()
+        composeRule.onNodeWithContentDescription("取消编辑").performClick()
+        composeRule.waitForIdle()
+        // 取消只退出编辑态，不离开详情页
+        assertThat(backCalls).isEqualTo(0)
+        composeRule.onAllNodesWithText(EDIT_MODE_HINT).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("编辑名片").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingPlatformInEditModeOpensEditDialogInsteadOfLink() {
+        mount()
+        enterEditMode()
+        composeRule.onNodeWithText("网站").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertThat(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity).isNull()
+        // 编辑平台弹窗出现（与新建共用 AddPlatformWindowDialog EDIT 模式）
+        composeRule.onAllNodes(isDialog()).assertCountEquals(1)
+    }
+
+    private fun enterEditMode() {
+        composeRule.onNodeWithContentDescription("编辑名片").performClick()
+        composeRule.waitForIdle()
+    }
+
+    private fun mount(onBack: () -> Unit = {}, onAddPlatform: () -> Unit = {}, contactName: String = "测试联系人") {
+        // 姓名变体经 mock 仓库下发（loadContact 从 getContactWithFieldsById 读数据）
+        if (contactName != "测试联系人") {
+            coEvery { repository.getContactWithFieldsById(CONTACT_ID) } returns ContactWithFields(
+                contact = Contact(id = CONTACT_ID, name = contactName),
+                fieldValues = listOf(field("phone", "电话", PHONE), field(null, "公司", "测试公司")),
+            )
+        }
         composeRule.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides pickerOwner) {
                 MiuixTheme {

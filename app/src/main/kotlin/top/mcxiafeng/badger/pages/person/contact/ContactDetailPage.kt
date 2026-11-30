@@ -5,12 +5,6 @@ import android.graphics.Bitmap
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -19,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -42,29 +37,22 @@ import top.mcxiafeng.badger.ui.components.executeLaunchAction
 import top.mcxiafeng.badger.utils.BILIBILI_HEADERS
 import top.mcxiafeng.badger.utils.HttpUtil
 import top.mcxiafeng.badger.utils.Methods
-import top.mcxiafeng.badger.ui.glass.GlassActionGroup
-import top.mcxiafeng.badger.ui.glass.GlassBackButton
-import top.mcxiafeng.badger.ui.glass.IconButton
-import top.mcxiafeng.badger.ui.glass.OverlayListPopup
 import top.mcxiafeng.badger.ui.glass.Scaffold
-import top.mcxiafeng.badger.ui.glass.TextButton
-import top.mcxiafeng.badger.ui.glass.TopAppBar
-import top.mcxiafeng.badger.ui.glass.WindowDialog
-import top.yukonga.miuix.kmp.basic.DropdownImpl
-import top.yukonga.miuix.kmp.basic.Icon
-import top.mcxiafeng.badger.ui.glass.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.ListPopupDefaults
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.ToolbarPosition
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
-import top.yukonga.miuix.kmp.theme.LocalContentColor
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 联系人详情页
  *
- * 纯 Miuix UI 的联系人详情展示页。
+ * 纯 Miuix UI 的联系人详情展示页，分阅览 / 编辑两个状态：
+ * - 阅览态（默认）：仅阅览不可修改，所有信息纯展示，不渲染编辑提示与编辑入口；
+ * - 编辑态（右上角编辑按钮进入）：原有信息布局不变，各可编辑区域追加提示
+ *   （头像相机角标、姓名旁笔图标、"点击编辑"小字、添加平台行、AI 标签按钮），点击即改；
+ *   顶栏切换为编辑样式（参照新建待办页）：左上角取消叉号退出编辑、中间居中"编辑信息"、
+ *   右侧确定按钮在必填信息（姓名）未填时为灰色不可用，填好后变强调色可退出编辑；
+ *   系统返回键先退出编辑态。
+ *
  * 布局：上方 Column（头像+姓名+备注），下方分组 Card（ArrowPreference 列表），创建时间在全部内容底部。
  * 作为独立二级页面显示，完全覆盖一级界面。
  * contactId = MY_CONTACT_ID(-1) 时为"我的名片"：与普通联系人完全同一页面和数据表，
@@ -96,6 +84,9 @@ fun ContactDetailPage(
     val aiTagLoading by viewModel.aiTagLoading.collectAsState()
     val aiTagError by viewModel.aiTagError.collectAsState()
 
+    // 详情页两态：阅览（默认）/ 编辑。配置变更后保留用户所处状态。
+    var editMode by rememberSaveable { mutableStateOf(false) }
+
     var showMoreMenu by remember { mutableStateOf(false) }
     var showContextMenu by remember { mutableStateOf(false) }
     var selectedField by remember { mutableStateOf<ContactFieldDisplay?>(null) }
@@ -110,9 +101,26 @@ fun ContactDetailPage(
     var isSettingAvatar by remember { mutableStateOf(false) }
     var avatarVersion by remember { mutableIntStateOf(0) }
 
-    // 基础信息编辑 Dialog state（性别 / 生日 / 国家 / 地区，详情页直接编辑）
+    // 基础信息编辑 Dialog state（性别 / 生日 / 国家 / 地区，编辑态直接编辑）
     var basicInfoEditField by remember { mutableStateOf<String?>(null) }
     var basicInfoEditCurrent by remember { mutableStateOf<String?>(null) }
+
+    /**
+     * 退出编辑态：关闭所有编辑相关弹层/菜单，避免弹层悬挂在阅览态。
+     */
+    val exitEditMode = {
+        Log.d("ContactDetailPageTester", "退出编辑模式, contactId=$contactId")
+        showContextMenu = false
+        selectedField = null
+        showPlatformContextMenu = false
+        selectedPlatform = null
+        basicInfoEditField = null
+        editMode = false
+    }
+    val enterEditMode = {
+        Log.d("ContactDetailPageTester", "进入编辑模式, contactId=$contactId")
+        editMode = true
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -293,7 +301,16 @@ fun ContactDetailPage(
         val action = buildLaunchAction(fieldKey.orEmpty(), value, jumpLink)
         scope.launch { executeLaunchAction(context, action) }
     }
-    BackHandler(enabled = showContextMenu || showPlatformContextMenu, onBack = dismissActions)
+    // 返回键优先级：先收起长按操作菜单，再退出编辑态，最后才离开详情页
+    BackHandler(enabled = showContextMenu || showPlatformContextMenu || editMode) {
+        when {
+            showContextMenu || showPlatformContextMenu -> dismissActions()
+            else -> {
+                Log.d("ContactDetailPageTester", "返回键退出编辑模式")
+                exitEditMode()
+            }
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         Log.d("ContactDetailPageTester", "详情页恢复，重读平台资料")
@@ -352,71 +369,31 @@ fun ContactDetailPage(
 
     Scaffold(
         topBar = {
-            // 沉浸:TopAppBar 完全透明,覆盖在头图上视觉上浮在头图
-            TopAppBar(
-                title = "",
+            ContactDetailTopBar(
+                editMode = editMode,
+                hasCollections = contactCollectionIds.isNotEmpty(),
+                // 必填信息契约与名片编辑器一致：姓名为唯一必填项，为空时"确定"置灰。
+                requiredFieldsReady = contact?.name?.isNotBlank() == true,
                 scrollBehavior = topAppBarScrollBehavior,
-                navigationIcon = { GlassBackButton(onBack = onBack) },
-                actions = {
-                    GlassActionGroup {
-                        // Collection membership keeps its existing accent indication.
-                        IconButton(onClick = { showCollectionPicker = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = "添加到名片夹",
-                                tint = if (contactCollectionIds.isNotEmpty())
-                                    MiuixTheme.colorScheme.primary
-                                else LocalContentColor.current,
-                            )
-                        }
-                        // 编辑名片：只编辑姓名/备注/介绍等文本，其余在本页直接编辑
-                        IconButton(onClick = {
-                            Log.d("ContactDetailPageTester", "打开文本编辑页")
-                            onNavigateToEdit(contactId)
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "编辑名片",
-                                tint = MiuixTheme.colorScheme.onSurface,
-                            )
-                        }
-                        Box {
-                            IconButton(onClick = { showMoreMenu = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "更多")
-                            }
-                            OverlayListPopup(
-                                show = showMoreMenu,
-                                alignment = PopupPositionProvider.Align.TopEnd,
-                                popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
-                                onDismissRequest = { showMoreMenu = false },
-                            ) {
-                                ListPopupColumn {
-                                    moreMenuItems.forEachIndexed { index, text ->
-                                        DropdownImpl(
-                                            text = text,
-                                            optionSize = moreMenuItems.size,
-                                            isSelected = false,
-                                            index = index,
-                                            onSelectedIndexChange = { selectedIdx ->
-                                                showMoreMenu = false
-                                                when (selectedIdx) {
-                                                    0 -> showContactPicker = true
-                                                    1 -> {
-                                                        val shareText = buildShareText()
-                                                        if (shareText.isNotBlank()) {
-                                                            val intent = Intent().apply {
-                                                                action = Intent.ACTION_SEND
-                                                                putExtra(Intent.EXTRA_TEXT, shareText)
-                                                                type = "text/plain"
-                                                            }
-                                                            context.startActivity(Intent.createChooser(intent, "分享联系方式"))
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        )
-                                    }
+                moreMenuItems = moreMenuItems,
+                showMoreMenu = showMoreMenu,
+                onShowMoreMenuChange = { showMoreMenu = it },
+                onBack = onBack,
+                onEnterEdit = enterEditMode,
+                onExitEdit = exitEditMode,
+                onCollectionClick = { showCollectionPicker = true },
+                onMoreItemSelected = { selectedIdx ->
+                    when (selectedIdx) {
+                        0 -> showContactPicker = true
+                        1 -> {
+                            val shareText = buildShareText()
+                            if (shareText.isNotBlank()) {
+                                val intent = Intent().apply {
+                                    action = Intent.ACTION_SEND
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                    type = "text/plain"
                                 }
+                                context.startActivity(Intent.createChooser(intent, "分享联系方式"))
                             }
                         }
                     }
@@ -473,6 +450,7 @@ fun ContactDetailPage(
                     showFieldDeleteDialog = true
                 },
                 onDismissActions = dismissActions,
+                editable = editMode,
             )
         },
         floatingToolbarPosition = ToolbarPosition.BottomCenter,
@@ -480,6 +458,7 @@ fun ContactDetailPage(
         ContactDetailPageContent(
             isLoading = isLoading,
             contact = contact,
+            editMode = editMode,
             contentModifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
             paddingValues = paddingValues,
             avatarBitmap = avatarBitmap,
@@ -489,7 +468,7 @@ fun ContactDetailPage(
             bio = contact?.bio,
             tags = tags,
             onAvatarClick = {
-                // 点头像 → 进入头像页（查看原图 / 编辑 / 清空，替代原头像预览弹窗）
+                // 编辑态点头像 → 进入头像页（查看原图 / 编辑 / 清空）
                 Log.d("ContactDetailPageTester", "点头像进入头像页, contactId=$contactId")
                 onNavigateToAvatar(contactId)
             },
@@ -497,10 +476,18 @@ fun ContactDetailPage(
                 Log.d("ContactDetailPage", "Edit name clicked for contact ${contact?.id}")
                 onNavigateToEdit(contactId)
             },
+            // 联系方式行两态一致：单击=拨号/打开链接（查看行为），
+            // 修改相关的复制/同步/删除仍走长按工具栏，并在阅览态收敛为仅复制。
             onFieldClick = { field -> openContactAction(field.fieldKey, field.value, "") },
             onFieldLongPress = selectFieldActions,
             onPlatformClick = { fieldKey, entry ->
-                openContactAction(fieldKey, entry.value.orEmpty(), entry.jumpLink)
+                if (editMode) {
+                    Log.d("ContactDetailPageTester", "编辑态点击平台行, fieldKey=$fieldKey")
+                    editingPlatform = fieldKey to entry
+                    showEditPlatformDialog = true
+                } else {
+                    openContactAction(fieldKey, entry.value.orEmpty(), entry.jumpLink)
+                }
             },
             onPlatformLongPress = selectPlatformActions,
             onAddPlatformClick = {
@@ -508,6 +495,10 @@ fun ContactDetailPage(
                 onNavigateToAddPlatform()
             },
             onBioClick = { onNavigateToEdit(contactId) },
+            onNoteClick = {
+                Log.d("ContactDetailPageTester", "编辑态点击备注, contactId=$contactId")
+                onNavigateToEdit(contactId)
+            },
             onTagsClick = { showTagPicker = true },
             onAiTagsClick = lambda@{
                 // [P1-7] 防止重复触发:正在生成中点按无副作用 + 提示
