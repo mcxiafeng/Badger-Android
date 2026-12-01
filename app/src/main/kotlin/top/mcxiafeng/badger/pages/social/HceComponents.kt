@@ -1,109 +1,73 @@
 package top.mcxiafeng.badger.pages.social
 
 import android.util.Log
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
+import top.mcxiafeng.badger.pages.social.HceViewModel.ExchangePhase
+import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Nfc
-import androidx.compose.foundation.clickable
 
 private const val TAG = "HceComponentsTester"
 
-/** 圆形动作按钮尺寸（X/√） */
-private val HCE_ACTION_BUTTON_SIZE = 48.dp
-
-/** 开关行 NFC 图标尺寸，与接收提示行保持一致 */
-private val HCE_ICON_SIZE = 22.dp
-
-/** 开关行图标与文字间距 */
-private val HCE_ICON_TEXT_GAP = 12.dp
-
 @Composable
-internal fun HceControlCard(
-    state: HceViewModel.HceUiState,
-    emulatingUrl: String?,
-    onToggle: (Boolean) -> Unit,
-    onAccepting: (Boolean) -> Unit,
-    onStart: () -> Unit,
-    onDiscardRetry: () -> Unit,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-        SwitchPreference(
-            checked = state.enabled,
-            onCheckedChange = onToggle,
-            title = "碰一碰分享",
-            summary = when {
-                !state.enabled -> "开启后可供对方读取"
-                emulatingUrl != null -> "等待对方读取当前平台链接或交换名片"
-                else -> "已就绪。选择带链接的平台可向普通手机分享"
-            },
-            startAction = { Icon(Icons.Filled.Nfc, contentDescription = null, modifier = Modifier.size(HCE_ICON_SIZE)) },
-        )
-        if (state.enabled) {
-            SwitchPreference(
-                checked = state.accepting,
-                onCheckedChange = onAccepting,
-                title = "等待时接收名片",
-                enabled = !state.receiving,
-            )
-        }
-        if (state.enabled || state.message != null) {
-            HceExchangeActions(state, onStart, onDiscardRetry, onCancel)
-        }
+internal fun HceExchangeFace(state: HceViewModel.HceUiState, active: Boolean, onClose: () -> Unit) {
+    val done = state.exchangePhase == ExchangePhase.Complete
+    val status = when {
+        state.receiving -> NfcCardStatus.Processing
+        done -> NfcCardStatus.Complete
+        state.retrySuggested -> NfcCardStatus.Failed
+        else -> NfcCardStatus.Notice
     }
+    val title = if (state.receiving) "正在交换名片" else state.message.orEmpty()
+    NfcCardFace("nfc_exchange_face", content = {
+        NfcStatusMark(status)
+        Text(title, style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Center)
+        if (state.receiving) Text("请保持贴靠", style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+    }, actions = if (!state.receiving && !done) ({ CardTextAction("返回名片", onClose) }) else null)
+    ReturnAfterNfcSuccess(active && done, BadgerMotion.DURATION_NFC_RESULT, onClose)
 }
 
 @Composable
-private fun HceExchangeActions(
-    state: HceViewModel.HceUiState,
-    onStart: () -> Unit,
-    onDiscardRetry: () -> Unit,
-    onCancel: () -> Unit,
+internal fun HceSendFace(
+    url: String?, nfcOn: Boolean, onEnableNfc: () -> Unit, onBack: () -> Unit,
 ) {
-    Column(Modifier.padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.md)) {
-        val message = if (state.receiving) "请贴近已开启碰一碰分享的手机" else state.message
-        if (message != null) {
-            Text(message, style = MiuixTheme.textStyles.body2,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val title = if (nfcOn) "先分开，再贴近" else "请先开启系统 NFC"
+    NfcCardFace("nfc_send_face", content = {
+        NfcStatusMark(if (nfcOn) NfcCardStatus.Waiting else NfcCardStatus.Notice)
+        Text(title, style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Center)
+        val detail = when {
+            !nfcOn -> "开启后回到首页，点名片即可发送"
+            url != null -> "对方可在 Badger 首页交换，或用系统 NFC 读取链接"
+            else -> "请对方打开 Badger 首页接收名片"
         }
-        if (state.receiving) {
-            TextButton(text = "取消", onClick = onCancel)
-        } else if (state.enabled) {
-            TextButton(text = if (state.retryAvailable) "重试上次发送" else "发起交换", onClick = onStart)
-            if (state.retryAvailable) TextButton(text = "放弃重试", onClick = onDiscardRetry)
+        Text(detail, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            textAlign = TextAlign.Center)
+    }, actions = if (nfcOn) null else {
+        {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                CardTextAction("开启 NFC", onEnableNfc, emphasized = true)
+                CardTextAction("返回名片", onBack)
+            }
         }
-    }
+    })
 }
 
 @Composable
@@ -118,87 +82,42 @@ internal fun HceIncomingRow(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.md),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = contact.name.ifBlank { "收到的链接" },
-                    style = MiuixTheme.textStyles.subtitle,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!contact.bio.isNullOrBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = contact.bio,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (contact.url != null) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = contact.url,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+        Column {
+            Text("收到的名片", style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text(
+                text = contact.name.ifBlank { "收到的链接" },
+                style = MiuixTheme.textStyles.subtitle,
+            )
+            contact.bio?.takeIf(String::isNotBlank)?.let { IncomingCardDetail(it) }
+            contact.url?.let {
+                Text(it, style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
-            Spacer(Modifier.width(HCE_ICON_TEXT_GAP))
-            // X：不保存
-            HceRoundButton(
-                backgroundColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                contentColor = MiuixTheme.colorScheme.onSurface,
-                icon = Icons.Filled.Close,
-                contentDescription = "不保存",
-                enabled = !saving,
-                onClick = {
-                    Log.d(TAG, "结果条 X 点击：不保存")
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                CardTextAction("忽略", onClick = {
+                    Log.d(TAG, "忽略收到的名片")
                     onDismiss()
-                },
-            )
-            Spacer(Modifier.width(10.dp))
-            // √：保存联系人
-            HceRoundButton(
-                backgroundColor = MiuixTheme.colorScheme.primary,
-                contentColor = Color.White,
-                icon = Icons.Filled.Check,
-                contentDescription = "保存",
-                enabled = !saving,
-                onClick = {
-                    Log.d(TAG, "结果条 √ 点击：保存")
+                }, enabled = !saving)
+                CardTextAction("存为联系人", onClick = {
+                    Log.d(TAG, "保存收到的名片")
                     onSave()
-                },
-            )
+                }, emphasized = true, enabled = !saving)
+            }
         }
     }
 }
 
 @Composable
-private fun HceRoundButton(
-    backgroundColor: Color,
-    contentColor: Color,
-    icon: ImageVector,
-    contentDescription: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(HCE_ACTION_BUTTON_SIZE)
-            .background(backgroundColor, CircleShape)
-            .clickable(enabled = enabled) { onClick() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = contentColor,
-            modifier = Modifier.size(22.dp),
-        )
-    }
+private fun IncomingCardDetail(text: String) {
+    Spacer(Modifier.height(BadgerSpacing.xs))
+    Text(text, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+internal fun HceIncomingFeedback(message: String, modifier: Modifier = Modifier) {
+    Text(message, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = modifier.padding(bottom = BadgerSpacing.cardGap).semantics { liveRegion = LiveRegionMode.Polite })
 }

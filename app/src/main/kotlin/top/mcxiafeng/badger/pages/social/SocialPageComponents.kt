@@ -4,7 +4,6 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Bitmap
 import androidx.core.graphics.ColorUtils
 import android.util.Log
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,12 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Nfc
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -51,6 +45,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -62,231 +60,165 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerAlpha
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
-import top.yukonga.miuix.kmp.overlay.OverlayListPopup
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.ListPopupDefaults
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
+import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.basic.ListPopupDefaults
 import kotlin.math.max
 
+private const val CARD_COMPACT_BIO_FONT_SCALE = 1.5f
 private const val CARD_TEXT_SAMPLE_GRID = 8
 private const val CARD_TEXT_LOG_TAG = "SocialCardContrastTester"
 
-/**
- * 蓝色名片卡片（含背景图/头像/NFC 状态指示器/长按菜单）
- *
- * @param cardBitmap 名片背景图片
- * @param profileName 用户昵称
- * @param profileBio 用户签名
- * @param profileLoaded 资料是否已从数据库到达；未到达时姓名/签名位置显示骨架，避免光板卡闪现
- * @param showNfcMenu 是否显示长按菜单
- * @param linkUpdateState 链接更新状态
- * @param nfcSupported 是否支持 NFC
- * @param onCardClick 点击卡片回调（正常态打开 NFC 写入弹窗，占位态导航到编辑页）
- * @param onShowNfcMenu 长按回调
- * @param onDismissNfcMenu 关闭菜单回调
- * @param onPickImage 选择图片回调
- */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun BlueBusinessCard(
+internal fun BlueBusinessCard(
     cardBitmap: Bitmap?,
     profileName: String?,
     profileBio: String?,
     profileLoaded: Boolean,
-    showNfcMenu: Boolean,
-    linkUpdateState: LinkUpdateState,
-    nfcSupported: Boolean,
-    onCardClick: () -> Unit,
-    onShowNfcMenu: () -> Unit,
-    onDismissNfcMenu: () -> Unit,
-    onPickImage: () -> Unit,
-    onOpenNfcWrite: () -> Unit = {},
+    tapLabel: String? = null,
+    onTap: (() -> Unit)? = null,
+    showNfcMark: Boolean = false,
+    onMenu: (() -> Unit)? = null,
+    exchangeFace: (@Composable () -> Unit)? = null,
 ) {
-    val cardShape = BadgerShapes.Surface
-    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(BadgerSpacing.lg).shadow(
+            elevation = BadgerSpacing.lg,
+            shape = BadgerShapes.Surface,
+            clip = false,
+            ambientColor = MiuixTheme.colorScheme.primary.copy(alpha = 0.2f),
+            spotColor = MiuixTheme.colorScheme.primary.copy(alpha = 0.3f),
+        ),
+        cornerRadius = BadgerRadius.surface,
+        insideMargin = PaddingValues(0.dp),
+    ) {
+        if (exchangeFace == null) {
+            BusinessCardCover(cardBitmap, profileName, profileBio, profileLoaded, tapLabel, onTap,
+                showNfcMark, onMenu)
+        } else exchangeFace()
+    }
+}
 
+@Composable
+private fun BusinessCardCover(
+    cardBitmap: Bitmap?, name: String?, bio: String?, profileLoaded: Boolean,
+    tapLabel: String?, onTap: (() -> Unit)?, showNfcMark: Boolean, onMenu: (() -> Unit)?,
+) {
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    val click = if (onTap == null) Modifier else Modifier.combinedClickable(
+        role = Role.Button, onClickLabel = tapLabel, onClick = onTap,
+        onLongClickLabel = "打开名片操作", onLongClick = onMenu,
+    )
+    val compactBio = showNfcMark && LocalDensity.current.fontScale > CARD_COMPACT_BIO_FONT_SCALE
+    val bioSemantics = if (compactBio && !bio.isNullOrBlank()) Modifier.semantics { contentDescription = bio }
+    else Modifier
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp)
-            .shadow(
-                elevation = 16.dp, shape = cardShape, clip = false,
-                ambientColor = MiuixTheme.colorScheme.primary.copy(alpha = 0.2f),
-                spotColor = MiuixTheme.colorScheme.primary.copy(alpha = 0.3f)
-            )
-            .clip(cardShape)
-            .background(MiuixTheme.colorScheme.primary, cardShape)
-            .combinedClickable(
-                onClick = {
-                    Log.d("SocialPage", "Blue card clicked")
-                    onCardClick()
-                },
-                onLongClick = onShowNfcMenu
-            )
-            .aspectRatio(BadgerSize.SOCIAL_CARD_ASPECT_RATIO)
-            .onSizeChanged {
-                cardSize = it
-                Log.d("SocialPageTester", "名片显示比例5:3；widthPx=${it.width}；heightPx=${it.height}")
-            }
-            .testTag("social_business_card"),
-        contentAlignment = Alignment.Center
+        Modifier.fillMaxWidth().aspectRatio(BadgerSize.SOCIAL_CARD_ASPECT_RATIO)
+            .background(MiuixTheme.colorScheme.primary).onSizeChanged { cardSize = it }
+            .then(click).then(bioSemantics).testTag("social_business_card"),
     ) {
         if (cardBitmap != null) {
             Image(
-                bitmap = cardBitmap.asImageBitmap(),
-                contentDescription = "名片背景",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+                bitmap = cardBitmap.asImageBitmap(), contentDescription = null,
+                modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop,
             )
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = BadgerAlpha.SOCIAL_CARD_IMAGE_SCRIM_ALPHA)))
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = BadgerAlpha.SOCIAL_CARD_IMAGE_SCRIM_ALPHA)))
         }
         BusinessCardText(
-            name = profileName,
-            bio = profileBio,
-            profileLoaded = profileLoaded,
-            cardBitmap = cardBitmap,
-            cardSize = cardSize,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(BadgerSpacing.xl)
+            name = name, bio = if (compactBio) null else bio, profileLoaded = profileLoaded,
+            cardBitmap = cardBitmap, cardSize = cardSize,
+            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(BadgerSpacing.xl),
         )
-
-        // 右上角状态指示器
-        when (linkUpdateState) {
-            LinkUpdateState.UPDATING -> {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(24.dp)
-                        .background(MiuixTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(size = 14.dp, strokeWidth = 2.dp)
-                }
-            }
-            LinkUpdateState.SUCCESS -> {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(24.dp)
-                        .background(MiuixTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    androidx.compose.material3.Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "更新成功",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-            LinkUpdateState.ERROR -> {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(24.dp)
-                        .background(MiuixTheme.colorScheme.error, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    androidx.compose.material3.Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "更新失败",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-            LinkUpdateState.IDLE -> {
-                if (nfcSupported) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(24.dp)
-                            .background(MiuixTheme.colorScheme.primary, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        androidx.compose.material3.Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = "NFC 就绪",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
+        if (showNfcMark) {
+            BusinessCardNfcMark(cardBitmap, cardSize, Modifier.align(AbsoluteAlignment.TopRight).padding(BadgerSpacing.xl))
         }
+    }
+}
 
-        // 长按菜单（更改图片 + 写卡备选入口）
-        OverlayListPopup(
-            show = showNfcMenu,
-            alignment = PopupPositionProvider.Align.TopEnd,
-            popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
-            onDismissRequest = onDismissNfcMenu
-        ) {
-            ListPopupColumn {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismissNfcMenu()
-                            onPickImage()
-                        }
-                        .padding(horizontal = 24.dp, vertical = 16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        androidx.compose.material3.Icon(
-                            imageVector = Icons.Filled.Image, contentDescription = null,
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = if (cardBitmap != null) "更改图片" else "设置图片",
-                            style = MiuixTheme.textStyles.body1, color = MiuixTheme.colorScheme.onBackground
-                        )
-                    }
+@Composable
+private fun BusinessCardNfcMark(bitmap: Bitmap?, cardSize: IntSize, modifier: Modifier) {
+    val background = MiuixTheme.colorScheme.primary
+    val inset = with(LocalDensity.current) { BadgerSpacing.xl.toPx() }
+    var markSize by remember { mutableStateOf(IntSize.Zero) }
+    val foreground = remember(bitmap, background, cardSize, markSize, inset) {
+        businessCardTextColor(bitmap, background, cardSize, markSize.height, inset, topRightWidthPx = markSize.width)
+    }
+    Text("碰一碰", style = MiuixTheme.textStyles.footnote1, color = foreground, maxLines = 1,
+        modifier = modifier.onSizeChanged { markSize = it }.semantics { stateDescription = "NFC 已开启" })
+}
+
+@Composable
+internal fun BusinessCardMenu(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    onWrite: (() -> Unit)?,
+    onViewProfile: (() -> Unit)?,
+    onPickBackground: (() -> Unit)?,
+    hasBackground: Boolean,
+) {
+    OverlayListPopup(
+        show = show,
+        alignment = PopupPositionProvider.Align.TopStart,
+        popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
+        onDismissRequest = onDismiss,
+    ) {
+        ListPopupColumn {
+            if (onPickBackground != null) {
+                CardMenuItem(if (hasBackground) "更换名片背景" else "设置名片背景") {
+                    onDismiss()
+                    onPickBackground()
                 }
-                // 写卡备选：HCE 卡模拟之外的物理标签写入（原 NFC 写卡功能保留为备用选项）
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            Log.d("SocialPage", "长按菜单选择写卡备选")
-                            onDismissNfcMenu()
-                            onOpenNfcWrite()
-                        }
-                        .padding(horizontal = 24.dp, vertical = 16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        androidx.compose.material3.Icon(
-                            imageVector = Icons.Filled.Nfc, contentDescription = null,
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = "写入 NFC 标签（备用）",
-                            style = MiuixTheme.textStyles.body1, color = MiuixTheme.colorScheme.onBackground
-                        )
-                    }
-                }
+            }
+            if (onWrite != null) CardMenuItem("写入 NFC 标签") {
+                onDismiss()
+                onWrite()
+            }
+            if (onViewProfile != null) CardMenuItem("查看名片") {
+                onDismiss()
+                onViewProfile()
             }
         }
     }
 }
 
 @Composable
+private fun CardMenuItem(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().sizeIn(minHeight = BadgerSize.minimumTouchTarget)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = BadgerSpacing.lg),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(label, style = MiuixTheme.textStyles.body1, color = MiuixTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+internal fun CardTextAction(label: String, onClick: () -> Unit, emphasized: Boolean = false, enabled: Boolean = true) {
+    val colors = MiuixTheme.colorScheme
+    Box(
+        Modifier.sizeIn(minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = BadgerSpacing.sm),
+        contentAlignment = Alignment.Center,
+    ) {
+        val color = when {
+            !enabled -> colors.disabledOnSurface
+            emphasized -> colors.primary
+            else -> colors.onSurfaceVariantSummary
+        }
+        Text(label, style = MiuixTheme.textStyles.subtitle, color = color, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
 private fun BusinessCardText(
-    name: String?, bio: String?, cardBitmap: Bitmap?, cardSize: IntSize, profileLoaded: Boolean, modifier: Modifier = Modifier,
+    name: String?, bio: String?, cardBitmap: Bitmap?, cardSize: IntSize,
+    profileLoaded: Boolean, modifier: Modifier = Modifier,
 ) {
     if (!profileLoaded) {
         // 资料未到达：延迟窗口内留白，超时才亮骨架，避免快速 Room 查询闪屏
@@ -344,6 +276,7 @@ private fun BusinessCardText(
 /** Only visible photo pixels and the card's own scrim determine the foreground, never onPrimary. */
 internal fun businessCardTextColor(
     bitmap: Bitmap?, background: Color, viewport: IntSize, textHeightPx: Int, insetPx: Float,
+    topRightWidthPx: Int? = null,
 ): Color {
     if (bitmap == null) {
         val foreground = contrastingCardText(background.toArgb())
@@ -358,7 +291,7 @@ internal fun businessCardTextColor(
     return try {
         readable = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
         val source = checkNotNull(readable) { "Cannot read card background pixels" }
-        val foreground = contrastingCardText(sampleCardTextBackground(source, background, viewport, textHeightPx, insetPx))
+        val foreground = contrastingCardText(sampleCardTextBackground(source, background, viewport, textHeightPx, insetPx, topRightWidthPx))
         Log.d(CARD_TEXT_LOG_TAG, "Card text sampled after crop/scrim; lightText=${foreground == Color.White}; viewport=$viewport; textHeightPx=$textHeightPx")
         foreground
     } catch (error: Exception) {
@@ -375,13 +308,18 @@ private fun contrastingCardText(background: Int): Color =
         ColorUtils.calculateContrast(AndroidColor.WHITE, background)) Color.Black else Color.White
 
 private fun sampleCardTextBackground(
-    bitmap: Bitmap, background: Color, viewport: IntSize, textHeightPx: Int, insetPx: Float,
+    bitmap: Bitmap, background: Color, viewport: IntSize, textHeightPx: Int, insetPx: Float, topRightWidthPx: Int?,
 ): Int {
     val width = viewport.width.takeIf { it > 0 } ?: bitmap.width
     val height = viewport.height.takeIf { it > 0 } ?: bitmap.height
-    val region = if (viewport != IntSize.Zero && textHeightPx > 0) {
-        Rect(insetPx, (height - insetPx - textHeightPx).coerceAtLeast(0f), width - insetPx, height - insetPx)
-    } else Rect(0f, height * 2f / 3f, width.toFloat(), height.toFloat())
+    val right = (width - insetPx).coerceAtLeast(insetPx)
+    val region = when {
+        topRightWidthPx != null -> Rect((right - topRightWidthPx).coerceAtLeast(insetPx), insetPx,
+            right, (insetPx + textHeightPx).coerceIn(insetPx, height.toFloat().coerceAtLeast(insetPx)))
+        viewport != IntSize.Zero && textHeightPx > 0 ->
+            Rect(insetPx, (height - insetPx - textHeightPx).coerceAtLeast(0f), right, height - insetPx)
+        else -> Rect(0f, height * 2f / 3f, width.toFloat(), height.toFloat())
+    }
     val scale = max(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
     val scrim = Color.Black.copy(alpha = BadgerAlpha.SOCIAL_CARD_IMAGE_SCRIM_ALPHA).toArgb()
     val fill = background.toArgb()

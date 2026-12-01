@@ -604,29 +604,31 @@ private fun MainTabsPager(
         modifier = Modifier.fillMaxSize(),
         beyondViewportPageCount = beyondViewportPageCount,
     ) { page ->
-        MainTabContent(page, pagerState, scope, navController, accountSync, navigateToAuth)
+        MainTabContent(page, pagerState, navController, accountSync, navigateToAuth)
     }
 }
 
 @RequiresApi(Build.VERSION_CODES.R)
 @Composable
 private fun MainTabContent(
-    page: Int, pagerState: PagerState, scope: CoroutineScope, navController: NavController, accountSync: AccountViewModel,
+    page: Int, pagerState: PagerState, navController: NavController, accountSync: AccountViewModel,
     navigateToAuth: () -> Unit,
 ) {
     when (MainTab.entries[page]) {
-        MainTab.MY_CARD -> SocialRoute(
-            accountSync = accountSync,
-            isActive = pagerState.currentPage == page,
-            onReauthenticate = navigateToAuth,
-            navigateToContacts = { scope.launch { pagerState.animateScrollToPage(MainTab.CONTACTS.ordinal) } },
-            onNavigateToProfile = { navController.pushUnique(Route.ContactDetail(contactId = -1L)) },
-            onNavigateToSettings = {
-                Log.d("AppTester", "从名片写入提示打开 NFC 设置")
-                navController.pushUnique(Route.SettingsSubPage(SettingsPage.NfcSettings))
-            },
-            onNavigateToAddPlatform = { navController.pushUnique(Route.AddPlatform(MY_CONTACT_ID)) },
-        )
+        MainTab.MY_CARD -> {
+            val isHomeActive = {
+                pagerState.settledPage == page && !pagerState.isScrollInProgress &&
+                    navController.backStack.lastOrNull() == Route.MainTabs
+            }
+            SocialRoute(
+                accountSync = accountSync,
+                isActive = isHomeActive(),
+                isHomeActiveNow = isHomeActive,
+                onReauthenticate = navigateToAuth,
+                onNavigateToProfile = { navController.pushUnique(Route.ContactDetail(MY_CONTACT_ID)) },
+                onNavigateToAddPlatform = { navController.pushUnique(Route.AddPlatform(MY_CONTACT_ID)) },
+            )
+        }
         MainTab.CONTACTS -> MainContactsTab(navController, accountSync)
         MainTab.TODOS -> TodoRoute(onEdit = {
             Log.d("AppTester", "打开待办编辑页；new=${it.isEmpty()}")

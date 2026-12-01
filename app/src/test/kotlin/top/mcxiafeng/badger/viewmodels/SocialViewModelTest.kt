@@ -6,8 +6,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CompletableDeferred
@@ -27,13 +25,10 @@ import top.mcxiafeng.badger.data.ContactPlatform
 import top.mcxiafeng.badger.data.MY_CONTACT_ID
 import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.UserProfile
-import top.mcxiafeng.badger.domain.PrepareNfcWriteUseCase
 import top.mcxiafeng.badger.domain.LoadPlatformProfileUseCase
 import top.mcxiafeng.badger.domain.PlatformProfile
 import top.mcxiafeng.badger.pages.social.cardContentFor
 import top.mcxiafeng.badger.domain.SelectPlatformUseCase
-import top.mcxiafeng.badger.pages.social.NfcActivityHandler
-import top.mcxiafeng.badger.pages.social.NfcHelper
 import top.mcxiafeng.badger.pages.social.SocialViewModel
 import top.mcxiafeng.badger.testutil.MainDispatcherRule
 
@@ -48,7 +43,6 @@ class SocialViewModelTest {
     private lateinit var myContactFlow: MutableStateFlow<Contact?>
     private lateinit var platformsFlow: MutableStateFlow<List<ContactPlatform>>
     private lateinit var selectPlatformUseCase: SelectPlatformUseCase
-    private lateinit var prepareNfcWriteUseCase: PrepareNfcWriteUseCase
     private lateinit var loadPlatformProfileUseCase: LoadPlatformProfileUseCase
     private lateinit var viewModel: SocialViewModel
     private val profileFlow = MutableStateFlow<UserProfile?>(null)
@@ -68,7 +62,6 @@ class SocialViewModelTest {
         repository = mockk(relaxed = true)
         contactRepository = mockk(relaxed = true)
         selectPlatformUseCase = mockk(relaxed = true)
-        prepareNfcWriteUseCase = mockk(relaxed = true)
         loadPlatformProfileUseCase = mockk()
         coEvery { loadPlatformProfileUseCase(any(), any()) } returns null
         every { repository.getUserProfile() } returns profileFlow
@@ -88,7 +81,7 @@ class SocialViewModelTest {
             ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "QQ", jumpLink = "https://qq.com/123", value = "123"),
             ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "哔哩哔哩", jumpLink = "https://bilibili.com/456", value = "456")
         )
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
@@ -100,7 +93,7 @@ class SocialViewModelTest {
     @Test
     fun loadProfile_nullProfile_setsEmptyPlatforms() = runTest {
         profileFlow.value = null
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
@@ -114,7 +107,7 @@ class SocialViewModelTest {
             ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "微信", jumpLink = "", value = "wxid"),
             ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "empty", jumpLink = "", value = null)
         )
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
@@ -128,7 +121,7 @@ class SocialViewModelTest {
             ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "QQ", jumpLink = "https://qq.com/123", value = "123"),
             ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "qq", jumpLink = "https://qq.com/456", value = "456")
         )
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
@@ -138,7 +131,7 @@ class SocialViewModelTest {
 
     @Test
     fun setNfcSupported_updatesState() {
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         viewModel.setNfcSupported(true)
         assertThat(viewModel.uiState.value.nfcSupported).isTrue()
     }
@@ -146,7 +139,7 @@ class SocialViewModelTest {
     @Test
     fun addOrUpdatePlatform_callsRepository() = runTest {
         profileFlow.value = UserProfile(id = 1L, name = "测试")
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
 
         viewModel.addOrUpdatePlatform("QQ", "https://qq.com/123", "123")
@@ -161,7 +154,7 @@ class SocialViewModelTest {
 
     @Test
     fun removePlatform_removed() = runTest {
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
 
         // removePlatform 已随"我的名片"迁移至 ContactRepository（联系人详情页同一套数据表），
         // SocialViewModel 不再持有删除入口
@@ -179,7 +172,7 @@ class SocialViewModelTest {
             ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "QQ", jumpLink = "https://qq.com/123", value = "123"),
             ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "哔哩哔哩", jumpLink = "https://bilibili.com/456", value = "456")
         )
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
@@ -196,7 +189,7 @@ class SocialViewModelTest {
         )
         coEvery { loadPlatformProfileUseCase("qq", any()) } returns PlatformProfile("QQ昵称", "QQ签名")
         coEvery { loadPlatformProfileUseCase("bilibili", any()) } returns PlatformProfile("B站昵称", "B站签名")
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
 
         viewModel.loadPlatformProfile("qq")
@@ -221,7 +214,7 @@ class SocialViewModelTest {
             ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "qq", value = "123", displayName = "已保存昵称")
         )
         coEvery { loadPlatformProfileUseCase("qq", any()) } throws IllegalStateException("offline")
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
 
         viewModel.loadPlatformProfile("qq")
@@ -237,7 +230,7 @@ class SocialViewModelTest {
         platformsFlow.value = listOf(ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "qq", value = "old"))
         coEvery { loadPlatformProfileUseCase("qq", match { it.value == "old" }) } coAnswers { oldResult.await() }
         coEvery { loadPlatformProfileUseCase("qq", match { it.value == "new" }) } returns PlatformProfile("新账号", "新签名")
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
         viewModel.loadPlatformProfile("qq")
         viewModel.loadPlatformProfile("qq")
@@ -259,7 +252,7 @@ class SocialViewModelTest {
     fun platformCard_changingAccountClearsCachedSignatureImmediately() = runTest {
         platformsFlow.value = listOf(ContactPlatform(contactId = MY_CONTACT_ID, platformKey = "qq", value = "old"))
         coEvery { loadPlatformProfileUseCase("qq", any()) } returns PlatformProfile("旧昵称", "旧签名")
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, loadPlatformProfileUseCase)
         advanceUntilIdle()
         viewModel.loadPlatformProfile("qq")
         advanceUntilIdle()
@@ -312,66 +305,6 @@ class SocialViewModelTest {
     }
 
     private fun profileViewModel() = SocialViewModel(contactRepository, repository, mockk(relaxed = true),
-        selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
+        selectPlatformUseCase, loadPlatformProfileUseCase)
 
-    // --- NfcActivityHandler tests ---
-
-    @Test
-    fun dismissNfcWriteDialog_whenWriting_callsHandlerStopWriting() = runTest {
-        val handler = mockk<NfcActivityHandler>(relaxed = true)
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
-
-        mockkObject(NfcHelper)
-        every { NfcHelper.isWriting } returns true
-
-        viewModel.dismissNfcWriteDialog(handler)
-
-        verify { handler.stopWriting() }
-        assertThat(viewModel.uiState.value.showNfcWriteDialog).isFalse()
-
-        unmockkObject(NfcHelper)
-    }
-
-    @Test
-    fun dismissNfcWriteDialog_whenNotWriting_doesNotCallHandler() = runTest {
-        val handler = mockk<NfcActivityHandler>(relaxed = true)
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
-
-        mockkObject(NfcHelper)
-        every { NfcHelper.isWriting } returns false
-
-        viewModel.dismissNfcWriteDialog(handler)
-
-        verify(exactly = 0) { handler.stopWriting() }
-
-        unmockkObject(NfcHelper)
-    }
-
-    @Test
-    fun startNfcWrite_whenAlreadyWriting_returnsEarly() = runTest {
-        val handler = mockk<NfcActivityHandler>(relaxed = true)
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
-
-        mockkObject(NfcHelper)
-        every { NfcHelper.isWriting } returns true
-
-        viewModel.startNfcWrite(handler)
-        advanceUntilIdle()
-
-        verify(exactly = 0) { handler.startWriting(any()) }
-
-        unmockkObject(NfcHelper)
-    }
-
-    @Test
-    fun onNfcWriteSuccess_callsHandlerStopWriting() = runTest {
-        val handler = mockk<NfcActivityHandler>(relaxed = true)
-        viewModel = SocialViewModel(contactRepository, repository, mockk(relaxed = true), selectPlatformUseCase, prepareNfcWriteUseCase, loadPlatformProfileUseCase)
-
-        viewModel.onNfcWriteSuccess(handler)
-        advanceUntilIdle()
-
-        verify { handler.stopWriting() }
-        assertThat(viewModel.uiState.value.showNfcWriteDialog).isFalse()
-    }
 }

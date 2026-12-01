@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import top.mcxiafeng.badger.domain.platformNicknameOrNull
 import top.mcxiafeng.badger.network.PlatformIdExtractor
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
+import top.mcxiafeng.badger.ui.components.QrSharePlatform
 
 @Immutable
 data class SocialCardContent(val name: String, val signature: String? = null)
@@ -36,3 +37,17 @@ internal fun SocialUiState.qrUserNameFor(platformKey: String?): String? {
     Log.d("SocialCardContentTester", "解析二维码昵称；saved=${saved != null}；fetched=${fetched != null}；global=${global != null}")
     return saved ?: fetched ?: global
 }
+
+internal fun SocialUiState.sharePlatforms(): List<QrSharePlatform> =
+    platforms.mapNotNull { (key, entry) ->
+        val value = entry.value?.trim()
+        val label = FIELD_DEF_MAP[key]?.displayName ?: key
+        val content = entry.jumpLink.ifBlank { value?.takeIf(String::isNotEmpty)?.let { "$label：$it" }.orEmpty() }
+        if (content.isBlank()) null else QrSharePlatform(
+            key = key,
+            label = label,
+            qrContent = content,
+            accountId = value?.takeIf { it.isNotEmpty() },
+            displayName = qrUserNameFor(key),
+        )
+    }

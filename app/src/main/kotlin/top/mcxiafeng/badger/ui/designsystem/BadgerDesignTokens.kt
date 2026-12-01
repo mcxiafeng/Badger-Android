@@ -50,6 +50,9 @@ object BadgerMotion {
     const val DURATION_FAST = 150
     const val DURATION_BASE = 300
     const val DURATION_SLOW = 500
+    const val DURATION_NFC_WAITING = 2_100
+    const val DURATION_NFC_PROCESSING = 900
+    const val DURATION_NFC_RESULT = 1_800L
 
     /** Shared nonlinear touch and selection transitions. */
     const val DURATION_TOUCH_FEEDBACK = 239

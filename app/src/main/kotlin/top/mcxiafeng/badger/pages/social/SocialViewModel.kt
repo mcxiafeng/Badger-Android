@@ -1,6 +1,7 @@
 package top.mcxiafeng.badger.pages.social
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -8,7 +9,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import top.mcxiafeng.badger.data.account.AccountScopedContext
 import javax.inject.Inject
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,27 +22,16 @@ import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.UserProfile
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.UserProfileRepository
-import top.mcxiafeng.badger.domain.LinkUpdateResult
 import top.mcxiafeng.badger.domain.LoadPlatformProfileUseCase
 import top.mcxiafeng.badger.domain.platformNicknameOrNull
 import top.mcxiafeng.badger.domain.PlatformProfile
 import top.mcxiafeng.badger.domain.PrepareNfcWriteUseCase
 import top.mcxiafeng.badger.domain.SelectPlatformUseCase
-import top.mcxiafeng.badger.pages.social.NfcHelper
+import top.mcxiafeng.badger.utils.Methods
+import java.io.File
+import java.util.UUID
 
-/**
- * NFC 标签写入状态
- */
-enum class NfcWriteState {
-    IDLE, PREPARING, READY, SUCCESS, ERROR
-}
-
-/**
- * 短链接更新状态
- */
-enum class LinkUpdateState {
-    IDLE, UPDATING, SUCCESS, ERROR
-}
+private const val CARD_BACKGROUND_PREFIX = "my_card_background_"
 
 /**
  * 扩列页面的 UI 状态
@@ -52,11 +43,8 @@ data class SocialUiState(
     val platformProfiles: Map<String, PlatformProfile> = emptyMap(),
     val selectedPlatformIndex: Int = 0,
     val nfcSupported: Boolean = false,
-    val showNfcWriteDialog: Boolean = false,
-    val nfcWriteState: NfcWriteState = NfcWriteState.IDLE,
-    val nfcWriteMessage: String? = null,
-    val shortUrl: String? = null,
-    val linkUpdateState: LinkUpdateState = LinkUpdateState.IDLE,
+    val savingCardImage: Boolean = false,
+    val cardImageError: String? = null,
 )
 
 /**
@@ -72,18 +60,12 @@ class SocialViewModel @Inject constructor(
     private val userProfileRepository: UserProfileRepository,
     @AccountScopedContext private val applicationContext: Context,
     private val selectPlatformUseCase: SelectPlatformUseCase,
-    private val prepareNfcWriteUseCase: PrepareNfcWriteUseCase,
     private val loadPlatformProfileUseCase: LoadPlatformProfileUseCase
 ) : ViewModel() {
 
-    private val TAG = "SocialViewModel"
 
     private val _uiState = MutableStateFlow(SocialUiState())
     val uiState: StateFlow<SocialUiState> = _uiState.asStateFlow()
-
-    // NFC 写入防抖
-    private var lastNfcWriteTime = 0L
-    private val NFC_WRITE_DEBOUNCE_MS = 3000L
 
     // 组合 profile 的三路数据源缓存
     private var latestMyContact: Contact? = null
@@ -106,7 +88,6 @@ class SocialViewModel @Inject constructor(
         observeMyContact()
         observeMyPlatforms()
         observeProfileRow()
-        observeNfcWriteResult()
     }
 
     /** contacts 表 id=-1 行：名字/头像/简介（getAllContacts 已排除 -1，须用单联系人 Flow） */
@@ -169,7 +150,7 @@ class SocialViewModel @Inject constructor(
             platformProfiles = latestPlatforms.mapNotNull { (key, entry) ->
                 profileCache[accountFor(key, entry)]?.let { key to it }
             }.toMap(),
-            selectedPlatformIndex = finalIndex.coerceIn(0, (latestPlatforms.size - 1).coerceAtLeast(0))
+            selectedPlatformIndex = finalIndex.coerceIn(0, (latestPlatforms.size - 1).coerceAtLeast(0)),
         )
     }
 
@@ -192,51 +173,13 @@ class SocialViewModel @Inject constructor(
         publishPlatforms()
     }
 
-    private fun observeNfcWriteResult() {
-        viewModelScope.launch {
-            NfcHelper.writeResult.collect { result ->
-                if (result != null) {
-                    _uiState.value = _uiState.value.copy(
-                        nfcWriteState = if (result.success) NfcWriteState.SUCCESS else NfcWriteState.ERROR,
-                        nfcWriteMessage = result.message
-                    )
-                }
-            }
-        }
-    }
-
     /** 切换选中的平台，同时更新短链接目标地址 */
     fun selectPlatform(index: Int) {
         val state = _uiState.value
         if (index == state.selectedPlatformIndex) return
-
-        // 先更新索引
+        val (key, entry) = state.platforms.getOrNull(index) ?: return
         _uiState.value = state.copy(selectedPlatformIndex = index)
-
-        viewModelScope.launch {
-            val currentState = _uiState.value
-            val newPlatform = currentState.platforms.getOrNull(currentState.selectedPlatformIndex)
-            if (newPlatform == null) return@launch
-
-            _uiState.value = _uiState.value.copy(linkUpdateState = LinkUpdateState.UPDATING)
-
-            val result = selectPlatformUseCase(applicationContext, newPlatform.first, newPlatform.second)
-            when (result) {
-                LinkUpdateResult.SUCCESS -> {
-                    _uiState.value = _uiState.value.copy(linkUpdateState = LinkUpdateState.SUCCESS)
-                    delay(1500)
-                    _uiState.value = _uiState.value.copy(linkUpdateState = LinkUpdateState.IDLE)
-                }
-                LinkUpdateResult.ERROR -> {
-                    _uiState.value = _uiState.value.copy(linkUpdateState = LinkUpdateState.ERROR)
-                    delay(2000)
-                    _uiState.value = _uiState.value.copy(linkUpdateState = LinkUpdateState.IDLE)
-                }
-                LinkUpdateResult.NO_CONFIG, LinkUpdateResult.SKIPPED -> {
-                    _uiState.value = _uiState.value.copy(linkUpdateState = LinkUpdateState.IDLE)
-                }
-            }
-        }
+        viewModelScope.launch { selectPlatformUseCase(applicationContext, key, entry) }
     }
 
     /** 当前居中平台的展示资料；请求只更新对应账号的缓存，不改联系人资料或分享目标。 */
@@ -275,98 +218,31 @@ class SocialViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(nfcSupported = supported)
     }
 
-    // --- NFC 标签写入 ---
-
-    private var nfcWriteGeneration = 0L
-
-    fun showNfcWriteDialog() {
-        val now = System.currentTimeMillis()
-        if (now - lastNfcWriteTime < NFC_WRITE_DEBOUNCE_MS) {
-            Log.d(TAG, "NFC 写入对话框防抖，忽略")
-            return
-        }
-        lastNfcWriteTime = now
-        ++nfcWriteGeneration
-        _uiState.value = _uiState.value.copy(
-            showNfcWriteDialog = true,
-            nfcWriteState = NfcWriteState.PREPARING,
-            nfcWriteMessage = null
-        )
-    }
-
-    fun dismissNfcWriteDialog(handler: NfcActivityHandler) {
-        ++nfcWriteGeneration
-        Log.d("Tester", "SocialViewModel.dismissNfcWriteDialog: handler=$handler")
-        if (NfcHelper.isWriting) {
-            handler.stopWriting()
-        }
-        _uiState.value = _uiState.value.copy(
-            showNfcWriteDialog = false,
-            nfcWriteState = NfcWriteState.IDLE,
-            nfcWriteMessage = null
-        )
-    }
-
-    fun startNfcWrite(handler: NfcActivityHandler) {
-        Log.d("Tester", "SocialViewModel.startNfcWrite: handler=$handler")
-        if (NfcHelper.isWriting) {
-            Log.d(TAG, "NFC 已在写入模式中，忽略重复触发")
-            return
-        }
-        val state = _uiState.value
-        val selectedPlatform = state.platforms.getOrNull(state.selectedPlatformIndex)
-        if (selectedPlatform == null) {
-            _uiState.value = state.copy(
-                nfcWriteState = NfcWriteState.ERROR,
-                nfcWriteMessage = "请先添加一个平台"
-            )
-            return
-        }
-
-        val targetUrl = selectedPlatform.second.jumpLink
-        val token = ++nfcWriteGeneration
+    fun updateCardImage(bitmap: Bitmap) {
+        if (_uiState.value.savingCardImage) return
+        _uiState.value = _uiState.value.copy(savingCardImage = true, cardImageError = null)
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(nfcWriteState = NfcWriteState.PREPARING)
-
-            val urlToWrite = prepareNfcWriteUseCase(applicationContext, targetUrl) { errorMsg ->
-                if (token == nfcWriteGeneration) _uiState.value = _uiState.value.copy(
-                    nfcWriteState = NfcWriteState.ERROR,
-                    nfcWriteMessage = errorMsg
-                )
-            } ?: return@launch
-            if (token != nfcWriteGeneration || !_uiState.value.showNfcWriteDialog) return@launch
-
-            _uiState.value = _uiState.value.copy(
-                nfcWriteState = NfcWriteState.READY,
-                shortUrl = urlToWrite
-            )
-            handler.startWriting(urlToWrite)
-            Log.d(TAG, "链接就绪，等待 NFC 标签")
+            try {
+                saveCardImage(bitmap)
+                Log.d("SocialViewModelTester", "名片背景已保存")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SocialViewModelTester", "保存名片背景失败", e)
+                _uiState.value = _uiState.value.copy(cardImageError = "背景保存失败，可重新选择")
+            } finally {
+                _uiState.value = _uiState.value.copy(savingCardImage = false)
+            }
         }
     }
 
-    fun onNfcWriteSuccess(handler: NfcActivityHandler) {
-        Log.d("Tester", "SocialViewModel.onNfcWriteSuccess: handler=$handler")
-        handler.stopWriting()
-        val token = nfcWriteGeneration
-        viewModelScope.launch {
-            delay(1500)
-            if (token != nfcWriteGeneration) return@launch
-            _uiState.value = _uiState.value.copy(
-                showNfcWriteDialog = false,
-                nfcWriteState = NfcWriteState.IDLE,
-                nfcWriteMessage = null
-            )
-        }
-    }
-
-    // --- 用户资料 / 平台 ---
-
-    fun updateCardImage(cardImagePath: String?) {
-        Log.d("Tester", "SocialViewModel.updateCardImage: cardImagePath=$cardImagePath")
-        viewModelScope.launch {
-            userProfileRepository.updateCardImagePath(cardImagePath)
-        }
+    private suspend fun saveCardImage(bitmap: Bitmap) = withContext(Dispatchers.IO) {
+        val previous = checkNotNull(userProfileRepository.getUserProfileOnce())
+        val image = Methods.saveBitmapAsCardImage(applicationContext, bitmap, "$CARD_BACKGROUND_PREFIX${UUID.randomUUID()}.webp")
+        userProfileRepository.updateCardImagePath(image.absolutePath)
+        check(userProfileRepository.getUserProfileOnce()?.cardImagePath == image.absolutePath)
+        previous.cardImagePath?.let(::File)?.takeIf { it.parentFile == image.parentFile &&
+            it.name.startsWith(CARD_BACKGROUND_PREFIX) }?.let { Methods.deleteFileIfExists(it.absolutePath) }
     }
 
     /** 添加/更新"我的名片"平台（与联系人详情页同一套 contact_platforms 数据表） */
