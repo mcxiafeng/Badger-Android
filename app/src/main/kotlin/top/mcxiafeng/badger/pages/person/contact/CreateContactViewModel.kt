@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.data.AppDatabase
 import top.mcxiafeng.badger.data.Contact
+import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
@@ -129,16 +130,21 @@ class CreateContactViewModel @Inject constructor(
             // 基础信息与标签从各自仓库读入草稿，页面与新建态共用同一套输入。
             val basicInfo = fieldRepository.getFieldValueMapByContact(contactId)
             val tags = tagRepository.getTagsByContact(contactId)
+            val platforms = contactRepository.getContactPlatforms(contactId)
+                .filter { it.jumpLink.isNotBlank() || !it.value.isNullOrBlank() }
+                .associate { it.platformKey to PlatformEntry(
+                    displayName = it.displayName, jumpLink = it.jumpLink,
+                    originalLink = it.originalLink, value = it.value, avatarUrl = it.avatarUrl) }
             val draft = ContactDraft(
                 name = contact.name, note = contact.note.orEmpty(), bio = contact.bio.orEmpty(),
                 gender = basicInfo["gender"].orEmpty(), birthday = basicInfo["birthday"].orEmpty(),
                 country = basicInfo["country"].orEmpty(), region = basicInfo["region"].orEmpty(),
-                tagIds = tags.map { it.id }.toSet(),
+                tagIds = tags.map { it.id }.toSet(), platforms = platforms,
             )
             _uiState.update { it.copy(draft = draft, isLoading = false,
                 editInitialized = true, targetInitialized = true, dirty = false) }
             savedStateHandle[DRAFT_KEY] = ContactDraftCodec.encode(draft)
-            Log.d(TAG, "编辑草稿已加载: contactId=$contactId, tags=${tags.size}")
+            Log.d(TAG, "编辑草稿已加载: contactId=$contactId, tags=${tags.size}, platforms=${platforms.size}")
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -165,6 +171,16 @@ class CreateContactViewModel @Inject constructor(
     /** 标签选择：TagPickerDialog 只回传增删差集，这里换算成最终 id 集合。 */
     fun updateTags(addedIds: Set<Long>, removedIds: Set<Long>) = edit {
         copy(tagIds = (tagIds + addedIds) - removedIds)
+    }
+
+    /** 社交平台：新增或覆盖某平台条目（fieldKey 已规范化）。 */
+    fun upsertPlatform(fieldKey: String, entry: PlatformEntry) = edit {
+        copy(platforms = platforms + (fieldKey to entry))
+    }
+
+    /** 社交平台：移除某平台条目。 */
+    fun removePlatform(fieldKey: String) = edit {
+        copy(platforms = platforms - fieldKey)
     }
 
     private fun edit(change: ContactDraft.() -> ContactDraft) {
@@ -247,7 +263,7 @@ class CreateContactViewModel @Inject constructor(
         id
     }
 
-    /** 基础信息按 fieldKey 落库；空值视为清除该字段。标签按最终集合对齐。 */
+    /** 基础信息/标签/社交平台按草稿落库；空值视为清除该字段。 */
     private suspend fun writeBasicInfoAndTags(contactId: Long, draft: ContactDraft) {
         listOf("gender", "birthday", "country", "region").forEach { key ->
             val value = draft.basicInfoValue(key)
@@ -262,6 +278,15 @@ class CreateContactViewModel @Inject constructor(
         toRemove.forEach { tagRepository.removeTagFromContact(contactId, it) }
         if (toAdd.isNotEmpty() || toRemove.isNotEmpty()) {
             Log.d(TAG, "标签已同步: +${toAdd.size} -${toRemove.size}")
+        }
+        // 社交平台按草稿对齐：新增/覆盖、删除已从草稿移除的
+        val existingKeys = contactRepository.getContactPlatformKeys(contactId)
+        if (draft.platforms.isNotEmpty()) {
+            contactRepository.addContactPlatforms(contactId, draft.platforms)
+        }
+        (existingKeys - draft.platforms.keys).forEach { contactRepository.removeContactPlatform(contactId, it) }
+        if (draft.platforms.isNotEmpty() || existingKeys.isNotEmpty()) {
+            Log.d(TAG, "社交平台已同步: ${draft.platforms.size} 项")
         }
     }
 

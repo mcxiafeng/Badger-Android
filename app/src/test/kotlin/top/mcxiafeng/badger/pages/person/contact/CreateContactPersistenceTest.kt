@@ -92,6 +92,40 @@ class CreateContactPersistenceTest {
     }
 
     @Test
+    fun draftPersistsBasicInfoTagsAndPlatformsLikeTheDetailPage() = runBlocking<Unit> {
+        val tagId = tags.upsertTag("同事")
+        vm.updateName("小猫")
+        vm.updateBasicInfo("gender", "女")
+        vm.updateBasicInfo("birthday", "1995-03-07")
+        vm.updateBasicInfo("country", "中国")
+        vm.updateTags(setOf(tagId), emptySet())
+        vm.upsertPlatform("qq", PlatformEntry(value = "12345", jumpLink = "https://example.com/qq"))
+        val id = vm.persist(vm.uiState.value.draft)
+
+        val basicInfo = fields.getFieldValueMapByContact(id)
+        assertThat(basicInfo["gender"]).isEqualTo("女")
+        assertThat(basicInfo["birthday"]).isEqualTo("1995-03-07")
+        assertThat(basicInfo["country"]).isEqualTo("中国")
+        assertThat(tags.getTagsByContact(id).map { it.id }).containsExactly(tagId)
+        assertThat(contacts.getContactPlatforms(id).map { it.platformKey }).containsExactly("qq")
+        assertThat(contacts.getContactPlatforms(id).single().value).isEqualTo("12345")
+    }
+
+    @Test
+    fun removingDraftPlatformDeletesItOnUpdate() = runBlocking<Unit> {
+        vm.updateName("小猫")
+        val id = vm.persist(vm.uiState.value.draft)
+        vm.upsertPlatform("qq", PlatformEntry(value = "12345", jumpLink = "https://example.com/qq"))
+        vm.persistUpdate(id, vm.uiState.value.draft)
+        assertThat(contacts.getContactPlatforms(id)).hasSize(1)
+
+        // 从草稿移除后再保存：已存在平台应被删除
+        vm.removePlatform("qq")
+        vm.persistUpdate(id, vm.uiState.value.draft)
+        assertThat(contacts.getContactPlatforms(id)).isEmpty()
+    }
+
+    @Test
     fun nicknameAloneRemainsUnfiledWithoutCreatingDefaultFolder() = runBlocking<Unit> {
         val id = vm.persist(ContactDraft(name = "小猫"))
         assertThat(contacts.getContactById(id)?.name).isEqualTo("小猫")

@@ -2,6 +2,7 @@ package top.mcxiafeng.badger.pages.person.contact
 
 import androidx.compose.runtime.Immutable
 import top.mcxiafeng.badger.data.CardCollection
+import top.mcxiafeng.badger.data.PlatformEntry
 
 internal const val CONTACT_NAME_LIMIT = 15
 internal const val CONTACT_NOTE_LIMIT = 150
@@ -27,10 +28,12 @@ data class ContactDraft(
     val region: String = "",
     /** 标签 id 集合（选填）。 */
     val tagIds: Set<Long> = emptySet(),
+    /** 社交平台（选填，fieldKey → 平台条目），与详情页"社交平台"卡同源。 */
+    val platforms: Map<String, PlatformEntry> = emptyMap(),
 ) {
     val hasChanges: Boolean get() = name.isNotEmpty() || note.isNotEmpty() || bio.isNotEmpty() ||
         collectionIds.isNotEmpty() || gender.isNotEmpty() || birthday.isNotEmpty() ||
-        country.isNotEmpty() || region.isNotEmpty() || tagIds.isNotEmpty()
+        country.isNotEmpty() || region.isNotEmpty() || tagIds.isNotEmpty() || platforms.isNotEmpty()
 
     val canSave: Boolean get() = name.isNotBlank() &&
         name.codePointCount(0, name.length) <= CONTACT_NAME_LIMIT &&

@@ -36,7 +36,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.ContactFieldDisplay
+import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.Tag
+import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
 import top.mcxiafeng.badger.ui.components.Card
 import top.mcxiafeng.badger.ui.components.ImageCropDialog
 import top.mcxiafeng.badger.ui.components.SkeletonBox
@@ -65,6 +67,9 @@ internal fun ContactDraftBody(
     availableTags: List<Tag> = emptyList(),
     onTagsClick: () -> Unit = {},
     onBasicInfoCellClick: (fieldKey: String, currentValue: String?) -> Unit = { _, _ -> },
+    onAddPlatformClick: () -> Unit = {},
+    onPlatformClick: (fieldKey: String, entry: PlatformEntry) -> Unit = { _, _ -> },
+    onPlatformDelete: (fieldKey: String) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().padding(padding).imePadding().scrollTopFade().springOverscroll()
         .verticalScroll(rememberScrollState())
@@ -96,6 +101,14 @@ internal fun ContactDraftBody(
                     enabled = state.editable, modifier = Modifier.fillMaxWidth())
             }
         }
+        // 社交平台卡：与详情页同款行结构，点击行编辑、点击"添加"新增
+        ContactDraftPlatformsCard(
+            platforms = state.draft.platforms,
+            editable = state.editable,
+            onAddClick = onAddPlatformClick,
+            onPlatformClick = onPlatformClick,
+            onPlatformDelete = onPlatformDelete,
+        )
         // 标签卡：与详情页同一组件
         ContactTagsCard(
             tags = draftTags(state, availableTags),
@@ -113,8 +126,52 @@ internal fun ContactDraftBody(
     }
 }
 
-/** 草稿基础信息 → [BasicInfoCard] 需要的字段展示行（未填写的字段不产生条目，显示"未设置"）。 */
-private fun draftBasicInfoFields(draft: ContactDraft): List<ContactFieldDisplay> =
+/**
+ * 草稿社交平台卡：与详情页“社交平台”区块同构（同款行 + ThinDivider），
+ * 行点击编辑、末行“添加社交平台”新增。删除通过长按菜单在草稿页不做，
+ * 改为点击行在编辑弹窗内处理，保持新建流程简单。
+ */
+@Composable
+private fun ContactDraftPlatformsCard(
+    platforms: Map<String, PlatformEntry>,
+    editable: Boolean,
+    onAddClick: () -> Unit,
+    onPlatformClick: (fieldKey: String, entry: PlatformEntry) -> Unit,
+    onPlatformDelete: (fieldKey: String) -> Unit,
+) {
+    if (platforms.isEmpty() && !editable) return
+    SectionCard(title = "社交平台") {
+        val entries = platforms.entries.toList()
+        val totalRows = entries.size + if (editable) 1 else 0
+        entries.forEachIndexed { index, (fieldKey, entry) ->
+            val displayName = FIELD_DEF_MAP[fieldKey]?.displayName ?: fieldKey
+            val summary = buildString {
+                if (!entry.displayName.isNullOrBlank()) {
+                    append(entry.displayName)
+                    if (!entry.value.isNullOrBlank()) append("（${entry.value}）")
+                } else if (!entry.value.isNullOrBlank()) append(entry.value)
+                else append(entry.jumpLink)
+            }
+            LongPressArrowPreference(
+                title = displayName,
+                summary = summary,
+                onClick = { onPlatformClick(fieldKey, entry) },
+                onLongClick = { onPlatformDelete(fieldKey) },
+            )
+            if (index < totalRows - 1) ThinDivider()
+        }
+        if (editable) {
+            LongPressArrowPreference(
+                title = "添加社交平台",
+                summary = "添加对方的社交账号",
+                onClick = onAddClick,
+                onLongClick = { },
+            )
+        }
+    }
+}
+
+/** 草稿基础信息 → [BasicInfoCard] 需要的字段展示行（未填写的字段不产生条目，显示"未设置"）。 */private fun draftBasicInfoFields(draft: ContactDraft): List<ContactFieldDisplay> =
     listOf("gender" to "性别", "birthday" to "生日", "country" to "国家", "region" to "地区")
         .mapIndexedNotNull { index, (key, label) ->
             val value = draft.basicInfoValue(key) ?: return@mapIndexedNotNull null

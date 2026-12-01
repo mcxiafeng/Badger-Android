@@ -26,6 +26,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.mcxiafeng.badger.data.UserProfile
 import top.mcxiafeng.badger.ui.components.ImageCropDialog
 import top.mcxiafeng.badger.ui.glass.IconButton
 import top.mcxiafeng.badger.ui.glass.Scaffold
@@ -63,6 +64,9 @@ fun CreateContactPage(
     var basicInfoEditCurrent by remember { mutableStateOf<String?>(null) }
     var showTagPicker by remember { mutableStateOf(false) }
     var showDiscard by rememberSaveable { mutableStateOf(false) }
+    // 平台位：null=关闭；"add"=新增；否则为该 fieldKey 的编辑
+    var editingPlatformKey by remember { mutableStateOf<String?>(null) }
+    var showPlatformDialog by remember { mutableStateOf(false) }
 
     val pickAvatarLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -111,6 +115,20 @@ fun CreateContactPage(
             onBasicInfoCellClick = { fieldKey, currentValue ->
                 basicInfoEditField = fieldKey
                 basicInfoEditCurrent = currentValue
+            },
+            onAddPlatformClick = {
+                Log.d("CreateContactPageTester", "打开添加社交平台弹窗")
+                editingPlatformKey = null
+                showPlatformDialog = true
+            },
+            onPlatformClick = { fieldKey, _ ->
+                Log.d("CreateContactPageTester", "编辑社交平台: $fieldKey")
+                editingPlatformKey = fieldKey
+                showPlatformDialog = true
+            },
+            onPlatformDelete = { fieldKey ->
+                Log.d("CreateContactPageTester", "移除社交平台: $fieldKey")
+                viewModel.removePlatform(fieldKey)
             },
         )
     }
@@ -164,6 +182,22 @@ fun CreateContactPage(
             showTagPicker = false
         },
     )
+    // 社交平台弹窗：复用详情页同一 AddPlatformWindowDialog（ADD / EDIT 两模式）
+    if (showPlatformDialog) {
+        val editKey = editingPlatformKey
+        AddPlatformWindowDialog(
+            show = true,
+            mode = if (editKey == null) AddEditMode.ADD else AddEditMode.EDIT,
+            existingProfile = UserProfile(platforms = state.draft.platforms),
+            editingEntry = editKey?.let { key -> state.draft.platforms[key]?.let { key to it } },
+            onDismiss = { showPlatformDialog = false; editingPlatformKey = null },
+            onConfirm = { fieldKey, entry ->
+                viewModel.upsertPlatform(fieldKey, entry)
+                showPlatformDialog = false
+                editingPlatformKey = null
+            },
+        )
+    }
 
     if (showDiscard) ContactDraftDiscardDialog(contactId != null,
         onDismiss = { showDiscard = false }, onDiscard = {
