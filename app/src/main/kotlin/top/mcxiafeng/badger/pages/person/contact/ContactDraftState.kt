@@ -7,8 +7,11 @@ internal const val CONTACT_NAME_LIMIT = 15
 internal const val CONTACT_NOTE_LIMIT = 150
 
 /**
- * 名片草稿。编辑器只负责文本三件套（姓名/备注/介绍），
- * 平台、基础信息、标签、头像全部由详情页直接编辑，编辑器保存时不触碰。
+ * 名片草稿。除文本三件套（姓名/备注/介绍）外，新建页与详情页同构地承载
+ * 基础信息（性别/生日/国家/地区）、标签与头像，让新建 → 保存 → 查看详情无缝衔接。
+ *
+ * 头像不进入 Binder：草稿只记录「已裁剪但尚未落盘」的内存位图标记由 UI 层持有，
+ * 这里保存最终写入的 avatarPath 字符串（新建时为空，保存阶段写入）。
  * [collectionIds] 仅承载路由传入的目标名片夹（新建时落入，编辑模式不使用）。
  */
 @Immutable
@@ -17,12 +20,33 @@ data class ContactDraft(
     val note: String = "",
     val bio: String = "",
     val collectionIds: Set<Long> = emptySet(),
+    /** 基础信息：性别 / 生日 / 国家 / 地区（选填，与详情页同名 fieldKey）。 */
+    val gender: String = "",
+    val birthday: String = "",
+    val country: String = "",
+    val region: String = "",
+    /** 标签 id 集合（选填）。 */
+    val tagIds: Set<Long> = emptySet(),
 ) {
     val hasChanges: Boolean get() = name.isNotEmpty() || note.isNotEmpty() || bio.isNotEmpty() ||
-        collectionIds.isNotEmpty()
+        collectionIds.isNotEmpty() || gender.isNotEmpty() || birthday.isNotEmpty() ||
+        country.isNotEmpty() || region.isNotEmpty() || tagIds.isNotEmpty()
+
     val canSave: Boolean get() = name.isNotBlank() &&
         name.codePointCount(0, name.length) <= CONTACT_NAME_LIMIT &&
         note.codePointCount(0, note.length) <= CONTACT_NOTE_LIMIT
+
+    /** 详情页基础信息格的展示值（未设置为 null，与 [BasicInfoCard] 的空占位一致）。 */
+    fun basicInfoValue(fieldKey: String): String? {
+        val raw = when (fieldKey) {
+            "gender" -> gender
+            "birthday" -> birthday
+            "country" -> country
+            "region" -> region
+            else -> ""
+        }
+        return raw.takeIf { it.isNotBlank() }
+    }
 }
 
 @Immutable

@@ -18,10 +18,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.data.AppDatabase
 import top.mcxiafeng.badger.data.Contact
+import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
+import top.mcxiafeng.badger.data.repository.FieldRepository
+import top.mcxiafeng.badger.data.repository.TagRepository
 
 /**
  * 名片编辑器 ViewModel。只负责文本三件套：姓名 / 备注 / 个人介绍。
@@ -32,6 +35,9 @@ import top.mcxiafeng.badger.data.repository.ContactRepository
 class CreateContactViewModel @Inject constructor(
     private val contactRepository: ContactRepository,
     private val collectionRepository: CollectionRepository,
+    private val fieldRepository: FieldRepository,
+    /** 标签仓库同时供页面标签选择弹窗读取（不暴露给 UI 层直接做数据操作）。 */
+    val tagRepository: TagRepository,
     private val database: AppDatabase,
     private val savedStateHandle: SavedStateHandle,
     private val accountScope: AccountScope,
@@ -41,6 +47,10 @@ class CreateContactViewModel @Inject constructor(
     val uiState = _uiState.asStateFlow()
     private val submitting = AtomicBoolean(false)
 
+    /** 全部标签（供编辑器标签选择与已选标签展示）。 */
+    private val _availableTags = MutableStateFlow<List<Tag>>(emptyList())
+    val availableTags = _availableTags.asStateFlow()
+
     /** 编辑模式的目标联系人 id；null 表示新建。取自路由参数（SavedStateHandle）。 */
     private var editingContactId: Long? = savedStateHandle[EDITING_ID_KEY]
 
@@ -49,6 +59,16 @@ class CreateContactViewModel @Inject constructor(
         viewModelScope.launch {
             accountStore.scopeFlow.collect { scope ->
                 if (scope.key != accountScope.key) invalidateAccount()
+            }
+        }
+        viewModelScope.launch {
+            try {
+                _availableTags.value = tagRepository.getAllTagsOnce()
+                Log.d(TAG, "标签选项已加载: ${_availableTags.value.size}")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e(TAG, "加载标签列表失败", error)
             }
         }
     }
@@ -106,11 +126,19 @@ class CreateContactViewModel @Inject constructor(
                 Log.w(TAG, "编辑目标联系人不存在: contactId=$contactId")
                 return
             }
-            val draft = ContactDraft(name = contact.name, note = contact.note.orEmpty(), bio = contact.bio.orEmpty())
+            // 基础信息与标签从各自仓库读入草稿，页面与新建态共用同一套输入。
+            val basicInfo = fieldRepository.getFieldValueMapByContact(contactId)
+            val tags = tagRepository.getTagsByContact(contactId)
+            val draft = ContactDraft(
+                name = contact.name, note = contact.note.orEmpty(), bio = contact.bio.orEmpty(),
+                gender = basicInfo["gender"].orEmpty(), birthday = basicInfo["birthday"].orEmpty(),
+                country = basicInfo["country"].orEmpty(), region = basicInfo["region"].orEmpty(),
+                tagIds = tags.map { it.id }.toSet(),
+            )
             _uiState.update { it.copy(draft = draft, isLoading = false,
                 editInitialized = true, targetInitialized = true, dirty = false) }
             savedStateHandle[DRAFT_KEY] = ContactDraftCodec.encode(draft)
-            Log.d(TAG, "编辑草稿已加载: contactId=$contactId")
+            Log.d(TAG, "编辑草稿已加载: contactId=$contactId, tags=${tags.size}")
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -122,6 +150,22 @@ class CreateContactViewModel @Inject constructor(
     fun updateName(value: String) = edit { copy(name = limit(value, CONTACT_NAME_LIMIT)) }
     fun updateNote(value: String) = edit { copy(note = limit(value, CONTACT_NOTE_LIMIT)) }
     fun updateBio(value: String) = edit { copy(bio = value) }
+
+    /** 基础信息（性别/生日/国家/地区）：与详情页同名 fieldKey，保存时写入 contact_field_values。 */
+    fun updateBasicInfo(fieldKey: String, value: String) = edit {
+        when (fieldKey) {
+            "gender" -> copy(gender = value)
+            "birthday" -> copy(birthday = value)
+            "country" -> copy(country = value)
+            "region" -> copy(region = value)
+            else -> this
+        }
+    }
+
+    /** 标签选择：TagPickerDialog 只回传增删差集，这里换算成最终 id 集合。 */
+    fun updateTags(addedIds: Set<Long>, removedIds: Set<Long>) = edit {
+        copy(tagIds = (tagIds + addedIds) - removedIds)
+    }
 
     private fun edit(change: ContactDraft.() -> ContactDraft) {
         if (!checkAccount() || !_uiState.value.editable) return
@@ -161,7 +205,10 @@ class CreateContactViewModel @Inject constructor(
     /** Called again immediately before navigation so a committed old-account ID cannot open in another account. */
     fun canNavigate(): Boolean = checkAccount() && _uiState.value.savedContactId != null
 
-    /** 新建：插入联系人并落入目标名片夹。头像/字段/平台/标签一律不在编辑器内维护。 */
+    /**
+     * 新建：插入联系人并写入基础信息、标签与目标名片夹。
+     * 头像由页面在保存成功后通过 [attachAvatarPath] 写入（位图不进入草稿/Binder）。
+     */
     internal suspend fun persist(draft: ContactDraft): Long = withContext(Dispatchers.IO) {
         require(draft.canSave)
         requireActiveAccount()
@@ -174,6 +221,7 @@ class CreateContactViewModel @Inject constructor(
                     checkNotNull(collectionRepository.getCollectionById(collectionId)) { "Draft collection no longer exists" }
                     collectionRepository.addContactToCollection(id, collectionId, "manual")
                 }
+                writeBasicInfoAndTags(id, draft)
                 requireActiveAccount()
                 id
             }
@@ -183,7 +231,7 @@ class CreateContactViewModel @Inject constructor(
         }
     }
 
-    /** 编辑：只更新联系人的姓名/备注/介绍三列，其余（头像/字段/平台/标签/名片夹）一律不触碰。 */
+    /** 编辑：更新文本三列，并同步基础信息与标签；头像/平台/名片夹仍由详情页维护。 */
     internal suspend fun persistUpdate(id: Long, draft: ContactDraft): Long = withContext(Dispatchers.IO) {
         require(draft.canSave)
         requireActiveAccount()
@@ -194,8 +242,46 @@ class CreateContactViewModel @Inject constructor(
             bio = draft.bio.trim().ifBlank { null },
             updateTime = System.currentTimeMillis(),
         ))
-        Log.d(TAG, "联系人文本已更新: id=$id")
+        writeBasicInfoAndTags(id, draft)
+        Log.d(TAG, "联系人资料已更新: id=$id")
         id
+    }
+
+    /** 基础信息按 fieldKey 落库；空值视为清除该字段。标签按最终集合对齐。 */
+    private suspend fun writeBasicInfoAndTags(contactId: Long, draft: ContactDraft) {
+        listOf("gender", "birthday", "country", "region").forEach { key ->
+            val value = draft.basicInfoValue(key)
+            if (value != null) {
+                fieldRepository.updateFieldValueByKey(contactId, key, value)
+            }
+        }
+        val current = tagRepository.getTagsByContact(contactId).map { it.id }.toSet()
+        val toAdd = draft.tagIds - current
+        val toRemove = current - draft.tagIds
+        if (toAdd.isNotEmpty()) tagRepository.addTagsToContact(contactId, toAdd.toList())
+        toRemove.forEach { tagRepository.removeTagFromContact(contactId, it) }
+        if (toAdd.isNotEmpty() || toRemove.isNotEmpty()) {
+            Log.d(TAG, "标签已同步: +${toAdd.size} -${toRemove.size}")
+        }
+    }
+
+    /**
+     * 头像在联系人落库后写入：页面在保存成功、导航前调用。
+     * 头像文件已由页面裁剪并落盘，这里只更新联系人行的 avatarPath。
+     */
+    fun attachAvatarPath(contactId: Long, avatarPath: String) {
+        viewModelScope.launch {
+            try {
+                val contact = contactRepository.getContactById(contactId) ?: return@launch
+                contactRepository.updateContact(contact.copy(
+                    avatarPath = avatarPath, avatarUrl = null, updateTime = System.currentTimeMillis()))
+                Log.d(TAG, "头像已写入联系人: id=$contactId")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e(TAG, "写入头像失败: id=$contactId", error)
+            }
+        }
     }
 
     private fun checkAccount(): Boolean {

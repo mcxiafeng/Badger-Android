@@ -1,8 +1,12 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,16 +16,23 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.mcxiafeng.badger.ui.components.ImageCropDialog
 import top.mcxiafeng.badger.ui.glass.IconButton
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.TextButton
 import top.mcxiafeng.badger.ui.glass.TopAppBar
 import top.mcxiafeng.badger.ui.glass.WindowDialog
+import top.mcxiafeng.badger.utils.Methods
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import androidx.compose.material.icons.Icons
@@ -29,8 +40,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 
 /**
- * 名片编辑页（新建 / 编辑共用）。只编辑文本三件套：姓名、备注、个人介绍。
- * 头像、基础信息、标签、平台、名片夹全部在详情页直接编辑。
+ * 名片编辑页（新建 / 编辑共用）。布局与联系人详情页同构：
+ * 头像可更换，基础信息（性别/生日/国家/地区）、标签、姓名/备注/介绍均可填写。
  */
 @Composable
 fun CreateContactPage(
@@ -40,23 +51,120 @@ fun CreateContactPage(
     onNavigateToContactDetail: (Long) -> Unit = {},
     viewModel: CreateContactViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsState()
+    val availableTags by viewModel.availableTags.collectAsState()
+    // 头像：选图 → 裁剪 → 暂存内存位图，随保存一起写入联系人
+    var avatarBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var cropSourceUri by remember { mutableStateOf<Uri?>(null) }
+    // 基础信息编辑（与详情页同名 Dialog）
+    var basicInfoEditField by remember { mutableStateOf<String?>(null) }
+    var basicInfoEditCurrent by remember { mutableStateOf<String?>(null) }
+    var showTagPicker by remember { mutableStateOf(false) }
     var showDiscard by rememberSaveable { mutableStateOf(false) }
+
+    val pickAvatarLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) cropSourceUri = uri }
+
     val requestBack = {
         if (!state.isSaving) {
             if (state.dirty) showDiscard = true else onBack()
-            Log.d("CreateContactPageTester", "请求退出${if (contactId != null) "编辑" else "新建"}名片，已检查草稿")
+            Log.d("CreateContactPageTester", "请求退出${if (contactId != null) "编辑" else "新建"}联系人，已检查草稿")
         }
     }
     BackHandler(enabled = state.dirty || state.isSaving) { requestBack() }
     LaunchedEffect(targetCollectionId) { viewModel.initializeTarget(targetCollectionId) }
     LaunchedEffect(contactId) { viewModel.initializeEditing(contactId) }
     LaunchedEffect(state.savedContactId, state.accountChanged) {
-        state.savedContactId?.let { if (viewModel.canNavigate()) onNavigateToContactDetail(it) }
+        state.savedContactId?.let { id ->
+            if (viewModel.canNavigate()) {
+                // 保存后先落头像（若本次选过图），再进入详情页，避免详情页读到空头像
+                val bitmap = avatarBitmap
+                if (bitmap != null) {
+                    runCatching {
+                        val file = withContext(Dispatchers.IO) {
+                            Methods.saveBitmapAsAvatar(context, bitmap, "contact_${id}_avatar.webp")
+                        }
+                        viewModel.attachAvatarPath(id, file.absolutePath)
+                    }.onFailure { Log.e("CreateContactPageTester", "保存头像失败", it) }
+                }
+                onNavigateToContactDetail(id)
+            }
+        }
     }
-    Scaffold(topBar = { ContactDraftTopBar(state, contactId != null, requestBack, viewModel::save) }) { padding ->
-        ContactDraftBody(state, viewModel, padding)
+    val saveWithAvatar = {
+        Log.d("CreateContactPageTester", "保存联系人; hasAvatar=${avatarBitmap != null}")
+        viewModel.save()
     }
+    Scaffold(topBar = { ContactDraftTopBar(state, contactId != null, requestBack, saveWithAvatar) }) { padding ->
+        ContactDraftBody(
+            state = state, viewModel = viewModel, padding = padding,
+            avatarBitmap = avatarBitmap,
+            onAvatarClick = {
+                Log.d("CreateContactPageTester", "点击头像，打开系统选图")
+                pickAvatarLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            availableTags = availableTags,
+            onTagsClick = { showTagPicker = true },
+            onBasicInfoCellClick = { fieldKey, currentValue ->
+                basicInfoEditField = fieldKey
+                basicInfoEditCurrent = currentValue
+            },
+        )
+    }
+
+    // 选图后裁剪（复用详情页头像裁剪弹窗）
+    cropSourceUri?.let { uri ->
+        ImageCropDialog(
+            imageUri = uri,
+            onConfirm = { cropped ->
+                avatarBitmap = cropped
+                cropSourceUri = null
+                Log.d("CreateContactPageTester", "头像已裁剪，待保存写入")
+            },
+            onDismiss = { cropSourceUri = null },
+        )
+    }
+
+    // 基础信息 Dialog（与详情页共用组件）
+    GenderPickerDialog(
+        show = basicInfoEditField == "gender",
+        current = basicInfoEditCurrent,
+        onDismiss = { basicInfoEditField = null },
+        onConfirm = { value -> viewModel.updateBasicInfo("gender", value); basicInfoEditField = null },
+    )
+    BirthdayPickerDialog(
+        show = basicInfoEditField == "birthday",
+        current = basicInfoEditCurrent,
+        onDismiss = { basicInfoEditField = null },
+        onConfirm = { value -> viewModel.updateBasicInfo("birthday", value); basicInfoEditField = null },
+    )
+    CountryPickerDialog(
+        show = basicInfoEditField == "country",
+        current = basicInfoEditCurrent,
+        onDismiss = { basicInfoEditField = null },
+        onConfirm = { name -> viewModel.updateBasicInfo("country", name); basicInfoEditField = null },
+    )
+    RegionPickerDialog(
+        show = basicInfoEditField == "region",
+        current = basicInfoEditCurrent,
+        countryName = state.draft.country.takeIf { it.isNotBlank() },
+        onDismiss = { basicInfoEditField = null },
+        onConfirm = { value, _ -> viewModel.updateBasicInfo("region", value); basicInfoEditField = null },
+    )
+    TagPickerDialog(
+        show = showTagPicker,
+        tagRepository = viewModel.tagRepository,
+        currentTagIds = state.draft.tagIds,
+        onDismiss = { showTagPicker = false },
+        onConfirm = { added, removed ->
+            viewModel.updateTags(added, removed)
+            showTagPicker = false
+        },
+    )
+
     if (showDiscard) ContactDraftDiscardDialog(contactId != null,
         onDismiss = { showDiscard = false }, onDiscard = {
             showDiscard = false; onBack()

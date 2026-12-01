@@ -9,6 +9,11 @@ internal object ContactDraftCodec {
         putString("note", draft.note)
         putString("bio", draft.bio)
         putLongArray("collections", draft.collectionIds.toLongArray())
+        putString("gender", draft.gender)
+        putString("birthday", draft.birthday)
+        putString("country", draft.country)
+        putString("region", draft.region)
+        putLongArray("tags", draft.tagIds.toLongArray())
     }
 
     fun decode(bundle: Bundle?): ContactDraft {
@@ -18,6 +23,11 @@ internal object ContactDraftCodec {
             note = bundle.getString("note").orEmpty(),
             bio = bundle.getString("bio").orEmpty(),
             collectionIds = bundle.getLongArray("collections")?.toSet().orEmpty(),
+            gender = bundle.getString("gender").orEmpty(),
+            birthday = bundle.getString("birthday").orEmpty(),
+            country = bundle.getString("country").orEmpty(),
+            region = bundle.getString("region").orEmpty(),
+            tagIds = bundle.getLongArray("tags")?.toSet().orEmpty(),
         )
     }
 }

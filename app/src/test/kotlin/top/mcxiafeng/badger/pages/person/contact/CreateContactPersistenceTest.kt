@@ -81,7 +81,7 @@ class CreateContactPersistenceTest {
 
     private fun makeViewModel(handle: SavedStateHandle = SavedStateHandle(), folders: CollectionRepository = collections,
         scope: AccountScope = owner): CreateContactViewModel = CreateContactViewModel(
-        contacts, folders, db, handle, scope, store,
+        contacts, folders, fields, tags, db, handle, scope, store,
     ).also { viewModels += it }
 
     @After

@@ -1,6 +1,10 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,14 +21,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import top.mcxiafeng.badger.data.ContactFieldDisplay
+import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.ui.components.Card
+import top.mcxiafeng.badger.ui.components.ImageCropDialog
 import top.mcxiafeng.badger.ui.components.SkeletonBox
 import top.mcxiafeng.badger.ui.components.TextField
 import top.mcxiafeng.badger.ui.components.rememberSkeletonDelayVisible
@@ -37,26 +51,36 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 名片编辑器正文（新建 / 编辑共用）。
+ * 名片编辑器正文（新建 / 编辑共用），布局与联系人详情页同构：
+ * 顶部居中可点编辑的头像 + 姓名；2x2 基础信息格；分组卡片承载姓名/备注/介绍；标签卡。
  *
- * 布局与联系人详情页保持一致，保证新建 → 保存 → 查看详情的过程视觉连续：
- * - 顶部：居中的圆形头像占位（取姓名首字，与详情页头像回落规则一致）+ 姓名；
- * - 下方：与详情页同款的 [SectionCard] 卡片，承载姓名 / 备注 / 个人介绍三个文本字段。
- *
- * 头像本身不在编辑器内维护（详情页编辑态点头像进入头像页），此处仅作视觉占位，
- * 让新建页与详情页的头部结构一致。
+ * [avatarBitmap] 为页面级内存位图（已裁剪未落盘），新建时随保存写入；
+ * [availableTags] 来自标签仓库，供标签卡展示已选标签。
  */
 @Composable
 internal fun ContactDraftBody(
     state: ContactDraftUiState, viewModel: CreateContactViewModel, padding: PaddingValues,
+    avatarBitmap: Bitmap? = null,
+    onAvatarClick: () -> Unit = {},
+    availableTags: List<Tag> = emptyList(),
+    onTagsClick: () -> Unit = {},
+    onBasicInfoCellClick: (fieldKey: String, currentValue: String?) -> Unit = { _, _ -> },
 ) {
     Column(Modifier.fillMaxSize().padding(padding).imePadding().scrollTopFade().springOverscroll()
         .verticalScroll(rememberScrollState())
         .padding(top = BadgerSpacing.scrollContentTopGap, bottom = BadgerSpacing.xl),
         verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
-        // 与详情页一致的居中头部：圆形头像占位 + 姓名预览
-        ContactDraftHeader(name = state.draft.name)
-        // 与详情页一致的分组卡片
+        ContactDraftHeader(
+            name = state.draft.name, avatarBitmap = avatarBitmap,
+            editable = state.editable, onAvatarClick = onAvatarClick,
+        )
+        // 基础信息 2x2：与详情页同一组件、同一 fieldKey，草稿值直接映射为字段展示行
+        BasicInfoCard(
+            fields = draftBasicInfoFields(state.draft),
+            enabled = state.editable,
+            editMode = false,
+            onCellClick = onBasicInfoCellClick,
+        )
         SectionCard(title = "") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextField(state.draft.name, viewModel::updateName, label = "姓名 / 昵称（必填）",
@@ -72,6 +96,13 @@ internal fun ContactDraftBody(
                     enabled = state.editable, modifier = Modifier.fillMaxWidth())
             }
         }
+        // 标签卡：与详情页同一组件
+        ContactTagsCard(
+            tags = draftTags(state, availableTags),
+            onTagsClick = onTagsClick,
+            onAiTagsClick = {},
+            editMode = state.editable,
+        )
         if (state.isLoading) ContactDraftLoadingHint()
         state.error?.let { Text(it, color = MiuixTheme.colorScheme.error,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp)) }
@@ -82,20 +113,54 @@ internal fun ContactDraftBody(
     }
 }
 
-/** 编辑器头部：与详情页同构的居中头像占位 + 姓名（空姓名时显示占位图标）。 */
+/** 草稿基础信息 → [BasicInfoCard] 需要的字段展示行（未填写的字段不产生条目，显示"未设置"）。 */
+private fun draftBasicInfoFields(draft: ContactDraft): List<ContactFieldDisplay> =
+    listOf("gender" to "性别", "birthday" to "生日", "country" to "国家", "region" to "地区")
+        .mapIndexedNotNull { index, (key, label) ->
+            val value = draft.basicInfoValue(key) ?: return@mapIndexedNotNull null
+            ContactFieldDisplay(valueId = -(index + 1L), fieldId = null, customFieldId = null,
+                fieldName = label, fieldKey = key, icon = null, fieldType = "text",
+                value = value, sortOrder = index)
+        }
+
+/** 草稿标签 id → 标签实体（供 [ContactTagsCard] 展示）。 */
+private fun draftTags(state: ContactDraftUiState, available: List<Tag>): List<Tag> =
+    state.draft.tagIds.mapNotNull { id -> available.firstOrNull { it.id == id } }
+
+/** 编辑器头部：与详情页同构的居中头像（编辑态可点更换）+ 姓名。 */
 @Composable
-private fun ContactDraftHeader(name: String) {
+private fun ContactDraftHeader(
+    name: String, avatarBitmap: Bitmap?, editable: Boolean, onAvatarClick: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(80.dp).clip(CircleShape)
-            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center) {
-            val initial = name.trim().take(1)
-            if (initial.isNotEmpty()) {
-                Text(initial, style = MiuixTheme.textStyles.title1, color = MiuixTheme.colorScheme.primary)
+        Box(Modifier.size(80.dp).then(if (editable) Modifier.clickable { onAvatarClick() } else Modifier)) {
+            if (avatarBitmap != null) {
+                Image(avatarBitmap.asImageBitmap(), contentDescription = "头像",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(80.dp).clip(CircleShape))
             } else {
-                Icon(Icons.Outlined.Person, contentDescription = null,
-                    tint = MiuixTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                Box(Modifier.size(80.dp).clip(CircleShape)
+                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center) {
+                    val initial = name.trim().take(1)
+                    if (initial.isNotEmpty()) {
+                        Text(initial, style = MiuixTheme.textStyles.title1,
+                            color = MiuixTheme.colorScheme.primary)
+                    } else {
+                        Icon(Icons.Outlined.Person, contentDescription = null,
+                            tint = MiuixTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                    }
+                }
+            }
+            // 与详情页编辑态一致的相机角标，提示头像可更换
+            if (editable) {
+                Box(Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape)
+                    .background(MiuixTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.CameraAlt, contentDescription = "更换头像",
+                        tint = MiuixTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
+                }
             }
         }
         Spacer(Modifier.height(BadgerSpacing.md))
