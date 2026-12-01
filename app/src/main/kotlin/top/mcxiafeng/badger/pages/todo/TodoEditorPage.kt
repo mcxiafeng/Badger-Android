@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +41,7 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.glass.GlassBackButton
 import top.mcxiafeng.badger.ui.glass.GlassButtonScope
-import top.mcxiafeng.badger.ui.glass.IconButton
+import top.mcxiafeng.badger.ui.glass.DeleteIconButton
 import top.mcxiafeng.badger.ui.glass.SaveIconButton
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.TopAppBar
@@ -157,8 +155,10 @@ private fun TodoEditorTopBar(
         GlassBackButton(onBack = onBack, enabled = enabled)
     }, actions = {
         if (!creating && initialized) {
-            IconButton(onClick = onDelete, enabled = enabled,
-                icon = Icons.Default.Delete, contentDescription = "删除待办")
+            // 删除使用红色填充的圆形按钮（与待办多选删除同一 DeleteIconButton 样式），
+            // 编辑态下删除是危险动作，用红色填充与保存按钮区分。
+            DeleteIconButton(ready = true, enabled = enabled, onClick = onDelete,
+                contentDescription = "删除待办")
             Spacer(Modifier.width(BadgerSpacing.md))
         }
         SaveIconButton(ready = valid, enabled = canSave, onClick = onSave,
