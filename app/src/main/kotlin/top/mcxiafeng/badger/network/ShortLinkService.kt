@@ -8,6 +8,8 @@ import com.google.gson.JsonParser
 import top.mcxiafeng.badger.utils.EncryptedPrefs
 import top.mcxiafeng.badger.utils.HttpUtil
 import androidx.core.content.edit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * short.io 域名信息
@@ -43,6 +45,7 @@ object ShortLinkService {
     private const val PREFS_NAME = "short_link_settings"
     internal const val ENCRYPTED_PREFS_NAME = "short_link_credentials"
     private const val SHORT_IO_BASE = "https://api.shortio.cn"
+    private val destinationUpdate = Mutex()
 
     // --- SharedPreferences Keys ---
 
@@ -86,10 +89,14 @@ object ShortLinkService {
     fun getUpdateBody(ctx: Context) = prefs(ctx).getString(KEY_UPDATE_BODY, """{"originalURL":"{url}"}""") ?: ""
 
     fun saveDomainSelection(ctx: Context, domain: ShortIoDomain) {
-        prefs(ctx).edit {
+        val store = prefs(ctx)
+        val changed = getDomain(ctx) != domain.hostname || getDomainId(ctx) != domain.id
+        store.edit {
             putString(KEY_DOMAIN, domain.hostname)
                 .putLong(KEY_DOMAIN_ID, domain.id)
+            if (changed) remove(KEY_LINK_ID).remove(KEY_SHORT_PATH)
         }
+        if (changed) Log.d(TAG, "切换短链接域名，清除旧域名的链接选择")
     }
 
     fun saveLinkSelection(ctx: Context, link: ShortIoLink) {
@@ -206,9 +213,9 @@ object ShortLinkService {
     /**
      * 更新已有短链接的目标地址，返回短链接 URL。
      */
-    suspend fun updateLinkDestination(ctx: Context, newUrl: String): Result<String> {
-        return if (isCustomEnabled(ctx)) updateCustomLink(ctx, newUrl)
-        else updateShortIoLink(ctx, newUrl)
+    suspend fun updateLinkDestination(ctx: Context, newUrl: String): Result<String> = destinationUpdate.withLock {
+        Log.d(TAG, "开始更新短链接目标")
+        if (isCustomEnabled(ctx)) updateCustomLink(ctx, newUrl) else updateShortIoLink(ctx, newUrl)
     }
 
     /**
