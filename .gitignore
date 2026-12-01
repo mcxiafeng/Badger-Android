@@ -12,6 +12,7 @@ local.properties
 
 # Build outputs
 app/beta/
+app/release/
 app/src.zip
 
 # Large non-essential
@@ -19,6 +20,10 @@ libdocs/
 
 # Claude
 .claude/
+
+# Agent 本地配置
+.agents/
+.zcode/
 
 # OS
 .DS_Store
