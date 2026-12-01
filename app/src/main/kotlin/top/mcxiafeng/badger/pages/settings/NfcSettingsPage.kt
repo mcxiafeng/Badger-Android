@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,10 +49,17 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.network.ShortIoDomain
 import top.mcxiafeng.badger.network.ShortIoLink
 import top.mcxiafeng.badger.network.ShortLinkService
+import top.mcxiafeng.badger.pages.social.HceViewModel
+import top.mcxiafeng.badger.pages.social.NfcHelper
+import top.mcxiafeng.badger.pages.social.NfcWriteViewModel
+import top.mcxiafeng.badger.pages.social.SocialViewModel
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.mcxiafeng.badger.ui.LocalFloatingBarBottomPadding
 import top.mcxiafeng.badger.ui.components.SkeletonListPlaceholder
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -78,13 +87,29 @@ private const val TAG = "NfcSettings"
 
 /** 域名/短链选择弹窗骨架行数：与弹窗内列表首屏行数接近 */
 private const val NFC_DIALOG_SKELETON_ROW_COUNT = 5
+private const val SHORT_LINK_OPTIONS_INDEX = 2
 
 @Composable
 internal fun NfcSettingsPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val topAppBarScrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
     val floatingBarBottomPadding = LocalFloatingBarBottomPadding.current
+    val cardViewModel: SocialViewModel = hiltViewModel()
+    val hceViewModel: HceViewModel = hiltViewModel()
+    val writeViewModel: NfcWriteViewModel = hiltViewModel()
+    val cardState by cardViewModel.uiState.collectAsStateWithLifecycle()
+    val hceState by hceViewModel.uiState.collectAsStateWithLifecycle()
+    var writePlatform by rememberSaveable { mutableStateOf<String?>(null) }
+    val writeTarget by writeViewModel.writeTarget.collectAsStateWithLifecycle()
+    var linkRefresh by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(hceViewModel) {
+        cardViewModel.setNfcSupported(NfcHelper.isNfcSupported(context))
+        hceViewModel.refreshHardware()
+        linkRefresh++
+        onPauseOrDispose {}
+    }
 
     var apiKey by rememberSaveable { mutableStateOf(ShortLinkService.getApiKey(context)) }
     var apiKeyVisible by remember { mutableStateOf(false) }
@@ -163,17 +188,25 @@ internal fun NfcSettingsPage(onBack: () -> Unit) {
         topBar = { TopAppBar(title = "NFC设置", scrollBehavior = topAppBarScrollBehavior, navigationIcon = { IconButton(onClick = onBack) { Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } }) },
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.scrollTopFade(),
             contentPadding = mergePagePadding(innerPadding,
                 PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp + floatingBarBottomPadding)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "nfc_help") {
-                Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                    Text(
-                        text = "NFC 碰一碰即可将你的名片分享给对方。开启短链接后，NFC 标签上只存储短网址，可随时更新指向的目标。",
-                        style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, lineHeight = 1.5.em
-                    )
+            item(key = "nfc_sharing") {
+                NfcSharingOptions(hceState, cardState, hceViewModel)
+            }
+            item(key = "nfc_label") {
+                if (writeTarget?.visible == false) {
+                    Card { ArrowPreference(title = "处理上次写卡", onClick = writeViewModel::resumeWriteTarget) }
+                } else {
+                    NfcLabelOptions(cardState, hceState.nfcOn, writePlatform, onSelect = { writePlatform = it }) { key ->
+                        cardState.linkForWrite(key)?.let { url ->
+                            writePlatform = key
+                            writeViewModel.openWriteTarget(NfcWriteViewModel.WriteTarget(key, url))
+                        }
+                    }
                 }
             }
             item(key = "shortlink_toggle") {
@@ -239,15 +272,7 @@ internal fun NfcSettingsPage(onBack: () -> Unit) {
                         var currentLinkDetails by remember { mutableStateOf<ShortIoLink?>(null) }
                         var detailsLoading by remember { mutableStateOf(false) }
                         var detailsError by remember { mutableStateOf<String?>(null) }
-                        var defaultPlatform by remember { mutableStateOf<String?>(null) }
-                        val userProfileViewModel: NfcSettingsViewModel = hiltViewModel()
-                        val userProfileRepository = userProfileViewModel.userProfileRepository
-                        LaunchedEffect(Unit) {
-                            userProfileRepository.getUserProfile().collect { profile ->
-                                defaultPlatform = profile?.defaultPlatform
-                            }
-                        }
-                        LaunchedEffect(selectedLinkId, apiKey, domain) {
+                        LaunchedEffect(selectedLinkId, apiKey, domain, linkRefresh) {
                             if (ShortLinkService.isConfigured(context)) {
                                 detailsLoading = true
                                 detailsError = null
@@ -256,14 +281,12 @@ internal fun NfcSettingsPage(onBack: () -> Unit) {
                                 result.onSuccess { currentLinkDetails = it }.onFailure { detailsError = it.message }
                             }
                         }
-                        ArrowPreference(
+                        BasicComponent(
                             title = "当前指向",
                             summary = when {
                                 detailsLoading -> "更新中..."
                                 detailsError != null -> "获取失败: $detailsError"
-                                currentLinkDetails != null && currentLinkDetails!!.originalURL.isNotBlank() -> {
-                                    "${defaultPlatform ?: ""} ${currentLinkDetails!!.originalURL}".trim()
-                                }
+                                !currentLinkDetails?.originalURL.isNullOrBlank() -> currentLinkDetails?.originalURL
                                 else -> "未设置目标地址"
                             }
                         )
@@ -322,6 +345,13 @@ internal fun NfcSettingsPage(onBack: () -> Unit) {
         }
     }
 
+    writeTarget?.takeIf { it.visible }?.let { target ->
+        NfcSettingsWriteDialog(target, cardViewModel, writeViewModel,
+            onClose = { writeViewModel.closeWriteTarget(userRequested = true); linkRefresh++ },
+            onShortLinkSettings = { scope.launch { listState.animateScrollToItem(SHORT_LINK_OPTIONS_INDEX) } },
+        )
+    }
+
     // 域名选择弹窗
     if (showDomainDialog) {
         WindowDialog(
@@ -346,7 +376,7 @@ internal fun NfcSettingsPage(onBack: () -> Unit) {
                     contentPadding = PaddingValues(top = BadgerSpacing.scrollContentTopGap)) {
                     items(domains, key = { it.hostname }) { d ->
                         val isSelected = d.hostname == domain
-                        Box(modifier = Modifier.fillMaxWidth().clickable { Log.d(TAG, "Domain selected: ${d.hostname}"); ShortLinkService.saveDomainSelection(context, d); domain = d.hostname; selectedLinkId = ""; shortUrl = null; showDomainDialog = false }.background(if (isSelected) MiuixTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent, BadgerShapes.Surface).padding(horizontal = 12.dp, vertical = 12.dp)) {
+                        Box(modifier = Modifier.fillMaxWidth().clickable { Log.d(TAG, "Domain selected: ${d.hostname}"); ShortLinkService.saveDomainSelection(context, d); domain = d.hostname; selectedLinkId = ShortLinkService.getLinkId(context); shortUrl = ShortLinkService.getShortUrl(context); showDomainDialog = false }.background(if (isSelected) MiuixTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent, BadgerShapes.Surface).padding(horizontal = 12.dp, vertical = 12.dp)) {
                             Text(text = d.hostname, style = if (isSelected) MiuixTheme.textStyles.subtitle else MiuixTheme.textStyles.body2, color = if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface)
                         }
                     }
