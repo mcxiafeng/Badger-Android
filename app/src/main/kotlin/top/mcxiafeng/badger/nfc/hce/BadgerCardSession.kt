@@ -7,15 +7,16 @@ internal class BadgerCardSession(
     private val enabled: () -> Boolean,
     private val accepting: () -> Boolean,
     private val readProfile: () -> ByteArray?,
-    private val readNdef: () -> ByteArray?,
-    private val receive: (UUID?, ByteArray) -> Int,
-    private val endpointId: UUID? = null,
+    private val readNdef: () -> Type4Ndef.ReadableFile?,
+    private val receive: (UUID, ByteArray) -> Int,
+    private val endpointId: UUID,
+    private val privateEnabled: () -> Boolean = enabled,
 ) {
     private enum class Application { PRIVATE, NDEF }
 
     private var selected: Application? = null
     private var capabilityQueried = false
-    private var ndefFile: ByteArray? = null
+    private var ndefFile: Type4Ndef.ReadableFile? = null
     private var file: ByteArray? = null
 
     fun process(command: ByteArray): ByteArray {
@@ -25,11 +26,13 @@ internal class BadgerCardSession(
         }
         if (!enabled()) return BadgerProtocol.status(BadgerProtocol.CONDITIONS)
         return when (selected) {
-            Application.PRIVATE -> processPrivate(command)
-            Application.NDEF -> processNdef(command)
+            Application.PRIVATE -> if (privateEnabled()) processPrivate(command) else BadgerProtocol.status(BadgerProtocol.CONDITIONS)
+            Application.NDEF -> if (ndefFile?.isCurrent?.invoke() == true) processNdef(command) else BadgerProtocol.status(BadgerProtocol.CONDITIONS)
             null -> BadgerProtocol.status(BadgerProtocol.NOT_FOUND)
         }
     }
+
+    fun responseValidator(): (() -> Boolean)? = if (selected == Application.NDEF) ndefFile?.isCurrent else null
 
     private fun selectApplication(command: ByteArray): Int {
         selected = null
@@ -45,7 +48,7 @@ internal class BadgerCardSession(
         if (!enabled()) return BadgerProtocol.NOT_FOUND
         val aid = command.copyOfRange(BadgerProtocol.HEADER_BYTES, end)
         selected = when {
-            aid.contentEquals(PRIVATE_AID) -> Application.PRIVATE
+            aid.contentEquals(PRIVATE_AID) && privateEnabled() -> Application.PRIVATE
             aid.contentEquals(NDEF_AID) -> {
                 ndefFile = readNdef() ?: return BadgerProtocol.NOT_FOUND
                 Application.NDEF
@@ -61,8 +64,7 @@ internal class BadgerCardSession(
         val result = when (command[1].unsigned()) {
             BadgerProtocol.GET_CAPABILITIES -> {
                 capabilityQueried = true
-                val endpoint = endpointId.takeIf { command[2].unsigned() == BadgerProtocol.CAPABILITIES_WITH_ENDPOINT }
-                BadgerProtocol.capabilities(readProfile() != null, accepting(), endpoint)
+                BadgerProtocol.capabilities(readProfile() != null, accepting(), endpointId)
             }
             BadgerProtocol.GET_PROFILE -> readProfile()
             else -> return BadgerProtocol.status(put(command))
@@ -72,11 +74,9 @@ internal class BadgerCardSession(
     }
 
     private fun put(command: ByteArray): Int {
-        val v1 = command[2].unsigned() == BadgerProtocol.V1_P1
-        if ((v1 && !capabilityQueried) || (!v1 && !accepting())) return BadgerProtocol.CONDITIONS
-        val id = if (v1) BadgerProtocol.decodeId(command) else null
-        val offset = BadgerProtocol.HEADER_BYTES + if (v1) BadgerProtocol.EXCHANGE_ID_BYTES else 0
-        return receive(id, command.copyOfRange(offset, command.size))
+        if (!capabilityQueried) return BadgerProtocol.CONDITIONS
+        val body = command.copyOfRange(BadgerProtocol.HEADER_BYTES + BadgerProtocol.EXCHANGE_ID_BYTES, command.size)
+        return receive(BadgerProtocol.decodeId(command), body)
     }
 
     private fun processNdef(command: ByteArray): ByteArray {
@@ -93,8 +93,8 @@ internal class BadgerCardSession(
         if (command[2].unsigned() != 0 || command[3].unsigned() != 0x0C) return BadgerProtocol.WRONG_PARAMETERS
         if (command.size != 7 || command[4].unsigned() != 2) return BadgerProtocol.WRONG_LENGTH
         file = when (BadgerProtocol.u16(command, 5)) {
-            Type4Ndef.CC_FILE_ID -> Type4Ndef.capabilityContainer
-            Type4Ndef.NDEF_FILE_ID -> ndefFile
+            Type4Ndef.CC_FILE_ID -> ndefFile?.capabilityContainer()
+            Type4Ndef.NDEF_FILE_ID -> ndefFile?.bytes
             else -> null
         }
         return if (file == null) BadgerProtocol.NOT_FOUND else BadgerProtocol.OK

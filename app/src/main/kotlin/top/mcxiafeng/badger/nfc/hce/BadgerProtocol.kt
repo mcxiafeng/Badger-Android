@@ -9,7 +9,6 @@ internal object BadgerProtocol {
     const val MAJOR = 1
     const val MINOR = 0
     const val MAX_PROFILE_BYTES = 220
-    const val LEGACY_MAX_PROFILE_BYTES = 240
     const val EXCHANGE_ID_BYTES = 16
     const val HEADER_BYTES = 5
     const val MAX_SHORT_DATA = 255
@@ -19,9 +18,7 @@ internal object BadgerProtocol {
     const val GET_CAPABILITIES = 0xCB
     const val GET_PROFILE = 0xCA
     const val PUT_PROFILE = 0xDA
-    const val LEGACY_P1 = 0
-    const val V1_P1 = 1
-    const val CAPABILITIES_WITH_ENDPOINT = 1
+    const val EXCHANGE_P1 = 1
     const val OK = 0x9000
     const val WRONG_LENGTH = 0x6700
     const val CONDITIONS = 0x6985
@@ -37,68 +34,54 @@ internal object BadgerProtocol {
     private const val CAPABILITY_BYTES = 13
     private val magic = MAGIC.encodeToByteArray()
 
-    data class Capabilities(
-        val major: Int,
-        val canProvide: Boolean,
-        val canReceive: Boolean,
-        val profileReady: Boolean,
-        val maxProfileBytes: Int,
-        val endpointId: UUID?,
-    )
+    data class Capabilities(val readable: Boolean, val canReceive: Boolean, val maxProfileBytes: Int, val endpointId: UUID)
 
-    fun capabilities(profileReady: Boolean, canReceive: Boolean, endpointId: UUID? = null): ByteArray = magic + byteArrayOf(
+    fun capabilities(profileReady: Boolean, canReceive: Boolean, endpointId: UUID): ByteArray = magic + byteArrayOf(
         MAJOR.toByte(), MINOR.toByte(), (CAN_READ or if (canReceive) CAN_RECEIVE else 0).toByte(),
         if (profileReady) 1 else 0, (MAX_PROFILE_BYTES shr 8).toByte(), MAX_PROFILE_BYTES.toByte(),
-    ) + (endpointId?.let(::encodeId) ?: byteArrayOf())
+    ) + encodeId(endpointId)
 
     fun parseCapabilities(bytes: ByteArray): Capabilities? {
-        if (bytes.size < CAPABILITY_BYTES || !bytes.copyOfRange(0, magic.size).contentEquals(magic)) return null
-        val major = bytes[7].unsigned()
+        if (bytes.size != CAPABILITY_BYTES + EXCHANGE_ID_BYTES ||
+            !bytes.copyOfRange(0, magic.size).contentEquals(magic) || bytes[7].unsigned() != MAJOR) return null
         val flags = bytes[9].unsigned()
         val ready = bytes[10].unsigned()
         val maximum = u16(bytes, 11)
-        if (major == MAJOR && (ready !in 0..1 || maximum == 0)) return null
-        val endpoint = if (bytes.size >= CAPABILITY_BYTES + EXCHANGE_ID_BYTES) decodeId(bytes, CAPABILITY_BYTES) else null
-        return Capabilities(major, flags and CAN_READ != 0, flags and CAN_RECEIVE != 0, ready == 1, maximum, endpoint)
+        if (ready !in 0..1 || maximum == 0) return null
+        return Capabilities(ready == 1 && flags and CAN_READ != 0, flags and CAN_RECEIVE != 0,
+            maximum, decodeId(bytes, CAPABILITY_BYTES))
     }
 
-    fun query(ins: Int, p1: Int = 0): ByteArray = byteArrayOf(CLA.toByte(), ins.toByte(), p1.toByte(), 0, 0)
+    fun query(ins: Int): ByteArray = byteArrayOf(CLA.toByte(), ins.toByte(),
+        if (ins == GET_CAPABILITIES) EXCHANGE_P1.toByte() else 0, 0, 0)
 
     fun selectAid(aid: String): ByteArray {
         val data = aid.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         return byteArrayOf(0, SELECT.toByte(), 4, 0, data.size.toByte()) + data + byteArrayOf(0)
     }
 
-    fun put(profile: ByteArray, id: UUID?): ByteArray {
-        val data = if (id == null) profile else encodeId(id) + profile
-        require(data.size in 1..MAX_SHORT_DATA)
-        val p1 = if (id == null) LEGACY_P1 else V1_P1
-        return byteArrayOf(CLA.toByte(), PUT_PROFILE.toByte(), p1.toByte(), 0, data.size.toByte()) + data
+    fun put(profile: ByteArray, id: UUID): ByteArray {
+        val data = encodeId(id) + profile
+        require(profile.size in 1..MAX_PROFILE_BYTES)
+        return byteArrayOf(CLA.toByte(), PUT_PROFILE.toByte(), EXCHANGE_P1.toByte(), 0, data.size.toByte()) + data
     }
 
     fun validatePrivate(command: ByteArray): Int {
         if (command.size < 4) return WRONG_LENGTH
         if (command[0].unsigned() != CLA) return CLA_NOT_SUPPORTED
         val ins = command[1].unsigned()
-        val p1 = command[2].unsigned()
-        val supportedP1 = p1 == LEGACY_P1 || (ins == PUT_PROFILE && p1 == V1_P1) ||
-            (ins == GET_CAPABILITIES && p1 == CAPABILITIES_WITH_ENDPOINT)
-        if (command[3].unsigned() != 0 || !supportedP1) {
-            return WRONG_PARAMETERS
+        val expectedP1 = when (ins) {
+            GET_PROFILE -> 0
+            GET_CAPABILITIES, PUT_PROFILE -> EXCHANGE_P1
+            else -> return INS_NOT_SUPPORTED
         }
-        return when (ins) {
-            GET_CAPABILITIES, GET_PROFILE -> if (command.size == HEADER_BYTES && command[4].unsigned() == 0) OK else WRONG_LENGTH
-            PUT_PROFILE -> validatePut(command, p1)
-            else -> INS_NOT_SUPPORTED
-        }
-    }
-
-    private fun validatePut(command: ByteArray, p1: Int): Int {
-        if (command.size <= HEADER_BYTES) return WRONG_LENGTH
+        if (command[2].unsigned() != expectedP1 || command[3].unsigned() != 0) return WRONG_PARAMETERS
+        if (command.size < HEADER_BYTES) return WRONG_LENGTH
         val length = command[4].unsigned()
-        val min = if (p1 == V1_P1) EXCHANGE_ID_BYTES + 1 else 1
-        val max = if (p1 == V1_P1) EXCHANGE_ID_BYTES + MAX_PROFILE_BYTES else LEGACY_MAX_PROFILE_BYTES
-        return if (length in min..max && command.size == HEADER_BYTES + length) OK else WRONG_LENGTH
+        return if (ins == PUT_PROFILE) {
+            if (length in (EXCHANGE_ID_BYTES + 1)..(EXCHANGE_ID_BYTES + MAX_PROFILE_BYTES) &&
+                command.size == HEADER_BYTES + length) OK else WRONG_LENGTH
+        } else if (length == 0 && command.size == HEADER_BYTES) OK else WRONG_LENGTH
     }
 
     fun decodeId(bytes: ByteArray, offset: Int = HEADER_BYTES): UUID = ByteBuffer.wrap(bytes, offset, EXCHANGE_ID_BYTES).let {

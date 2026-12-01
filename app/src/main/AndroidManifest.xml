@@ -108,6 +108,8 @@
 
         </activity>
 
+        <receiver android:name=".nfc.hce.HomeNfcTagReceiver" android:exported="false" />
+
         <service
             android:name=".nfc.hce.BadgerApduService"
             android:exported="true"

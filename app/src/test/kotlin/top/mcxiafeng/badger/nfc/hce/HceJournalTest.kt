@@ -100,26 +100,14 @@ class HceJournalTest {
     }
 
     @Test
-    fun legacyGlobalProfileAndPendingCardNeverAppearInAnotherScope() {
-        EncryptedPrefs.open(context, HcePrefs.ENCRYPTED_PREFS_NAME).edit()
-            .putBoolean("hce_enabled", true)
-            .putString("hce_profile_v2", """{"name":"Old"}""")
-            .putString("hce_pending_incoming_v2", """{"name":"Old incoming"}""")
-            .commit()
-        assertThat(HcePrefs.isEnabled(context, scope)).isFalse()
-        assertThat(HcePrefs.loadProfile(context, scope)).isNull()
-        assertThat(HcePrefs.pending(context, scope)).isNull()
-    }
-
-    @Test
-    fun receiveAndRetryBelongToTheirAccount() {
-        val other = AccountScope.remote("server", "receiver", "generation", "name", "https://example.com")
-        val outgoing = HcePrefs.Outgoing(UUID.randomUUID(), checkNotNull(BadgerExchangePayload.serialize(alice)), null)
-        HcePrefs.receive(context, scope, record("first", alice))
-        assertThat(HcePrefs.saveOutgoing(context, scope, outgoing)).isTrue()
+    fun inboxAndReplyPermissionBelongToTheirAccount() {
+        val other = AccountScope.local(UUID.randomUUID().toString())
+        val item = record("received", alice)
+        assertThat(HcePrefs.setEnabled(context, scope, true)).isTrue()
+        assertThat(HcePrefs.receive(context, scope, item)).isEqualTo(HcePrefs.Acceptance.ACCEPTED)
+        assertThat(HcePrefs.isEnabled(context, other)).isFalse()
         assertThat(HcePrefs.pending(context, other)).isNull()
-        assertThat(HcePrefs.outgoing(context, other)).isNull()
-        assertThat(HcePrefs.outgoing(context, scope)?.id).isEqualTo(outgoing.id)
+        assertThat(HcePrefs.pending(context, scope)).isEqualTo(item)
     }
 
     private fun record(id: String, profile: BadgerExchangePayload) = HcePrefs.Pending(id, profile, "nfc_hce")

@@ -20,117 +20,85 @@ class BadgerNfcProtocolTest {
     private val statuses = BadgerProtocol
 
     @Test
-    fun capabilityWireLayoutAndProfileReadinessAreIndependent() {
-        val card = card(profile = null)
-        assertThat(response(card.process(BadgerProtocol.selectAid(BadgerProtocol.AID))).status).isEqualTo(statuses.OK)
-        val caps = response(card.process(BadgerProtocol.query(BadgerProtocol.GET_CAPABILITIES)))
-        assertThat(caps.data.toList()).isEqualTo("badger1".encodeToByteArray().toList() + listOf<Byte>(1, 0, 3, 0, 0, 0xDC.toByte()))
-        assertThat(BadgerProtocol.parseCapabilities(caps.data)?.canReceive).isTrue()
-        assertThat(response(card.process(BadgerProtocol.query(BadgerProtocol.GET_PROFILE))).status).isEqualTo(statuses.CONDITIONS)
-    }
-
-    @Test
-    fun exchangeGetsAndPutsInOneCommandSequence() {
-        val ins = mutableListOf<Int>()
-        val received = mutableListOf<Pair<UUID?, BadgerExchangePayload?>>()
-        val card = card(receiver = { id, data ->
-            received += id to BadgerExchangePayload.deserialize(data)
+    fun onePublishedCardAnswersSystemUriProbeThenPrivateExchange() {
+        val url = "https://example.com/bob"
+        val published = bob.copy(url = url)
+        var returned: BadgerExchangePayload? = null
+        val card = card(profile = published, ndef = Type4Ndef.shareFile(url), receiver = { _, bytes ->
+            returned = BadgerExchangePayload.deserialize(bytes)
             statuses.OK
         })
-        val result = reader({ command -> ins += command[1].unsigned(); card.process(command) }).exchange()
-        assertThat(result).isEqualTo(HceExchangeResult.Complete(bob))
-        assertThat(ins).containsExactly(0xA4, 0xCB, 0xCA, 0xDA).inOrder()
-        assertThat(received.single().first).isNotNull()
-        assertThat(received.single().second).isEqualTo(alice)
+        val standardRead = NdefMessage(readType4(card::process))
+        assertThat(standardRead.records.first().toUri().toString()).isEqualTo(url)
+        assertThat(Type4Ndef.isBadgerShare(listOf(standardRead))).isTrue()
+        assertThat(Type4Ndef.isBadgerShare(listOf(NdefMessage(NdefRecord.createUri(url))))).isFalse()
+        assertThat(reader(card::process).exchange()).isEqualTo(HceExchangeResult.Complete(published))
+        assertThat(returned).isEqualTo(alice)
     }
 
     @Test
-    fun missingProfileSendsOnlyAndReadOnlyCardNeverReceivesPut() {
-        val noProfile = card(profile = null)
-        assertThat(reader(noProfile::process).exchange()).isEqualTo(HceExchangeResult.SentOnly)
-        val readOnly = card(accepting = false, receiver = { _, _ -> error("PUT must be skipped") })
-        assertThat(reader(readOnly::process).exchange()).isEqualTo(HceExchangeResult.ReceivedOnly(bob))
-        val noLocal = card(receiver = { _, _ -> error("PUT must be skipped") })
-        assertThat(reader(noLocal::process, local = null).exchange()).isEqualTo(HceExchangeResult.ReceivedOnly(bob))
+    fun longSupportedLinkRetainsItsShareMarker() {
+        val url = "https://example.com/" + "x".repeat(Type4Ndef.MAX_MESSAGE_BYTES - 22)
+        assertThat(Type4Ndef.linkFile(url)).isNotNull()
+        assertThat(Type4Ndef.shareFile(url).size).isGreaterThan(Type4Ndef.FILE_CAPACITY)
+        val card = card(ndef = Type4Ndef.shareFile(url))
+        val standardRead = NdefMessage(readType4(card::process))
+        assertThat(standardRead.records.first().toUri().toString()).isEqualTo(url)
+        assertThat(Type4Ndef.isBadgerShare(listOf(standardRead))).isTrue()
     }
 
     @Test
-    fun explicitUnsupportedInstructionUsesLegacyPutAndOldReaderCanStillWrite() {
-        var receivedLegacy = false
-        val card = card(receiver = { id, _ -> receivedLegacy = id == null; statuses.OK })
-        val result = reader({ command ->
-            if (command[1].unsigned() == BadgerProtocol.GET_CAPABILITIES) BadgerProtocol.status(statuses.INS_NOT_SUPPORTED)
-            else card.process(command)
+    fun detectedBadgerCanReceiveWithoutReturningAndUnknownTagIsNotSaved() {
+        val nameOnly = bob.copy(url = null)
+        val card = card(profile = nameOnly, ndef = Type4Ndef.shareFile(null), receiver = { _, _ -> error("No PUT without consent") })
+        val standardRead = NdefMessage(readType4(card::process))
+        assertThat(Type4Ndef.isBadgerShare(listOf(standardRead))).isTrue()
+        assertThat(standardRead.records.none { it.toUri()?.scheme == "https" }).isTrue()
+        assertThat(reader(card::process, canReturn = { false }).exchange())
+            .isEqualTo(HceExchangeResult.ReceivedOnly(nameOnly))
+        val unknown = reader({ command ->
+            check(command.contentEquals(BadgerProtocol.selectAid(BadgerProtocol.AID)))
+            BadgerProtocol.status(statuses.NOT_FOUND)
+        }, stage = { _, _ -> error("Ordinary tag belongs in preview") })
+        assertThat(unknown.exchange()).isEqualTo(HceExchangeResult.Unsupported)
+    }
+
+    @Test
+    fun replyPermissionCanBeRevokedBeforeThePut() {
+        var allowReturn = true
+        val card = card(receiver = { _, _ -> error("Revoked PUT must not reach card") })
+        val result = reader(card::process, canReturn = { allowReturn }, stage = { _, _ ->
+            allowReturn = false
+            true
         }).exchange()
-        assertThat(result).isEqualTo(HceExchangeResult.Complete(bob))
-        assertThat(receivedLegacy).isTrue()
-        val oldReader = card()
-        oldReader.process(BadgerProtocol.selectAid(BadgerProtocol.AID))
-        val oldPut = BadgerProtocol.put(encode(alice), null)
-        assertThat(response(oldReader.process(oldPut)).status).isEqualTo(statuses.OK)
+        assertThat(result).isEqualTo(HceExchangeResult.ReceivedOnly(bob))
     }
 
     @Test
-    fun explicitPrivateRejectionFallsBackButTagLossDoesNot() {
-        val url = "https://example.com/public"
-        val card = card(ndef = ndefFile(url))
-        val io = { command: ByteArray ->
-            if (command.contentEquals(BadgerProtocol.selectAid(BadgerProtocol.AID))) BadgerProtocol.status(statuses.NOT_FOUND)
-            else card.process(command)
-        }
-        assertThat(reader(io).exchange()).isEqualTo(HceExchangeResult.PublicLink(url))
-        var count = 0
-        assertThat(reader({ count++; throw TagLostException() }).exchange())
-            .isEqualTo(HceExchangeResult.Failed(HceExchangeResult.Failure.COMMUNICATION))
-        assertThat(count).isEqualTo(1)
-    }
-
-    @Test
-    fun unknownMajorDoesNotPerformPrivateGetOrPut() {
-        val url = "https://example.com/public"
-        val card = card(ndef = ndefFile(url))
-        val result = reader({ command ->
-            when (command[1].unsigned()) {
-                BadgerProtocol.GET_CAPABILITIES -> BadgerProtocol.capabilities(true, true).also { it[7] = 2 } + BadgerProtocol.status(statuses.OK)
-                BadgerProtocol.GET_PROFILE, BadgerProtocol.PUT_PROFILE -> error("Private exchange must stop")
-                else -> card.process(command)
-            }
-        }).exchange()
-        assertThat(result).isEqualTo(HceExchangeResult.PublicLink(url))
-    }
-
-    @Test
-    fun putLossRetainsGetAndRetrySendsExactlyTheSameBody() {
-        val commands = mutableListOf<List<Byte>>()
-        var pending: HcePrefs.Outgoing? = null
-        val first = card()
-        val result = reader({ command ->
-            val reply = first.process(command)
-            if (command[1].unsigned() == BadgerProtocol.PUT_PROFILE) {
-                commands.add(command.toList())
-                throw TagLostException()
-            }
-            reply
-        }, remember = { pending = it; true }).exchange()
+    fun lostPutAcknowledgementKeepsTheReceivedProfile() {
+        val card = card(receiver = { _, _ -> throw TagLostException() })
+        val result = reader(card::process).exchange()
         assertThat(result).isEqualTo(HceExchangeResult.ReceivedOnly(bob, HceExchangeResult.Failure.DELIVERY_UNKNOWN))
-        val second = card(accepting = false)
-        val retry = reader({ command ->
-            check(command[1].unsigned() != BadgerProtocol.GET_PROFILE)
-            if (command[1].unsigned() == BadgerProtocol.PUT_PROFILE) commands.add(command.toList())
-            second.process(command)
-        }, local = alice.copy(name = "Edited"), pending = checkNotNull(pending), retry = true,
-            forget = { pending = null; true }, stage = { _, _, _ -> error("Retry must not reopen the inbox") }).exchange()
-        assertThat(retry).isEqualTo(HceExchangeResult.SentOnly)
-        assertThat(commands.size).isEqualTo(2)
-        assertThat(commands[1]).isEqualTo(commands[0])
-        assertThat(pending).isNull()
+    }
+
+    @Test
+    fun rejectsDevelopmentCommandsAndRequiresReadinessBeforeGet() {
+        val card = card(profile = null)
+        card.process(BadgerProtocol.selectAid(BadgerProtocol.AID))
+        val caps = response(card.process(BadgerProtocol.query(BadgerProtocol.GET_CAPABILITIES))).data
+        assertThat(BadgerProtocol.parseCapabilities(caps)?.readable).isFalse()
+        assertThat(BadgerProtocol.parseCapabilities(caps)?.canReceive).isTrue()
+        assertThat(BadgerProtocol.parseCapabilities(caps)?.endpointId).isEqualTo(endpoint)
+        assertThat(response(card.process(byteArrayOf(0x80.toByte(), 0xCB.toByte(), 0, 0, 0))).status)
+            .isEqualTo(statuses.WRONG_PARAMETERS)
+        assertThat(response(card.process(BadgerProtocol.query(BadgerProtocol.GET_PROFILE))).status).isEqualTo(statuses.CONDITIONS)
     }
 
     @Test
     fun profileIsStagedBeforePutAndStorageFailurePreventsSend() {
         val card = card(receiver = { _, _ -> error("PUT must not run without staging GET") })
         var staged: BadgerExchangePayload? = null
-        val result = reader(card::process, stage = { profile, peerId, _ ->
+        val result = reader(card::process, stage = { profile, peerId ->
             assertThat(peerId).isEqualTo(endpoint)
             staged = profile
             false
@@ -140,45 +108,13 @@ class BadgerNfcProtocolTest {
     }
 
     @Test
-    fun anotherDeviceCannotReceiveAReplayedPutOrStageAPhantomCard() {
-        val pending = HcePrefs.Outgoing(UUID.randomUUID(), encode(alice), endpoint)
-        val other = card(endpointId = UUID.randomUUID(), receiver = { _, _ ->
-            error("PUT must never be replayed to another endpoint")
-        })
-        assertThat(reader(other::process, pending = pending, retry = true,
-            stage = { _, _, _ -> error("Wrong endpoint must be rejected before GET") }).exchange())
-            .isEqualTo(HceExchangeResult.Failed(HceExchangeResult.Failure.DIFFERENT_PEER))
-    }
-
-    @Test
-    fun readBinaryUsesPeerMleAndStartsAfterTheLengthHeader() {
-        val file = ndefFile("https://example.com/${"abcd".repeat(70)}")
-        val card = card(ndef = file)
-        var selectedNdef = false
-        val offsets = mutableListOf<Int>()
-        val bytes = Type4Ndef.readMessage { command ->
-            val reply = card.process(command)
-            if (command.contentEquals(Type4Ndef.selectFile(Type4Ndef.NDEF_FILE_ID))) selectedNdef = true
-            if (command[1].unsigned() == Type4Ndef.READ_BINARY && !selectedNdef && BadgerProtocol.u16(command, 2) == 0) {
-                reply[4] = 15
-            } else if (command[1].unsigned() == Type4Ndef.READ_BINARY && selectedNdef) {
-                offsets += BadgerProtocol.u16(command, 2)
-                assertThat(command[4].unsigned()).isAtMost(15)
-            }
-            reply
-        }
-        assertThat(bytes).isEqualTo(file.copyOfRange(2, file.size))
-        assertThat(offsets.take(3)).containsExactly(0, 2, 17).inOrder()
-    }
-
-    @Test
     fun advertisedMleMatchesResponseAndInvalidApdusReturnSpecificStatuses() {
         val card = card(ndef = ndefFile("https://example.com/${"a".repeat(200)}"))
         card.process(BadgerProtocol.selectAid(Type4Ndef.AID))
-        card.process(Type4Ndef.selectFile(Type4Ndef.CC_FILE_ID))
-        val cc = response(card.process(Type4Ndef.readBinary(0, 15))).data
-        card.process(Type4Ndef.selectFile(Type4Ndef.NDEF_FILE_ID))
-        val read = response(card.process(Type4Ndef.readBinary(0, 80)))
+        card.process(selectType4File(Type4Ndef.CC_FILE_ID))
+        val cc = response(card.process(readBinary(0, 15))).data
+        card.process(selectType4File(Type4Ndef.NDEF_FILE_ID))
+        val read = response(card.process(readBinary(0, 80)))
         assertThat(read.data.size).isEqualTo(BadgerProtocol.u16(cc, 3))
         card.process(BadgerProtocol.selectAid(BadgerProtocol.AID))
         assertThat(response(card.process(byteArrayOf(0, 0xCB.toByte(), 0, 0, 0))).status).isEqualTo(statuses.CLA_NOT_SUPPORTED)
@@ -202,19 +138,15 @@ class BadgerNfcProtocolTest {
         profile: BadgerExchangePayload? = bob,
         accepting: Boolean = true,
         ndef: ByteArray? = null,
-        receiver: (UUID?, ByteArray) -> Int = { _, _ -> statuses.OK },
+        receiver: (UUID, ByteArray) -> Int = { _, _ -> statuses.OK },
         endpointId: UUID = endpoint,
-    ) = BadgerCardSession({ true }, { accepting }, { profile?.let(::encode) }, { ndef }, receiver, endpointId)
+    ) = BadgerCardSession({ true }, { accepting }, { profile?.let(::encode) }, { ndef?.let { Type4Ndef.ReadableFile(it) } }, receiver, endpointId)
 
     private fun reader(
         transceive: (ByteArray) -> ByteArray,
-        local: BadgerExchangePayload? = alice,
-        pending: HcePrefs.Outgoing? = null,
-        retry: Boolean = false,
-        remember: (HcePrefs.Outgoing) -> Boolean = { true },
-        forget: (UUID) -> Boolean = { true },
-        stage: (BadgerExchangePayload, UUID?, String) -> Boolean = { _, _, _ -> true },
-    ) = BadgerReaderSession(transceive, 261, local, pending, retry, remember, forget, stage)
+        canReturn: () -> Boolean = { true },
+        stage: (BadgerExchangePayload, UUID) -> Boolean = { _, _ -> true },
+    ) = BadgerReaderSession(transceive, 261, alice, stage, canReturn)
 
     private fun encode(profile: BadgerExchangePayload) = checkNotNull(BadgerExchangePayload.serialize(profile))
     private fun response(bytes: ByteArray) = checkNotNull(BadgerProtocol.response(bytes))
