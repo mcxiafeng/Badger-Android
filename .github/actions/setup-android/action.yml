@@ -1,5 +1,5 @@
 name: Set up Android build
-description: Use the runner SDK and the project's JDK 21 toolchain
+description: Provision a local Android SDK with the components this project requires
 runs:
   using: composite
   steps:
@@ -10,13 +10,31 @@ runs:
     - uses: gradle/actions/setup-gradle@v4
     - name: Install required SDK components
       shell: bash
+      env:
+        CMDLINE_TOOLS_VERSION: '17093898'
+        BUILD_TOOLS_VERSION: '36.0.0'
+        PLATFORM_VERSION: 'android-37.0'
+        SDK_CHANNEL: '3'
       run: |
         set -euo pipefail
-        SDKMANAGER="${ANDROID_HOME:?Android SDK missing}/cmdline-tools/latest/bin/sdkmanager"
-        test -x "$SDKMANAGER"
-        python3 - "$SDKMANAGER" <<'PY'
-        import subprocess
-        import sys
-        subprocess.run([sys.argv[1], '--licenses'], input='y\n' * 200, text=True, check=True)
-        PY
-        "$SDKMANAGER" --install 'platforms;android-37' 'build-tools;36.0.0' --channel=3
+        if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+          SDK_ROOT="$ANDROID_HOME"
+        elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+          SDK_ROOT="$ANDROID_SDK_ROOT"
+        else
+          SDK_ROOT="$RUNNER_TEMP/android-sdk"
+          TOOLS_ZIP="$RUNNER_TEMP/commandlinetools.zip"
+          curl --fail --silent --show-error --location \
+            "https://dl.google.com/android/repository/commandlinetools-linux-${CMDLINE_TOOLS_VERSION}_latest.zip" \
+            --output "$TOOLS_ZIP"
+          rm -rf "$SDK_ROOT/cmdline-tools"
+          mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+          unzip -q "$TOOLS_ZIP" -d "$SDK_ROOT/cmdline-tools/latest.tmp"
+          mv "$SDK_ROOT/cmdline-tools/latest.tmp/cmdline-tools/"* "$SDK_ROOT/cmdline-tools/latest/"
+          rm -rf "$SDK_ROOT/cmdline-tools/latest.tmp" "$TOOLS_ZIP"
+        fi
+        echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+        echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+        SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$SDKMANAGER" --licenses > /dev/null
+        "$SDKMANAGER" --install "platforms;$PLATFORM_VERSION" "build-tools;$BUILD_TOOLS_VERSION" --channel="$SDK_CHANNEL"
