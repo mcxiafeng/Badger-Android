@@ -13,7 +13,7 @@ runs:
       env:
         CMDLINE_TOOLS_VERSION: '17093898'
         BUILD_TOOLS_VERSION: '36.0.0'
-        PLATFORM_VERSION: 'android-canary-20261104'
+        PLATFORM_VERSION: 'android-37.0'
         SDK_CHANNEL: '3'
       run: |
         set -euo pipefail
