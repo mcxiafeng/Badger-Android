@@ -1,5 +1,5 @@
 name: Set up Android build
-description: Provision a local Android SDK with the components this project requires
+description: Provision the Android SDK components this project requires via the Android CLI
 runs:
   using: composite
   steps:
@@ -11,30 +11,23 @@ runs:
     - name: Install required SDK components
       shell: bash
       env:
-        CMDLINE_TOOLS_VERSION: '17093898'
-        BUILD_TOOLS_VERSION: '36.0.0'
-        PLATFORM_VERSION: 'android-37.0'
-        SDK_CHANNEL: '3'
+        # 23.0 起 sdkmanager 是废弃包装且旧 --install 语法不兼容，直接使用 android CLI
+        CMDLINE_TOOLS_VERSION: '16111833'
+        PLATFORM_PACKAGE: 'platforms/android-37.0'
+        BUILD_TOOLS_PACKAGE: 'build-tools/36.0.0'
       run: |
         set -euo pipefail
-        if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-          SDK_ROOT="$ANDROID_HOME"
-        elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-          SDK_ROOT="$ANDROID_SDK_ROOT"
-        else
-          SDK_ROOT="$RUNNER_TEMP/android-sdk"
-          TOOLS_ZIP="$RUNNER_TEMP/commandlinetools.zip"
-          curl --fail --silent --show-error --location \
-            "https://dl.google.com/android/repository/commandlinetools-linux-${CMDLINE_TOOLS_VERSION}_latest.zip" \
-            --output "$TOOLS_ZIP"
-          rm -rf "$SDK_ROOT/cmdline-tools"
-          mkdir -p "$SDK_ROOT/cmdline-tools/latest"
-          unzip -q "$TOOLS_ZIP" -d "$SDK_ROOT/cmdline-tools/latest.tmp"
-          mv "$SDK_ROOT/cmdline-tools/latest.tmp/cmdline-tools/"* "$SDK_ROOT/cmdline-tools/latest/"
-          rm -rf "$SDK_ROOT/cmdline-tools/latest.tmp" "$TOOLS_ZIP"
-        fi
+        SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+        mkdir -p "$SDK_ROOT"
+        TOOLS_ZIP="$RUNNER_TEMP/commandlinetools.zip"
+        curl --fail --silent --show-error --location \
+          "https://dl.google.com/android/repository/commandlinetools-linux-${CMDLINE_TOOLS_VERSION}_latest.zip" \
+          --output "$TOOLS_ZIP"
+        TOOLS_DIR="$RUNNER_TEMP/android-cli"
+        rm -rf "$TOOLS_DIR"
+        mkdir -p "$TOOLS_DIR"
+        unzip -q "$TOOLS_ZIP" -d "$TOOLS_DIR"
+        rm -f "$TOOLS_ZIP"
+        "$TOOLS_DIR/cmdline-tools/bin/android" --sdk="$SDK_ROOT" sdk install \
+          "$PLATFORM_PACKAGE" "$BUILD_TOOLS_PACKAGE"
         echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-        echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-        SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-        yes | "$SDKMANAGER" --licenses > /dev/null
-        "$SDKMANAGER" --install "platforms;$PLATFORM_VERSION" "build-tools;$BUILD_TOOLS_VERSION" --channel="$SDK_CHANNEL"
