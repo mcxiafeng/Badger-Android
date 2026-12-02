@@ -16,17 +16,23 @@ internal class BadgerReaderSession(
     fun exchange(): HceExchangeResult = try {
         exchangeProfile()
     } catch (e: IOException) {
-        Log.d(TAG, "NFC 通信中断", e)
+        Log.d(TAG, "NFC 通信中断，异常类型=${e.javaClass.simpleName}")
         HceExchangeResult.Failed(Failure.COMMUNICATION)
     } catch (e: SecurityException) {
-        Log.d(TAG, "NFC 标签已失效", e)
+        Log.d(TAG, "NFC 标签已失效，异常类型=${e.javaClass.simpleName}")
         HceExchangeResult.Failed(Failure.COMMUNICATION)
     }
 
     private fun exchangeProfile(): HceExchangeResult {
         val selected = send(BadgerProtocol.selectAid(BadgerProtocol.AID))
-        if (selected?.status == BadgerProtocol.NOT_FOUND) return HceExchangeResult.Unsupported
-        if (selected?.status != BadgerProtocol.OK) return HceExchangeResult.Failed(Failure.PROTOCOL)
+        if (selected == null || selected.data.size > BadgerProtocol.MAX_SHORT_RESPONSE) {
+            return HceExchangeResult.Failed(Failure.PROTOCOL)
+        }
+        if (selected.status in UNSUPPORTED_SELECT) {
+            Log.d(TAG, "标签不支持 Badger 应用，转入普通标签预览")
+            return HceExchangeResult.Unsupported
+        }
+        if (selected.status != BadgerProtocol.OK) return HceExchangeResult.Failed(Failure.PROTOCOL)
 
         val capabilities = send(BadgerProtocol.query(BadgerProtocol.GET_CAPABILITIES))
             ?.takeIf { it.status == BadgerProtocol.OK }?.data?.let(BadgerProtocol::parseCapabilities)
@@ -49,10 +55,10 @@ internal class BadgerReaderSession(
         val response = try {
             send(BadgerProtocol.put(body, UUID.randomUUID()))
         } catch (e: IOException) {
-            Log.d(TAG, "回传未收到回执", e)
+            Log.d(TAG, "回传未收到回执，异常类型=${e.javaClass.simpleName}")
             null
         } catch (e: SecurityException) {
-            Log.d(TAG, "回传时标签已失效", e)
+            Log.d(TAG, "回传时标签已失效，异常类型=${e.javaClass.simpleName}")
             null
         }
         return when {
@@ -71,5 +77,10 @@ internal class BadgerReaderSession(
         }
     }
 
-    private companion object { const val TAG = "BadgerReaderSessionTester" }
+    private companion object {
+        const val TAG = "BadgerReaderSessionTester"
+        const val FUNCTION_NOT_SUPPORTED = 0x6A81
+        val UNSUPPORTED_SELECT = setOf(BadgerProtocol.NOT_FOUND, FUNCTION_NOT_SUPPORTED,
+            BadgerProtocol.INS_NOT_SUPPORTED, BadgerProtocol.CLA_NOT_SUPPORTED)
+    }
 }

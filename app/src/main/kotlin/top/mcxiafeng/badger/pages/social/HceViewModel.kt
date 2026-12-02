@@ -60,7 +60,7 @@ class HceViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(HceUiState())
     val uiState: StateFlow<HceUiState> = _uiState.asStateFlow()
     private var readJob: Job? = null
-    private var generation = 0L
+    private var activeRead: HomeNfcReception.PrivateRead? = null
 
     init {
         refreshHardware()
@@ -91,6 +91,7 @@ class HceViewModel @Inject constructor(
 
     fun setAccepting(accepting: Boolean) {
         if (HcePrefs.setAccepting(appContext, scope, accepting)) {
+            if (!accepting && activeRead != null) cancelReceive()
             _uiState.value = _uiState.value.copy(accepting = accepting)
         } else setMessage("无法更新名片接收设置")
     }
@@ -103,21 +104,26 @@ class HceViewModel @Inject constructor(
         tag: Tag, window: HomeNfcReception.Window, url: String?, name: String?, bio: String?,
         isReplyCurrent: () -> Boolean,
     ): Boolean {
-        fun sessionCurrent() = isCurrent() && HomeNfcReception.current(scope.key) === window &&
-            HcePrefs.isAccepting(appContext, scope)
+        fun acceptingNow() = isCurrent() && HcePrefs.isAccepting(appContext, scope)
         fun canReturn() = isReplyCurrent() && HcePrefs.isEnabled(appContext, scope)
-        if (readJob != null || !sessionCurrent()) return false
+        if (readJob != null || window.accountKey != scope.key || !acceptingNow()) return false
         val local = shareProfile(url, name, bio).takeIf { canReturn() && (it.name.isNotBlank() || it.url != null) }
-        val token = ++generation
+        val read = HomeNfcReception.beginPrivateRead(window) ?: return false
+        fun sessionCurrent() = HomeNfcReception.isCurrent(read) && acceptingNow()
+        activeRead = read
         _uiState.value = _uiState.value.copy(exchangePhase = ExchangePhase.Exchanging, message = null, retrySuggested = false)
-        Log.d(TAG, "从系统标签分发读取 Badger 名片")
+        Log.d(TAG, "开始探测 Badger 名片")
         readJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var result: HceExchangeResult? = null
             try {
-                val result = HceReader.receiveShare(appContext, scope, tag, local, window, ::sessionCurrent, ::canReturn)
-                if (generation == token && sessionCurrent()) showResult(result)
+                result = HceReader.receiveShare(appContext, scope, tag, local, window, ::sessionCurrent, ::canReturn)
             } finally {
-                if (generation == token) {
+                val currentResult = result?.takeIf { sessionCurrent() }
+                HomeNfcReception.finishPrivateRead(read, unsupported = currentResult == HceExchangeResult.Unsupported)
+                if (activeRead === read) {
+                    activeRead = null
                     readJob = null
+                    currentResult?.let(::showResult)
                     val state = _uiState.value
                     if (state.receiving) _uiState.value = state.copy(exchangePhase = ExchangePhase.Idle)
                 }
@@ -128,7 +134,8 @@ class HceViewModel @Inject constructor(
     }
 
     fun cancelReceive() {
-        ++generation
+        activeRead?.let { HomeNfcReception.finishPrivateRead(it) }
+        activeRead = null
         readJob?.cancel()
         readJob = null
         val state = _uiState.value
@@ -140,10 +147,10 @@ class HceViewModel @Inject constructor(
         val message = when (result) {
             is HceExchangeResult.Complete -> "已收到对方名片，对方也已收到你的名片"
             is HceExchangeResult.ReceivedOnly -> result.issue?.let { "已收到名片。${failureMessage(it)}" } ?: "已收到名片"
-            HceExchangeResult.Unsupported -> "没有读到可用名片，可请对方出示二维码"
+            HceExchangeResult.Unsupported -> return
             is HceExchangeResult.Failed -> failureMessage(result.reason)
         }
-        val retrySuggested = result is HceExchangeResult.Failed || result == HceExchangeResult.Unsupported ||
+        val retrySuggested = result is HceExchangeResult.Failed ||
             (result is HceExchangeResult.ReceivedOnly && result.issue != null)
         setMessage(message, retrySuggested, completed = !retrySuggested)
         Log.d(TAG, "交换反馈：完成=${!retrySuggested}")
@@ -161,10 +168,12 @@ class HceViewModel @Inject constructor(
     private suspend fun refreshInbox() {
         val pending = withContext(Dispatchers.IO) { HcePrefs.pending(appContext, scope) }
         if (!isCurrent()) return
+        val accepting = HcePrefs.isAccepting(appContext, scope)
+        if (!accepting && activeRead != null) cancelReceive()
         _uiState.value = _uiState.value.copy(
             contact = pending?.let { HceIncomingContact(it.id, it.profile.name, it.profile.bio, it.profile.url) },
             enabled = HcePrefs.isEnabled(appContext, scope),
-            accepting = HcePrefs.isAccepting(appContext, scope),
+            accepting = accepting,
         )
     }
 

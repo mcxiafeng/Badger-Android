@@ -1,21 +1,15 @@
 package top.mcxiafeng.badger.nfc.hce
 
-import android.content.Intent
-import android.nfc.NdefMessage
 import android.nfc.NdefRecord
-import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import android.nfc.tech.Ndef
 import android.util.Base64
 import android.util.Log
-import androidx.core.content.IntentCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.UUID
 
 internal object HomeNfcReception {
-    const val EXTRA_WINDOW = "top.mcxiafeng.badger.nfc.HOME_WINDOW"
     private const val TAG = "HomeNfcReceptionTester"
     private const val MAX_RECORDS = 24
     private const val MAX_MESSAGE_BYTES = 16 * 1024
@@ -27,12 +21,19 @@ internal object HomeNfcReception {
         val isActive: () -> Boolean,
         val onBadgerShare: (Tag, Window) -> Boolean,
         val outbound: () -> BadgerExchangePayload?,
-        val id: String = UUID.randomUUID().toString(),
     )
+    class PrivateRead(val window: Window)
     data class RecordPreview(val type: String, val value: String)
-    data class Preview(val window: Window, val records: List<RecordPreview>, val truncated: Boolean)
+    data class Preview(
+        val window: Window,
+        val records: List<RecordPreview> = emptyList(),
+        val truncated: Boolean = false,
+        val awaitingNdef: Boolean = false,
+        val message: String? = null,
+    )
 
     @Volatile private var active: Window? = null
+    @Volatile private var privateRead: PrivateRead? = null
     private val _preview = MutableStateFlow<Preview?>(null)
     val preview = _preview.asStateFlow()
 
@@ -43,15 +44,17 @@ internal object HomeNfcReception {
         onBadgerShare: (Tag, Window) -> Boolean = { _, _ -> false },
         outbound: () -> BadgerExchangePayload? = { null },
     ): Window = Window(accountKey, isActive, onBadgerShare, outbound).also {
-            active = it
-            _preview.value = null
-            Log.d(TAG, "首页待机接收已启动")
-        }
+        active = it
+        privateRead = null
+        _preview.value = null
+        Log.d(TAG, "首页待机接收已启动")
+    }
 
     @Synchronized
     fun close(window: Window) {
         if (active !== window) return
         active = null
+        privateRead = null
         _preview.value = null
         Log.d(TAG, "首页待机接收已停止")
     }
@@ -67,7 +70,10 @@ internal object HomeNfcReception {
 
     @Synchronized
     fun dismiss(preview: Preview) {
-        if (_preview.value === preview) _preview.value = null
+        if (_preview.value === preview) {
+            _preview.value = null
+            Log.d(TAG, "关闭普通标签预览")
+        }
     }
 
     fun current(accountKey: String): Window? = active?.takeIf { it.accountKey == accountKey && it.isActive() }
@@ -82,52 +88,68 @@ internal object HomeNfcReception {
         }
     }
 
-    fun acceptTagIntent(intent: Intent) {
-        if (intent.action !in TAG_ACTIONS) return
-        try {
-            val window = active?.takeIf { it.id == intent.getStringExtra(EXTRA_WINDOW) && it.isActive() }
-            if (window == null) {
-                Log.d(TAG, "忽略已失效的首页 NFC 分发")
-                return
-            }
-            val tag = IntentCompat.getParcelableExtra(intent, NfcAdapter.EXTRA_TAG, Tag::class.java)
-            val messages = IntentCompat.getParcelableArrayExtra(intent, NfcAdapter.EXTRA_NDEF_MESSAGES, NdefMessage::class.java)
-                ?.filterIsInstance<NdefMessage>().orEmpty().ifEmpty {
-                    listOfNotNull(tag?.let(Ndef::get)?.cachedNdefMessage)
+    @Synchronized
+    fun beginPrivateRead(window: Window): PrivateRead? {
+        if (!isCurrent(window) || privateRead != null || _preview.value != null) return null
+        return PrivateRead(window).also { privateRead = it }
+    }
+
+    fun isCurrent(read: PrivateRead): Boolean = privateRead === read && isCurrent(read.window)
+
+    @Synchronized
+    fun finishPrivateRead(read: PrivateRead, unsupported: Boolean = false) {
+        if (privateRead !== read) return
+        privateRead = null
+        if (unsupported && isCurrent(read.window)) awaitNdef(read.window)
+    }
+
+    /** Called on the main thread with the NDEF mode of the reader registration that discovered this tag. */
+    @Synchronized
+    fun acceptReaderTag(window: Window, tag: Tag, ndefPreview: Boolean) {
+        Log.d(TAG, "收到 ReaderCallback tech=${tag.techList.joinToString()} ndefPreview=$ndefPreview busy=${privateRead != null}")
+        if (!isCurrent(window) || privateRead != null) return
+        val shown = _preview.value
+        if (shown != null && !(shown.awaitingNdef && ndefPreview)) return
+        when {
+            ndefPreview -> {
+                val result = cachedPreview(window, tag)
+                if (isCurrent(window)) {
+                    _preview.value = result
+                    Log.d(TAG, "普通标签预览已完成，记录数=${result.records.size}")
                 }
-            val hasBadgerShare = Type4Ndef.isBadgerShare(messages)
-            val hasIsoDep = messages.isNotEmpty() && tag?.let(IsoDep::get) != null
-            Log.d(TAG, "收到系统 NFC 分发 action=${intent.action} tag=${tag != null} ndef=${messages.size} badger=$hasBadgerShare isoDep=$hasIsoDep")
-            if (messages.isEmpty()) return
-            if (tag != null && hasBadgerShare && hasIsoDep && isCurrent(window)) {
-                val started = window.onBadgerShare(tag, window)
-                Log.d(TAG, "Badger 私有读卡已启动=$started")
-                if (started) return
             }
-            publish(window, messages)
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "处理系统 NFC 分发失败", e)
+            IsoDep.get(tag) != null -> {
+                val started = window.onBadgerShare(tag, window)
+                Log.d(TAG, "已探测 ISO-DEP，私有读取已启动=$started")
+            }
+            else -> awaitNdef(window)
         }
     }
 
-    @Synchronized
-    private fun publish(window: Window, messages: List<NdefMessage>) {
-        if (!isCurrent(window) || _preview.value != null) return
+    private fun awaitNdef(window: Window) {
+        _preview.value = Preview(window, awaitingNdef = true, message = "请移开标签，再贴近手机查看内容")
+        Log.d(TAG, "等待标准 NDEF 标签回调")
+    }
+
+    private fun cachedPreview(window: Window, tag: Tag): Preview = try {
         val records = mutableListOf<RecordPreview>()
         var remaining = MAX_MESSAGE_BYTES
-        for (record in messages.asSequence().flatMap { it.records.asSequence() }) {
+        var truncated = false
+        for (record in Ndef.get(tag)?.cachedNdefMessage?.records.orEmpty()) {
+            if (record.tnf == NdefRecord.TNF_EMPTY) continue
             val size = record.payload.size + record.type.size + record.id.size
             if (records.size == MAX_RECORDS || size > remaining) {
-                _preview.value = Preview(window, records, truncated = true)
-                return
+                truncated = true
+                break
             }
             remaining -= size
             records += previewRecord(record)
         }
-        if (records.isNotEmpty()) {
-            _preview.value = Preview(window, records, truncated = false)
-            Log.d(TAG, "显示 NFC 标签内容，记录数=${records.size}")
-        }
+        val message = if (records.isEmpty() && !truncated) "标签中没有可预览的内容" else null
+        Preview(window, records, truncated, message = message)
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "普通标签预览读取失败，异常类型=${e.javaClass.simpleName}")
+        Preview(window, message = "无法读取标签内容，请重新贴近")
     }
 
     private fun previewRecord(record: NdefRecord): RecordPreview {
@@ -144,8 +166,4 @@ internal object HomeNfcReception {
         val type = record.type.decodeToString().filterNot(Char::isISOControl).ifBlank { "未知类型" }
         return RecordPreview(type, Base64.encodeToString(record.payload, Base64.NO_WRAP))
     }
-
-    private val TAG_ACTIONS = setOf(
-        NfcAdapter.ACTION_NDEF_DISCOVERED, NfcAdapter.ACTION_TECH_DISCOVERED, NfcAdapter.ACTION_TAG_DISCOVERED,
-    )
 }

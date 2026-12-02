@@ -36,7 +36,7 @@ internal object NfcReaderMode {
         val adapter = NfcAdapter.getDefaultAdapter(activity)?.takeIf { it.isEnabled } ?: return false
         val lease = Lease(WeakReference(activity), ++nextToken)
         return try {
-            stopHomeNfcStandby()
+            HomeNfcRadio.stopHome()
             current = lease
             _status.value = Status(occupied = true, revision = lease.token)
             adapter.enableReaderMode(activity, { tag ->

@@ -1,9 +1,7 @@
 package top.mcxiafeng.badger.nfc.hce
 
-import android.content.Intent
 import android.nfc.NdefMessage
 import android.nfc.NdefRecord
-import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.os.Bundle
 import java.util.UUID
@@ -23,13 +21,13 @@ class HomeNfcReceptionTest {
         val old = HomeNfcReception.open("previous-account")
         val current = HomeNfcReception.open("current-account")
         try {
-            HomeNfcReception.acceptTagIntent(tagIntent(old.id))
+            HomeNfcReception.acceptReaderTag(old, ndefTag(), ndefPreview = true)
             assertThat(HomeNfcReception.preview.value).isNull()
             assertThat(HomeNfcReception.current(old.accountKey)).isNull()
             HomeNfcReception.close(old)
             assertThat(HomeNfcReception.current(current.accountKey)).isSameInstanceAs(current)
 
-            HomeNfcReception.acceptTagIntent(tagIntent(current.id))
+            HomeNfcReception.acceptReaderTag(current, ndefTag(), ndefPreview = true)
             val preview = checkNotNull(HomeNfcReception.preview.value)
             assertThat(preview.records).containsExactly(
                 HomeNfcReception.RecordPreview("链接", "https://example.com"),
@@ -41,7 +39,7 @@ class HomeNfcReceptionTest {
         } finally {
             HomeNfcReception.close(current)
         }
-        HomeNfcReception.acceptTagIntent(tagIntent(current.id))
+        HomeNfcReception.acceptReaderTag(current, ndefTag(), ndefPreview = true)
         assertThat(HomeNfcReception.preview.value).isNull()
         assertThat(HomeNfcReception.whileCurrent<String>(current) { error("关闭窗口后不得提交数据") }).isNull()
     }
@@ -119,55 +117,72 @@ class HomeNfcReceptionTest {
     }
 
     @Test
-    fun onlyBadgerAnnouncementWithIsoDepStartsPrivateExchange() {
-        val tag = isoDepTag()
+    fun isoDepWithoutNdefStartsPrivateReadAndUnsupportedTagFallsBackOnce() {
+        val tag = mockTag(ISO_DEP_TECH)
         val shares = mutableListOf<Tag>()
-        val window = HomeNfcReception.open("share-receiver", onBadgerShare = { received, _ ->
+        var read: HomeNfcReception.PrivateRead? = null
+        val window = HomeNfcReception.open("share-receiver", onBadgerShare = { received, source ->
             shares += received
-            true
+            read = HomeNfcReception.beginPrivateRead(source)
+            read != null
         })
         try {
-            HomeNfcReception.acceptTagIntent(tagIntent(window.id).putExtra(NfcAdapter.EXTRA_TAG, tag))
-            assertThat(shares).isEmpty()
-            HomeNfcReception.dismiss(checkNotNull(HomeNfcReception.preview.value))
-
-            val publication = Type4Ndef.shareFile("https://example.com/card")
-            val message = NdefMessage(publication.copyOfRange(Type4Ndef.NLEN_BYTES, publication.size))
-            val intent = Intent(NfcAdapter.ACTION_TECH_DISCOVERED)
-                .putExtra(HomeNfcReception.EXTRA_WINDOW, window.id)
-                .putExtra(NfcAdapter.EXTRA_NDEF_MESSAGES, arrayOf(message))
-            HomeNfcReception.acceptTagIntent(intent)
-            assertThat(shares).isEmpty()
-            HomeNfcReception.dismiss(checkNotNull(HomeNfcReception.preview.value))
-
-            HomeNfcReception.acceptTagIntent(intent.putExtra(NfcAdapter.EXTRA_TAG, tag))
+            repeat(2) { HomeNfcReception.acceptReaderTag(window, tag, ndefPreview = false) }
             assertThat(shares).containsExactly(tag)
             assertThat(HomeNfcReception.preview.value).isNull()
+            HomeNfcReception.finishPrivateRead(checkNotNull(read), unsupported = true)
+            assertThat(HomeNfcReception.preview.value?.awaitingNdef).isTrue()
+            HomeNfcReception.acceptReaderTag(window, tag, ndefPreview = false)
+            assertThat(shares).containsExactly(tag)
+            HomeNfcReception.acceptReaderTag(window, ndefTag(), ndefPreview = true)
+            val shown = checkNotNull(HomeNfcReception.preview.value)
+            assertThat(shown.awaitingNdef).isFalse()
+            assertThat(shown.records).hasSize(3)
+            HomeNfcReception.acceptReaderTag(window, tag, ndefPreview = true)
+            assertThat(HomeNfcReception.preview.value).isSameInstanceAs(shown)
         } finally {
             HomeNfcReception.close(window)
         }
     }
 
-    private fun isoDepTag(): Tag = ReflectionHelpers.callStaticMethod(
+    @Test
+    fun nonIsoDepTagEntersPreviewAndEmptyNdefHasFeedback() {
+        val window = HomeNfcReception.open("ordinary", onBadgerShare = { _, _ -> error("unexpected private read") })
+        try {
+            val plain = mockTag(NFC_A_TECH)
+            HomeNfcReception.acceptReaderTag(window, plain, ndefPreview = false)
+            assertThat(HomeNfcReception.preview.value?.awaitingNdef).isTrue()
+            HomeNfcReception.acceptReaderTag(window, plain, ndefPreview = true)
+            val empty = checkNotNull(HomeNfcReception.preview.value)
+            assertThat(empty.awaitingNdef).isFalse()
+            assertThat(empty.message).isNotEmpty()
+        } finally {
+            HomeNfcReception.close(window)
+        }
+    }
+
+    private fun mockTag(tech: Int, extras: Bundle = Bundle()): Tag = ReflectionHelpers.callStaticMethod(
         Tag::class.java, "createMockTag",
         ClassParameter.from(ByteArray::class.java, byteArrayOf()),
-        ClassParameter.from(IntArray::class.java, intArrayOf(ISO_DEP_TECH)),
-        ClassParameter.from(Array<Bundle>::class.java, arrayOf(Bundle())),
+        ClassParameter.from(IntArray::class.java, intArrayOf(tech)),
+        ClassParameter.from(Array<Bundle>::class.java, arrayOf(extras)),
     )
 
     private companion object {
+        const val NFC_A_TECH = 1
         const val ISO_DEP_TECH = 3
+        const val NDEF_TECH = 6
     }
 
     private fun status(response: ByteArray) = checkNotNull(BadgerProtocol.response(response)).status
 
-    private fun tagIntent(windowId: String) = Intent(NfcAdapter.ACTION_NDEF_DISCOVERED)
-        .putExtra(HomeNfcReception.EXTRA_WINDOW, windowId)
-        .putExtra(NfcAdapter.EXTRA_NDEF_MESSAGES, arrayOf(NdefMessage(arrayOf(
+    private fun ndefTag(): Tag = mockTag(NDEF_TECH, Bundle().apply {
+        putParcelable("ndefmsg", NdefMessage(arrayOf(
             NdefRecord.createUri("https://example.com"),
             NdefRecord.createTextRecord("zh", "活动名片"),
             NdefRecord.createMime("application/vnd.example", byteArrayOf(1, 2)),
-        ))))
+        )))
+    })
 }
 
 internal fun readType4(transceive: (ByteArray) -> ByteArray): ByteArray {

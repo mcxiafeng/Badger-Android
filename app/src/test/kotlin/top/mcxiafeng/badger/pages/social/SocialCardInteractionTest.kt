@@ -132,7 +132,7 @@ class SocialCardInteractionTest {
     }
 
     @Test
-    fun exchangeFailureReturnsToCardAndAnotherTapPublishesAgain() {
+    fun exchangeFailureReturnsToCardAndAnotherTapStartsPreparing() {
         var state by mutableStateOf(HceViewModel.HceUiState(supported = true, nfcOn = true))
         var back = {}
         composeRule.setContent {
@@ -146,7 +146,7 @@ class SocialCardInteractionTest {
         val cover = composeRule.onNodeWithTag("social_business_card")
         val original = cover.fetchSemanticsNode().boundsInRoot
         cover.performClick()
-        composeRule.onNodeWithText("先分开，再贴近").assertIsDisplayed()
+        composeRule.onNodeWithText("正在准备发送").assertIsDisplayed()
         assertThat(composeRule.onNodeWithTag("nfc_send_face").fetchSemanticsNode().boundsInRoot).isEqualTo(original)
         composeRule.runOnIdle { back() }
         composeRule.runOnIdle { state = state.copy(message = "回传送达未确认", retrySuggested = true) }
@@ -248,24 +248,68 @@ class SocialCardInteractionTest {
     }
 
     @Test
-    fun oneTapOffersBothStandardLinkAndBadgerShare() {
-        var back = {}
+    fun tappingCardStaysPreparingUntilConfiguredAndCanReturnToReceive() {
         composeRule.setContent {
-            val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
-            back = { dispatcher.onBackPressed() }
             MiuixTheme {
                 SocialScreen(uiState = shareableCard(),
-                    hceState = HceViewModel.HceUiState(supported = true, nfcOn = true, enabled = false),
-                )
+                    hceState = HceViewModel.HceUiState(supported = true, nfcOn = true, enabled = false))
             }
         }
         val card = composeRule.onNodeWithTag("social_business_card")
         card.performClick()
-        composeRule.onNodeWithText("先分开，再贴近").assertIsDisplayed()
-        composeRule.onNodeWithText("对方可在 Badger 首页交换，或用系统 NFC 读取链接").assertIsDisplayed()
+        composeRule.onNodeWithText("正在准备发送").assertIsDisplayed()
+        composeRule.onNodeWithText("等待对方贴近").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("出示二维码").assertIsDisplayed()
-        composeRule.runOnIdle { back() }
+        composeRule.onNodeWithText("返回接收").performClick()
         card.assertIsDisplayed()
+        card.performClick()
+        composeRule.onNodeWithText("正在准备发送").assertIsDisplayed()
+        swipePage(left = true)
+        swipePage(left = false)
+        card.assertIsDisplayed()
+        composeRule.onNodeWithTag("nfc_send_face").assertDoesNotExist()
+    }
+
+    @Test
+    fun waitingExplainsHowToReceiveWithAndWithoutALinkAndOffersReturn() {
+        var hasLink by mutableStateOf(true)
+        var returns = 0
+        composeRule.setContent {
+            MiuixTheme {
+                HceSendFace(HomeNfcSend.Phase.Waiting, hasLink, nfcOn = true, accepting = true,
+                    onEnableNfc = {}, onRetry = {}, onBack = { returns++ })
+            }
+        }
+        composeRule.onNodeWithText("等待对方贴近").assertIsDisplayed()
+        composeRule.onNodeWithText("停在 Badger 首页", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("系统 NFC 读取链接", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("让一台返回接收", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("返回接收").performClick()
+        composeRule.runOnIdle { hasLink = false }
+        composeRule.onNodeWithText("打开 Badger 并停在首页", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("系统 NFC 读取链接", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("返回接收").performClick()
+        composeRule.runOnIdle { assertThat(returns).isEqualTo(2) }
+    }
+
+    @Test
+    fun failedSendOffersRetryAndReturnEvenWhenReceivingIsDisabled() {
+        var retries = 0
+        var returns = 0
+        composeRule.setContent {
+            MiuixTheme {
+                HceSendFace(HomeNfcSend.Phase.Failed, hasLink = false, nfcOn = true, accepting = false,
+                    onEnableNfc = {}, onRetry = { retries++ }, onBack = { returns++ })
+            }
+        }
+        composeRule.onNodeWithText("无法启动 NFC 发送").assertIsDisplayed()
+        composeRule.onNodeWithText("等待对方贴近").assertDoesNotExist()
+        composeRule.onNodeWithText("重试发送").performClick()
+        composeRule.onNodeWithText("返回首页").performClick()
+        composeRule.runOnIdle {
+            assertThat(retries).isEqualTo(1)
+            assertThat(returns).isEqualTo(1)
+        }
     }
 
     @Test
@@ -278,7 +322,7 @@ class SocialCardInteractionTest {
             }
         }
         composeRule.onNodeWithTag("social_business_card").performClick()
-        composeRule.onNodeWithText("请对方打开 Badger 首页接收名片").assertIsDisplayed()
+        composeRule.onNodeWithText("正在准备发送").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("出示二维码").performClick()
         composeRule.onNodeWithTag("qr_share_platform_pager").assertIsDisplayed()
     }
@@ -341,7 +385,7 @@ class SocialCardInteractionTest {
         }
         assertCard("我的名字", "我的简介")
         composeRule.onNodeWithTag("social_business_card").performClick()
-        composeRule.onNodeWithText("请对方打开 Badger 首页接收名片").assertIsDisplayed()
+        composeRule.onNodeWithText("正在准备发送").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("添加平台").performClick()
         composeRule.runOnIdle {
             assertThat(additions).isEqualTo(1)

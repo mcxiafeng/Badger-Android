@@ -64,6 +64,18 @@ class BadgerNfcProtocolTest {
     }
 
     @Test
+    fun onlyAnUnsupportedPrivateSelectFallsBackToNdef() {
+        val rejected = BadgerProtocol.status(statuses.INS_NOT_SUPPORTED)
+        assertThat(reader({ rejected }).exchange()).isEqualTo(HceExchangeResult.Unsupported)
+        val protocolError = HceExchangeResult.Failed(HceExchangeResult.Failure.PROTOCOL)
+        assertThat(reader({ byteArrayOf(0) }).exchange()).isEqualTo(protocolError)
+        assertThat(reader({ BadgerProtocol.status(statuses.WRONG_LENGTH) }).exchange()).isEqualTo(protocolError)
+        val privateAid = BadgerProtocol.selectAid(BadgerProtocol.AID)
+        assertThat(reader({ if (it.contentEquals(privateAid)) BadgerProtocol.status(statuses.OK) else rejected }).exchange())
+            .isEqualTo(protocolError)
+    }
+
+    @Test
     fun replyPermissionCanBeRevokedBeforeThePut() {
         var allowReturn = true
         val card = card(receiver = { _, _ -> error("Revoked PUT must not reach card") })

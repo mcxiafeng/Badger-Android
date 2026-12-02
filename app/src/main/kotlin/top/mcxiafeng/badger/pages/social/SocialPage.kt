@@ -21,6 +21,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -220,9 +222,19 @@ internal fun SocialScreen(
     }?.first
     val platformUrl = centeredPlatform?.second?.jumpLink
     val ndefUrl = remember(platformUrl) { platformUrl?.takeIf { Type4Ndef.linkFile(it) != null } }
-    val shareAvailable = isActive && platformReady && !showQrExpanded && writeFace == null && !hceState.receiving
+    val standbyEnabled = isActive && writeFace == null && !showQrExpanded && !showCardMenu && !isCroppingCardBackground
+    val shareAvailable = standbyEnabled && canExchange && !hceState.receiving
     val nfcSend = rememberHomeNfcSend(shareAvailable, platformPagerState.currentPage, centeredPlatform?.first, ndefUrl, hceState.nfcOn)
-    val activeSend = nfcSend.request
+    val activeAttempt = nfcSend.attempt
+    val activeSend = activeAttempt?.request
+    val currentSend by rememberUpdatedState(nfcSend)
+    var readerModeFailure by remember(standbyEnabled, activeSend, hceState.nfcOn) { mutableStateOf(false) }
+    LaunchedEffect(readerModeFailure) {
+        if (readerModeFailure) {
+            delay(INCOMING_FEEDBACK_MS)
+            readerModeFailure = false
+        }
+    }
     val sendCard = {
         val name = uiState.profile?.name?.takeIf { it.isNotBlank() } ?: uiState.cardContentFor(centeredPlatform?.first).name
         nfcSend.open(platformPagerState.currentPage, centeredPlatform?.first,
@@ -259,7 +271,7 @@ internal fun SocialScreen(
         LifecycleResumeEffect(activity) {
             onHceResume()
             onPauseOrDispose {
-                nfcSend.close()
+                currentSend.close()
                 onHceCancelReceive()
             }
         }
@@ -345,9 +357,11 @@ internal fun SocialScreen(
                         onMenu = openCardMenu,
                         exchangeFace = when {
                             writeFace != null -> ({ writeFace(isActive && !showQrExpanded) })
-                            activeSend != null -> ({
-                                HceSendFace(activeSend.profile.url, hceState.nfcOn,
-                                    onEnableNfc = { NfcHelper.openNfcSettings(context) }, onBack = nfcSend::close)
+                            activeAttempt != null -> ({
+                                HceSendFace(activeAttempt.phase, hasLink = activeAttempt.request.profile.url != null,
+                                    nfcOn = hceState.nfcOn, accepting = hceState.accepting,
+                                    onEnableNfc = { NfcHelper.openNfcSettings(context) },
+                                    onRetry = { nfcSend.retry(activeAttempt.request) }, onBack = nfcSend::close)
                             })
                             showExchangeFace -> ({
                                 HceExchangeFace(hceState, isActive && !showQrExpanded, onHceClearMessage)
@@ -386,6 +400,12 @@ internal fun SocialScreen(
                 }
             }
 
+            if (readerModeFailure) {
+                item(key = "nfc_reader_failure") {
+                    HceIncomingFeedback("无法启动 NFC 读卡，请重新进入首页再试。", Modifier.padding(horizontal = BadgerSpacing.lg))
+                }
+            }
+
             if (onResumeNfcWrite != null && writeFace == null && !showExchangeFace) {
                 item(key = "nfc_write_verification") {
                     Box(Modifier.padding(horizontal = BadgerSpacing.lg)) {
@@ -413,13 +433,27 @@ internal fun SocialScreen(
         }
     }
 
-    val outboundPage = platformPagerState.currentPage
-    val standbyEnabled = isActive && writeFace == null && !showQrExpanded && !showCardMenu &&
-        !isCroppingCardBackground
-    HomeNfcStandby(standbyEnabled, onHceResume,
-        isActiveNow = { isHomeActiveNow() && qrPlatformKey == null && !showCardMenu }, outbound = { nfcSend.outbound(outboundPage, centeredPlatform?.first, ndefUrl, platformReady, platformPagerState) },
-        onBadgerShare = { tag, window -> onBadgerShare?.invoke(tag, window) == true },
-        sending = activeSend?.nfcOn == true && hceState.nfcOn)
+    key(activeSend) {
+        HomeNfcStandby(
+            enabled = standbyEnabled && activeAttempt?.phase != HomeNfcSend.Phase.Failed,
+            onNfcStateChanged = onHceResume,
+            isActiveNow = { isHomeActiveNow() && qrPlatformKey == null && !showCardMenu },
+            outbound = {
+                nfcSend.outbound(activeSend, platformPagerState.currentPage, centeredPlatform?.first, ndefUrl,
+                    stable = shareAvailable && isHomeActiveNow() && !platformPagerState.isScrollInProgress)
+            },
+            onBadgerShare = { tag, window -> nfcSend.request == null && onBadgerShare?.invoke(tag, window) == true },
+            sending = activeSend?.nfcOn == true && hceState.nfcOn,
+            accepting = hceState.accepting,
+            onModeFailure = {
+                if (activeSend == null && nfcSend.request == null && isHomeActiveNow() && hceState.nfcOn) {
+                    readerModeFailure = true
+                    Log.d("SocialPageTester", "显示首页 NFC 读卡启动失败提示")
+                }
+            },
+            onSendPrepared = { success -> activeSend?.let { nfcSend.onPrepared(it, success) } },
+        )
+    }
 
     if (isActive && qrIndex >= 0) {
         QrShareDialog(

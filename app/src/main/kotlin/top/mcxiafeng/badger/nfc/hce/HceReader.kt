@@ -73,14 +73,14 @@ internal object HceReader {
         try {
             iso.close()
         } catch (e: IOException) {
-            Log.d(TAG, "关闭 ISO-DEP 时标签已断开", e)
+            Log.d(TAG, "关闭 ISO-DEP 时标签已断开，异常类型=${e.javaClass.simpleName}")
         } catch (e: SecurityException) {
-            Log.d(TAG, "关闭 ISO-DEP 时标签失效", e)
+            Log.d(TAG, "关闭 ISO-DEP 时标签失效，异常类型=${e.javaClass.simpleName}")
         }
     }
 
     private fun connectionFailed(e: Exception): HceExchangeResult {
-        Log.d(TAG, "无法打开 ISO-DEP", e)
+        Log.d(TAG, "无法打开 ISO-DEP，异常类型=${e.javaClass.simpleName}")
         return HceExchangeResult.Failed(HceExchangeResult.Failure.COMMUNICATION)
     }
 }
