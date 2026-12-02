@@ -6,25 +6,91 @@
 
 新版 UI 规范替代旧视觉模板；业务、隐私、数据库兼容和禁止设备截图的约束继续有效。产品建议不等于已实现能力。当前构建仅接入 :app，Miuix 全家 0.9.5-rc01 + compose 1.13 家族（2026-11-27 起，AGP 9.1.1 / Gradle 9.4.1 / AGP 内置 Kotlin、KGP 2.3.0 经根 buildscript classpath 声明、不再需要版本固定策略，见 [AGP9 与 Miuix 0.9.5 升级记录](docs/upgrade-agp9-miuix-0.9.5.md)）、Hilt，以实际 Gradle 配置和源码为准；不要照套件历史架构描述切换 Koin、启用 iOS 或迁移数据库。
 
+## 功能完成标准与分支合并规则
+
+### 1. 基本原则
+
+- 主分支必须始终保持可构建、可集成。
+- 所有功能优先在独立分支开发，不直接向主分支提交。
+- 不以代码编写完成、编译成功或 Agent 自我判断作为合并依据。
+- 区分阶段性交付、功能整体完成和正式发布。
+- 优先小批量、可独立验证的阶段性合并，避免长期持有巨大分支。
+
+### 2. 阶段性交付标准
+
+一个功能不必全部完成才能合并。
+
+当某个阶段满足以下条件时，可以提交合并：
+
+- 本阶段目标已经实现。
+- 已经形成独立、有明确价值的能力。
+- 核心行为符合约定。
+- 不会破坏已有功能、数据和接口契约。
+- 必要的风险验证已经通过。
+- 未完成的后续工作已经明确记录。
+- 未开放的功能有可靠的隔离机制。
+
+不能将空壳、模拟成功、未实现入口或无法解释的临时逻辑当作阶段性交付。
+
+### 3. 功能整体完成标准
+
+当需求中的所有必要能力均已实现，核心业务流程完整，异常处理合理，相关文档和验收条件完成时，才能标记为 Completed。
+
+不得将阶段性合并等同于整个功能完成。
+
+### 4. 正式发布标准
+
+正式发布必须额外满足：
+
+- 完整功能验收通过。
+- 已知阻断性问题处理完毕。
+- 关键业务流程和数据一致性得到验证。
+- 发布版本对应明确的 Git Commit。
+- 发布说明和已知限制完整。
+- 经过授权的维护者确认。
+
+### 5. 分支与 PR 规则
+
+- 一个分支只负责一个主要功能、修复或重构目标。
+- 优先采用短生命周期分支。
+- 大功能拆分为可独立集成的阶段。
+- 尚未完成的功能默认不向用户开放。
+- 每个 PR 必须说明完成内容、未完成内容、影响范围和验证证据。
+- 涉及破坏性 API、数据库结构或跨仓库契约变更时，必须协调相关仓库。
+- 合并后及时清理已完成的工作分支。
+
+### 6. Agent 职责
+
+Agent 必须主动判断当前修改属于：
+
+- 尚在开发，不适合合并。
+- 已达到阶段性交付标准，可以合并。
+- 整个功能已经完成。
+- 已达到正式发布标准。
+
+不得为了尽快合并而降低标准，也不得为了追求不必要的完美而无限延长分支生命周期。
+
+发现不满足合并条件时，明确列出阻塞项及其原因。
+
 ## 项目概述
 
 Badger 是一款 Android 电子名片夹应用，核心功能：扫码存联系人、管理数字名片、NFC 写入。全中文 UI，数据本地存储。
 
 ## 技术栈
 
-| 层级 | 技术选型 |
-|------|---------|
-| 语言 | Kotlin，Java 17 |
-| UI | Jetpack Compose + Miuix（MIUI 风格组件库） |
-| 架构 | MVVM + Use Cases（轻量 Clean Architecture） |
-| DI | Hilt（KSP 注解处理） |
-| 数据库 | Room v3（9 实体，含 FTS4 全文检索） |
-| 图片 | Coil 3 |
-| 分页 | Paging 3 |
-| 相机/扫码 | CameraX + WeChatQRCode + ML Kit Chinese |
-| 网络 | OkHttp |
-| NFC | ReaderMode（标签读写）+ ForegroundDispatch（HCE 场景收系统分发，FLAG_MUTABLE） |
-| 导航 | 自定义栈式导航器（非 Jetpack Navigation） |
+| 层级      | 技术选型                                                                       |
+| --------- | ------------------------------------------------------------------------------ |
+| 语言      | Kotlin，Java 17                                                                |
+| UI        | Jetpack Compose + Miuix（MIUI 风格组件库）                                     |
+| 架构      | MVVM + Use Cases（轻量 Clean Architecture）                                    |
+| DI        | Hilt（KSP 注解处理）                                                           |
+| 数据库    | Room v3（9 实体，含 FTS4 全文检索）                                            |
+| 图片      | Coil 3                                                                         |
+| 分页      | Paging 3                                                                       |
+| 相机/扫码 | CameraX + WeChatQRCode + ML Kit Chinese                                        |
+| 网络      | OkHttp                                                                         |
+| NFC       | ReaderMode（标签读写）+ ForegroundDispatch（HCE 场景收系统分发，FLAG_MUTABLE） |
+| 导航      | 自定义栈式导航器（非 Jetpack Navigation）                                      |
 
 ## 项目结构
 
@@ -66,25 +132,30 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 ## 架构模式
 
 ### MVVM + Use Cases
+
 - **UI 层**：Compose Screen + ViewModel（`@HiltViewModel` + `@Inject`）
 - **ViewModel** 暴露 `StateFlow<UiState>`，UiState 为 `@Immutable data class`
 - **Domain 层**：Use Case 类，`operator fun invoke()`，纯业务逻辑
 - **Data 层**：Repository 接口在 `data/repository/`，Impl 通过 Hilt `@Binds` 注入
 
 ### 架构边界（红线）
+
 - **UI 层禁止直接访问 Repository**：所有数据操作必须通过 ViewModel，不得使用 `rememberXxxRepository()` 或 `EntryPointAccessors` 绕过 Hilt 注入
 - **ViewModel 禁止暴露 Repository 给 UI**：Repository 必须为 `private`，UI 只能通过 ViewModel 的方法/StateFlow 获取数据
 - **Composable 禁止包含业务逻辑**：数据库操作、网络请求、数据转换必须在 ViewModel/UseCase 中，不得在 `scope.launch(Dispatchers.IO)` 中执行
 - **ViewModel 禁止持有 Activity 引用**：方法参数不得为 `Activity` 类型；需要 Activity 操作时通过接口/callback 回传 UI 层
 
 ### 导航
+
 - `Route` sealed class 定义路由（MainTabs、Scanner、ContactDetail 等）
 - `AppNavigator` 手动路由栈（`MutableStateFlow` + `mutableListOf`）
 - `HorizontalPager` 实现 4 个主 Tab
 - `AnimatedContent` + 自定义 `NavTransitionEasing`（弹簧阻尼）处理转场
 
 ### 平台适配器模式
+
 新增社交平台需要：
+
 1. `PlatformFields.kt` 添加 `PlatformFieldDef`
 2. 创建 `PlatformAdapter` 实现
 3. `PlatformAdapterRegistry` 注册
@@ -108,6 +179,7 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 ## 开发规范（必须遵守）
 
 ### 工作流程
+
 1. **先看后做**：操作前先查看 `libdocs/`（Miuix 源码）和项目已有代码，了解已有组件
 2. **理解后重写**：参考 libdocs 示例时理解其原理后用自己的方式重写实现，不要直接复制粘贴
 3. **复用优先**：优先使用 Miuix 组件和 `Methods.kt` 等已有工具，不重复造轮子
@@ -116,30 +188,36 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 6. **日志调试**：关键逻辑加 `Log.d("当前类名Tester", ...)`，不凭猜测改代码
 
 ### 空状态 UI 规范
+
 - 空列表页面显示简洁提示文字，居中显示，**禁止空列表可滚动**
 - 空态说明缺少的真实内容，提供具体动作（如“添加圈友”）；根据任务选择入口和布局，遵循新版 UI 规范。
 - 不要使用灰色占位符、复杂的空状态插图设计
 
 ### 创建联系人规范
+
 - 创建联系人应复用 ContactDetailPage 的添加字段/平台能力（create-then-edit 模式），不要新建独立的表单页面
 
 ### 数据库迁移规范
+
 - **重构代码时不得升级 Room 数据库版本号**，确保现有用户数据兼容。仅在模型字段变更时才升级版本
 - **模糊搜索必须使用 FTS4**：`LIKE '%' || :query || '%'` 阻止索引使用，大数据集全表扫描。搜索查询应走 FTS 表而非 LIKE fallback
 
 ### 日志规范
+
 - 所有新增逻辑必须加 `Log.d("当前类名Tester", ...)` 日志
 - 关键分支、状态变化、异常捕获都要记录
 - **禁止 `e.printStackTrace()`**：release 构建中 stderr 输出丢失，必须用 `Log.e("当前类名Tester", "xxx失败", e)` 替代
 - **Why:** 用户要求"只要是你做的，全部都加日志方便排查问题"
 
 ### 自检清单（功能完成后）
+
 1. 点击流程是否正常（modifier 冲突可能导致点击失效）
 2. 导航是否正常（页面跳转后导航栏/返回键行为）
 3. 对话框 UI 是否与项目风格一致
 4. 排版/文字是否正确
 
 ### 代码风格
+
 - 禁止全限定类名调用，必须先 import 再用短名
 - 改完代码不要自动 commit；完成完整功能后主动问用户是否 commit
 - CI workflow 只负责构建 APK，不需要跑测试
@@ -175,6 +253,7 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 ## Miuix 组件使用规范
 
 ### 点击/反馈
+
 - Card 自带 `onClick`/`onLongPress` 参数，**不要在 modifier 上加 `combinedClickable`/`clickable`**，会冲突导致点击无响应
 - 内部有可交互子组件时必须用无点击版 Card
 - `LocalIndication` 全局注入 `MiuixIndication`（按压/悬浮/聚焦半透明覆盖层）
@@ -182,20 +261,24 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 - `SinkFeedback`（按压缩小）、`TiltFeedback`（3D 倾斜）可选反馈
 
 ### ArrowPreference
+
 - **不可点击的纯信息展示行不得用 ArrowPreference**（箭头暗示可点击）
 - 纯信息展示（版本号、构建日期等）用 `BasicComponent`
 - 需要导航/弹窗/操作的行才用 ArrowPreference
 - ArrowPreference 不可嵌套 combinedClickable
 
 ### 文字样式
+
 - 优先用 `MiuixTheme.textStyles` 替代硬编码 `fontSize`+`fontWeight`
 - 层级：title1(32sp) > title2(24sp) > title3(20sp) > title4(18sp) > subtitle(14sp Bold) > body1(16sp) > body2(14sp) > footnote1(13sp) > footnote2(11sp)
 
 ### 卡片间距
+
 - 纵向间距不低于 12.dp，横向不低于 8.dp
 - 优先用 `Arrangement.spacedBy(X.dp)` 或容器级 `padding`
 
 ### 弹窗/下拉
+
 - **本项目历史回归约束：WindowDialog 使用 Pattern A**：`if (showXxx) { WindowDialog(show = true, ...) }`，然后通过外层 `if` 控制挂载/卸载
 - Pattern B `WindowDialog(show = showXxx, ...)` 曾出现首帧不渲染；这是项目历史问题，升级或更换宿主时以锁版本源码与回归测试核实。
 - `DialogLayout` 需手动套 `Box(fillMaxSize, contentAlignment = Center)` 居中
@@ -203,6 +286,7 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 - WindowDialog 内部无 Scaffold，需用 `WindowDropdownPreference` 替代 `OverlayDropdownPreference`（否则弹窗找不到 MiuixPopupHost 挂载点）
 
 ### 其他
+
 - 图标目标统一为 Lucide；当前尚未声明 Lucide 依赖，兼容现有页面时复用已有图标映射。引入前核对依赖和名称，按页面/组件成组迁移，避免混用多套风格。
 - `Color.Transparent` 的 RGB 是 (0,0,0)，`copy(alpha)` 渲染为半透明黑色。需要半透明主题色用 `MiuixTheme.colorScheme.surfaceContainer.copy(alpha=...)`
 - `MiuixTextButton` 没有 content lambda，需要加载动画时改用 `Button`
@@ -215,18 +299,22 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 ## 对话框规范
 
 ### 按钮
+
 - 最多 2 个按钮（取消+确认），3 个太丑
 - 单按钮按动作权重、容器宽度和可访问性决定宽度，不强制铺满；危险操作保留明确文字。
 
 ### flag 重置
+
 - 所有 `showXxxDialog` 状态必须在三条路径都重置为 `false`：`onDismissRequest`、取消按钮、确认按钮
 - 选项型对话框每个选项的 `onClick` 也必须重置 flag
 
 ### 选项型对话框
+
 - 用 `BasicComponent` 列表 + `WindowDialog`，不需要 `DialogButtonRow`
 - 点选项直接执行，点外部关闭
 
 ### 拍照处理中 Dialog
+
 - `isProcessingPhoto` 时 Dialog `onDismissRequest` 置空 + `BackHandler` 拦截，防止误触关闭丢失拍照结果
 
 ---
@@ -234,11 +322,13 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 ## 布局规范
 
 ### 不得重叠
+
 - 所有 UI 组件之间绝对不得出现视觉重叠
 - 浮动组件必须考虑与其他组件的偏移
 - 使用 `LocalFloatingBarBottomPadding` 等 CompositionLocal 传递高度信息
 
 ### FloatingToolbar 适配
+
 - 主 Tab 页面的 `floatingToolbar` 槽必须用 `Box(modifier = Modifier.padding(bottom = LocalFloatingBarBottomPadding.current))` 包裹
 - 二级页面不受影响
 
@@ -247,25 +337,30 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 ## Android/Compose 关键模式
 
 ### BackHandler
+
 - 所有多选/编辑/特殊模式页面必须添加 `BackHandler(enabled = isInSpecialMode) { exitSpecialMode() }`
 - 适用：多选模式、编辑模式、搜索展开状态、拍照处理中 Dialog
 
 ### CameraPreview
+
 - 用 `rememberUpdatedState(isScanningPaused)` 缓存扫描暂停状态，不要作为 `LaunchedEffect` key
 - `cameraProviderFuture`（lambda）作为 key 不稳定，Dialog 重组会导致相机重绑定
 
 ### NFC
+
 - **标签读写必须用 ReaderMode**；ForegroundDispatch 仅用于 HCE 场景下收系统标签分发（见下条）
 - **ForegroundDispatch"清空 Tag 数据"是历史误伤**：真实根因是 PendingIntent 用了 `FLAG_IMMUTABLE`（系统无法填入 Tag extras 返回 null），Android 12+ 改用 `FLAG_MUTABLE` 即可正常拿到 Tag。HCE 卡模拟开启且页面可见时启用 F-D 可把系统标签 intent 收进 App（否则弹浏览器/选择框）；F-D 与 ReaderMode 物理互斥，进 ReaderMode 前必须禁用 F-D。实现见 `pages/social/HceForegroundDispatch.kt` + `MainActivity.NfcIntentBus`
 - 写入成功后延迟 3s 再 `disableReaderMode`
 
 ### API 陷阱
+
 - short.io 更新链接用 POST（非 PATCH）
 - Gson 解析 JSON 数字默认为 Double：`code: 0` → `0.0`
 - B 站 API 返回结构是 `data.card.face`（非 `data.face`）；CDN 头像需 `Referer` 头
 - `LaunchedEffect` 中 `Flow.collect` 是无限挂起，会阻塞后续调用；拆分为独立 `LaunchedEffect`
 
 ### Bitmap 内存管理
+
 - **不能手动 recycle 展示中的 Bitmap**（被 `asImageBitmap()` 引用的 bitmap），否则 Compose Image 可能渲染已回收的 bitmap，导致 `Canvas: trying to use a recycled bitmap` crash
 - 只有临时 bitmap（缩放中间产物、保存前的编码 bitmap）才 recycle，且必须在 `try/finally` 中回收，确保异常路径不泄漏
 - SocialPage、AvatarComponents 等项目已有模式均不 recycle 展示中的 bitmap，依赖 GC 回收
@@ -273,11 +368,13 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 - **ML Kit TextRecognizer 必须复用实例**：不得在每帧创建新 `TextRecognition.getClient()`，模型加载开销 50-100ms，应在页面级 `remember` 创建一次
 
 ### Color ↔ ARGB Long 转换
+
 - Compose `Color` → Long 存入数据库时统一用无符号格式：`color.toArgb().toLong() and 0xFFFFFFFFL`
 - Long → Color：`Color(longValue)` 两种格式都正确
 - 平台品牌色（如 `0xFF12B7F5L`）是正数 Long，`Palette.Swatch.rgb` 是负数 Long，统一后避免同一颜色存为不同值
 
 ### 通用陷阱
+
 - `hashCode() % array.size` 可能返回负数索引 → 加 `abs()`
 - 协程线程：Toast 需在主线程，IO 操作切 `Dispatchers.IO`
 - WindowDialog 切换（两个交替显示）会导致闪烁 → 在同一个内根据状态切换内容
@@ -286,11 +383,13 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 - `aspectRatio` + `padding` 交互陷阱：`fillMaxWidth().aspectRatio(1f).padding(horizontal=16.dp)` 会使内部容器变矩形。应将 padding 移到外层 Box，aspectRatio 保留在内层
 
 ### CameraX 资源清理
+
 - 所有 CameraX 资源（flashlight、camera、analyzer）离开页面时必须通过 `DisposableEffect` 清理
 - 手电筒在离开扫描页后不关是已知 bug，需 `DisposableEffect(Unit) { onDispose { camera?.cameraControl?.enableTorch(false) } }`
 - **`Tasks.await()` 禁止阻塞 CameraX analyzer 线程**：ML Kit 文字识别必须用 `suspendCancellableCoroutine` 包装异步 API，不得同步阻塞帧处理
 
 ### Compose 状态管理
+
 - **单 Composable 函数 `mutableStateOf` 不超过 10 个**：超 10 个必须拆分子组件，每个子组件只管理自己相关的状态
 - **无关状态必须隔离到独立 Composable**：相机预览、扫描结果、对话框等独立 UI 区域各自成子组件，避免一个状态变化触发整页重组
 - **Regex、Color 转换等计算必须在 `remember` 中**：不得在 Composable body 中每帧重新创建
@@ -301,14 +400,17 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 ## 协程与数据一致性
 
 ### Mutex 保护
+
 - Repository 中的 read-modify-write 操作必须用 Mutex 保护：`contactMutex`、`userProfileMutex`、`collectionMutex`
 - 多个协程同时修改同一数据时可能竞态导致覆盖
 
 ### 写前重读（防 stale snapshot）
+
 - 更新 Contact/UserProfile/CardCollection 前，必须从 DB 重新读取最新数据，不能直接使用 UI state 中的快照
 - 模式：`val latest = repository.getXxxById(id); repository.updateXxx(latest.copy(...))`
 
 ### 对话框状态管理
+
 - 编辑对话框需要独立的状态变量（`showEditPlatformDialog` + `editingPlatform`），不要和新增对话框共用 `showAddPlatformDialog`
 - 编辑初始化需要用一次性 flag（`editInitialized`），不能用 `mainInput.isEmpty()` 条件判断（用户清空输入会触发错误重填）
 - `remember { mutableStateMapOf(...) }` 需要传入 key（如 `remember(currentCollectionIds)`），否则切换页面时不会重置
@@ -356,59 +458,87 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 ## 已知性能问题
 
 ### AnimatedContent 转场 jank
+
 - `App.kt` 使用 `tween(500)` + `NavTransitionEasing(0.8f, 0.95f)`，弹簧过冲振荡 500ms，同时保持新旧 composable 在 composition tree 中。应改为 300ms
 
 ### HttpUtil Bitmap 缓存无上限
+
 - `ConcurrentHashMap<String, Bitmap>` 无 eviction/size limit，`clearBitmapCache()` 从未自动调用。长期运行导致 OOM。应用 LruCache 或 WeakReference
 
 ### AppNavigator 竞态
+
 - `synchronizedList.isNotEmpty()` + `removeAt()` 不原子。并发 `popBackStack()` → IndexOutOfBoundsException。需 synchronized 块包裹 check+remove
 
 ### material-icons-extended 膨胀
+
 - 引入 2000+ 图标但只用 4 个（QrCodeScanner、Person、CreditCard、Settings），增加约 2MB class loading 开销
 
 ### 扫码预处理 GC 压力
+
 - `QrCodeUtils.detectQrCodesFromBitmap()` 每帧创建 6+ 预处理变体 x 9 网格区域 x 2x 缩放，大量临时 bitmap 导致 GC
 
 ### e.printStackTrace() 在 release 中丢失
+
 - `ContactNetworkResolver` 等多处使用 `e.printStackTrace()` 写 stderr，release 构建不捕获。应用 `Log.e()`
 
 ### 无 Baseline Profile
+
 - 无 `BaselineProfile` 或 `Macrobenchmark` 模块。冷启动和首次导航无 AOT 预编译路径
 
 ---
 
 ## 代码质量红线（新增代码必须检查）
 
-| 红线 | 说明                                                                  |
-|------|---------------------------------------------------------------------|
-| UI 层直接访问 Repository | 必须通过 ViewModel，不得 `rememberXxxRepository()` 或 `EntryPointAccessors` |
-| ViewModel 暴露 Repository 为 public | Repository 必须 `private`，UI 只看 ViewModel 的公开接口                       |
-| Composable 中 `scope.launch(IO)` 执行 DB/网络 | 业务逻辑必须在 ViewModel/UseCase，Composable 只调 ViewModel 方法                |
-| `e.printStackTrace()` | 必须用 `Log.e("当前类名Tester", msg, e)`                                         |
-| `catch` 返回 null/false 不记录日志 | 至少 `Log.e`，或用 sealed class 区分错误                                     |
-| 裸数字（500L、2000L） | 必须提取为命名常量                                                           |
-| 单文件超 700 行 | 必须拆分为 Page+Components+Dialogs                                       |
-| 单函数超 50 行 | 必须拆分或提取子函数                                                          |
-| 相同代码模式出现 3 次 | 必须抽取通用函数                                                            |
-| `Tasks.await()` 阻塞 CameraX 线程 | 必须用协程包装异步 API                                                       |
-| 临时 Bitmap 未在 finally 中回收 | `try/finally` 包裹，确保异常路径不泄漏                                          |
-| ML Kit 每帧创建新实例 | 必须页面级 `remember` 复用                                                 |
-| `LIKE '%' |                                                                     | query || '%'` 搜索 | 必须走 FTS4 全文检索 |
-| ViewModel 方法接收 Activity 参数 | 改用接口/callback 回传 UI 层操作                                             |
-| Application.onCreate 同步初始化重库 | OpenCV/WeChatQRCode 等必须懒加载                                          |
+| 红线                                          | 说明                                                                        |
+| --------------------------------------------- | --------------------------------------------------------------------------- |
+| UI 层直接访问 Repository                      | 必须通过 ViewModel，不得 `rememberXxxRepository()` 或 `EntryPointAccessors` |
+| ViewModel 暴露 Repository 为 public           | Repository 必须 `private`，UI 只看 ViewModel 的公开接口                     |
+| Composable 中 `scope.launch(IO)` 执行 DB/网络 | 业务逻辑必须在 ViewModel/UseCase，Composable 只调 ViewModel 方法            |
+| `e.printStackTrace()`                         | 必须用 `Log.e("当前类名Tester", msg, e)`                                    |
+| `catch` 返回 null/false 不记录日志            | 至少 `Log.e`，或用 sealed class 区分错误                                    |
+| 裸数字（500L、2000L）                         | 必须提取为命名常量                                                          |
+| 单文件超 700 行                               | 必须拆分为 Page+Components+Dialogs                                          |
+| 单函数超 50 行                                | 必须拆分或提取子函数                                                        |
+| 相同代码模式出现 3 次                         | 必须抽取通用函数                                                            |
+| `Tasks.await()` 阻塞 CameraX 线程             | 必须用协程包装异步 API                                                      |
+| 临时 Bitmap 未在 finally 中回收               | `try/finally` 包裹，确保异常路径不泄漏                                      |
+| ML Kit 每帧创建新实例                         | 必须页面级 `remember` 复用                                                  |
+| `LIKE '%'                                     |                                                                             |
+| ViewModel 方法接收 Activity 参数              | 改用接口/callback 回传 UI 层操作                                            |
+| Application.onCreate 同步初始化重库           | OpenCV/WeChatQRCode 等必须懒加载                                            |
 
 ---
 
-## 禁止截图
+## 测试范围与停止规则
 
-用户明确禁止使用截图/截屏工具读取设备 UI。使用以下替代方案：
-- `mobile_list_elements_on_screen` — 获取 UI 元素文字列表
-- `adb shell dumpsys` — 获取系统状态
-- `adb shell logcat` — 读取日志
-- accessibility tree dump — 获取无障碍树
+目标：用最小充分的验证证明本次修改正确，控制新增测试和重复执行。
 
-永远不要使用 `mobile_take_screenshot` 或 `mobile_save_screenshot`。
+### 选择验证
+
+- 根据本次改动的实际影响选择检查，不按文件数、函数数或代码行数机械补测试。
+- 优先复用已有测试，其次补充关键场景，最后才新建测试。
+- 新增测试必须能指出一个实际可能发生、且现有验证尚未覆盖的错误。
+- 普通文案、样式和低影响可逆修改，默认不新增单元测试；采用适合的页面或交互验证。
+- 布局和动画修改必须检查实际效果，不能用源码字符串断言代替。
+- 金额、权限、状态转换、数据迁移等修改，应验证相关关键规则和失败路径。
+
+### 执行范围
+
+- 默认运行受影响的测试；影响不明确时，先查依赖，再扩大到模块或使用方。
+- 只有存在全局影响、明确遗漏风险或必需检查要求时，才运行全量验证。
+- 执行前检查组合命令，避免重复执行其已包含的类型检查、测试和构建。
+- 修复失败后优先重跑失败项及直接关联项，不在每次小修改后重跑全项目。
+- 相关代码、测试、依赖、配置和环境未变时，复用已有通过结果。
+- 多 Agent 共享验证结果，避免无理由重复运行同一套检查。
+- 一次性验证使用运行后退出的模式，避免误入持续监听。
+- 环境或网络已确认不可用时，不原样反复重试；保留未验证项。
+
+### 停止条件
+
+- 需求已验证、重要风险已覆盖、必需检查已完成后，立即停止追加可选测试。
+- 扩大或重复验证必须对应具体未解决风险，不能只以“更全面”为理由。
+- 不为追求通过而削弱有价值的断言、迎合错误实现或跳过必需检查。
+- 未执行、失败和受环境阻碍的检查必须如实报告，不得视为通过。
 
 ---
 
@@ -420,17 +550,17 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 
 ## 重要参考文件
 
-| 文件 | 用途 |
-|------|------|
-| `app/build.gradle.kts` | 构建配置、依赖、签名 |
-| `gradle/libs.versions.toml` | 版本目录 |
-| `data/Models.kt` | 所有 Room 实体定义 |
-| `data/Daos.kt` | 所有 DAO |
-| `di/DatabaseModule.kt` | 数据库初始化 + 默认数据 |
-| `ocr/PlatformFields.kt` | 平台字段定义注册表 |
-| `network/adapter/PlatformAdapterRegistry.kt` | 平台适配器注册 |
-| `ui/navigation/Route.kt` | 路由定义 |
-| `ui/navigation/AppNavigator.kt` | 导航器实现 |
-| `ui/navigation/NavBarConfig.kt` | 导航栏配置 |
-| `App.kt` | 主入口、Tab + 路由组合 |
-| `libdocs/` | Miuix 框架源码和示例 |
+| 文件                                         | 用途                    |
+| -------------------------------------------- | ----------------------- |
+| `app/build.gradle.kts`                       | 构建配置、依赖、签名    |
+| `gradle/libs.versions.toml`                  | 版本目录                |
+| `data/Models.kt`                             | 所有 Room 实体定义      |
+| `data/Daos.kt`                               | 所有 DAO                |
+| `di/DatabaseModule.kt`                       | 数据库初始化 + 默认数据 |
+| `ocr/PlatformFields.kt`                      | 平台字段定义注册表      |
+| `network/adapter/PlatformAdapterRegistry.kt` | 平台适配器注册          |
+| `ui/navigation/Route.kt`                     | 路由定义                |
+| `ui/navigation/AppNavigator.kt`              | 导航器实现              |
+| `ui/navigation/NavBarConfig.kt`              | 导航栏配置              |
+| `App.kt`                                     | 主入口、Tab + 路由组合  |
+| `libdocs/`                                   | Miuix 框架源码和示例    |
