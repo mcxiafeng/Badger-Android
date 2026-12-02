@@ -49,10 +49,10 @@
 普通构建命令为：
 
 ```powershell
-.\gradlew.bat --offline --console=plain "-Pandroid.injected.testOnly=false" :app:assembleDebug
+.\gradlew.bat --offline --console=plain "-Pandroid.injected.testOnly=false" :app:assembleDen
 ```
 
-测试运行 `:app:testDebugUnitTest`，使用上表类名对应的 `--tests "*类名"` 筛选。当前开发机额外使用工程外的 `local-maven.init.gradle` 读取已校验的本地依赖；项目未加入该机器路径。
+测试运行 `:app:testDenUnitTest`，使用上表类名对应的 `--tests "*类名"` 筛选。当前开发机额外使用工程外的 `local-maven.init.gradle` 读取已校验的本地依赖；项目未加入该机器路径。
 
 切换分支后的首个增量产物存在生成基类缺失和旧的 IDE 安装限制，不能交付。已执行 `:app:clean` 并关闭构建缓存完整重建，最终 APK 内确认存在 `Hilt_BadgerApplication` 和 `Hilt_MainActivity`。最终打包不传 `android.injected.build.abi`，该 IDE 参数会选择第一个适配 ABI，并不能用于常规三架构分包。
 

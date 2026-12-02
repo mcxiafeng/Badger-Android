@@ -1,7 +1,10 @@
+import com.android.build.api.variant.FilterConfiguration
+import com.android.build.api.variant.impl.VariantOutputImpl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.util.Properties
 
 plugins {
     alias(libs.plugins.androidApplication)
@@ -12,31 +15,88 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// 版本号唯一来源是根目录 version.properties（规则见 docs/VERSIONING.md），此处不得硬编码
-val versionProps = Properties().apply {
-    rootProject.file("version.properties").inputStream().use { load(it) }
+// 产品基础版本及历史下限来自根目录 version.properties，分发版本号按选期生成。
+val minimumVersionCode = 3
+val maxAndroidVersionCode = 2_100_000_000L
+val versionEntries = rootProject.file("version.properties").readLines()
+    .map(String::trim)
+    .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("!") }
+    .map { line ->
+        val parts = line.split("=", limit = 2)
+        require(parts.size == 2) { "VersionConfigTester: 版本字段必须使用 KEY=VALUE 格式" }
+        parts[0].trim() to parts[1].trim()
+    }
+val versionProps = versionEntries.toMap()
+require(versionEntries.size == versionProps.size) { "VersionConfigTester: 版本字段不得重复" }
+require(versionProps.keys == setOf("VERSION_NAME", "VERSION_CODE_FLOOR")) {
+    "VersionConfigTester: version.properties 必须且只能包含 VERSION_NAME 和 VERSION_CODE_FLOOR"
 }
-val versionPropName = versionProps.getProperty("VERSION_NAME").trim()
-val versionPropCode = versionProps.getProperty("VERSION_CODE").trim().toInt()
-val alphaSeq = versionProps.getProperty("ALPHA_SEQUENCE").trim().toInt()
-val betaSeq = versionProps.getProperty("BETA_SEQUENCE").trim().toInt()
+val versionPropName = versionProps.getValue("VERSION_NAME")
+val versionCodeFloorText = versionProps.getValue("VERSION_CODE_FLOOR")
+require(versionCodeFloorText.matches(Regex("[1-9][0-9]*"))) {
+    "VersionConfigTester: VERSION_CODE_FLOOR 必须是无前导零的正整数"
+}
+val versionCodeFloor = versionCodeFloorText.toIntOrNull()
+    ?: error("VersionConfigTester: VERSION_CODE_FLOOR 超出整数范围")
+require(versionCodeFloor in minimumVersionCode..maxAndroidVersionCode.toInt()) {
+    "VersionConfigTester: VERSION_CODE_FLOOR 超出允许范围"
+}
+require(versionPropName.matches(Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)"))) {
+    "VersionConfigTester: VERSION_NAME 必须为 MAJOR.MINOR.PATCH"
+}
+val releaseZone = ZoneOffset.ofHours(8)
+val releaseDate = System.getenv("BADGER_RELEASE_DATE")?.let(LocalDate::parse)
+    ?: LocalDate.now(releaseZone)
+val releaseStamp = releaseDate.format(DateTimeFormatter.BASIC_ISO_DATE)
+val channelRanks = mapOf("foxfire" to 1, "trail" to 2, "hearth" to 3)
+fun channelVersionCode(channel: String): Int {
+    val code = releaseStamp.toLong() * 10 + channelRanks.getValue(channel)
+    require(code > versionCodeFloor && code <= maxAndroidVersionCode) {
+        "VersionConfigTester: 分发版本号超出范围或低于历史下限"
+    }
+    return code.toInt()
+}
 
-// Debug 动态标识（规则见 docs/VERSIONING.md）：-dev.<构建时间>.<Git短SHA>[.dirty]，用于追溯 APK 来源，不进版本管理
 fun runGit(vararg args: String): String? = try {
     val proc = ProcessBuilder("git", *args).start()
     val out = proc.inputStream.bufferedReader().readText().trim()
     proc.waitFor()
     if (proc.exitValue() == 0 && out.isNotEmpty()) out else null
 } catch (e: Exception) {
-    logger.warn("DebugBuildInfoTester: 读取 Git 信息失败，回退 nogit：${e.message}")
+    logger.warn("DenBuildInfoTester: 读取 Git 信息失败，回退 nogit：${e.message}")
     null
 }
 val gitShortSha = runGit("rev-parse", "--short=7", "HEAD") ?: "nogit"
 val gitDirty = runGit("status", "--porcelain")?.isNotBlank() ?: false
-val buildStamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd.HHmmss"))
-val debugVersionSuffix = "-dev.$buildStamp.$gitShortSha${if (gitDirty) ".dirty" else ""}"
-// Debug 使用固定版本号，不消耗分发 VERSION_CODE；与既有 debug 安装持平，避免覆盖安装被判降级
-val debugVersionCode = 3
+val buildStamp = LocalDateTime.now(releaseZone).format(DateTimeFormatter.ofPattern("yyyyMMdd.HHmmss"))
+val denVersionSuffix = "-den.$buildStamp.$gitShortSha${if (gitDirty) ".dirty" else ""}"
+// Den 不参与分发版本递增。
+val denVersionCode = minimumVersionCode
+logger.lifecycle("VersionConfigTester: base=$versionPropName, releaseDate=$releaseDate, source=$gitShortSha")
+
+val denKeystoreFile = file("${System.getProperty("user.home")}/.android/badger-den.keystore")
+val denKeyValidityDays = 10_000
+val denKeySize = 2048
+val generateDenKeystore = tasks.register<Exec>("generateDenKeystore") {
+    description = "Creates the Den development signing key on first use."
+    outputs.file(denKeystoreFile)
+    onlyIf { !denKeystoreFile.isFile }
+    val keytoolName = if (System.getProperty("os.name").startsWith("Windows")) "keytool.exe" else "keytool"
+    commandLine(
+        "${System.getProperty("java.home")}/bin/$keytoolName",
+        "-genkeypair", "-storetype", "PKCS12", "-keystore", denKeystoreFile.absolutePath,
+        "-storepass", "android", "-keypass", "android", "-alias", "den",
+        "-dname", "CN=Android Den,O=Android,C=US", "-keyalg", "RSA",
+        "-keysize", denKeySize.toString(), "-validity", denKeyValidityDays.toString()
+    )
+    doFirst {
+        check(denKeystoreFile.parentFile.isDirectory || denKeystoreFile.parentFile.mkdirs())
+        logger.lifecycle("DenSigningTester: 创建 Den 开发签名密钥")
+    }
+}
+tasks.matching { it.name == "validateSigningDen" }.configureEach {
+    dependsOn(generateDenKeystore)
+}
 
 android {
     namespace = "top.mcxiafeng.badger"
@@ -48,7 +108,13 @@ android {
     val keyPassword = System.getenv("KEY_PASSWORD")
 
     signingConfigs {
-        create("release") {
+        create("den") {
+            storeFile = denKeystoreFile
+            storePassword = "android"
+            this.keyAlias = "den"
+            this.keyPassword = "android"
+        }
+        create("hearth") {
             if (keystoreFile != null) {
                 storeFile = file(keystoreFile)
                 storePassword = keystorePassword
@@ -62,10 +128,10 @@ android {
         applicationId = "top.mcxiafeng.badger"
         minSdk = 26
         targetSdk = 37
-        versionCode = versionPropCode
+        versionCode = versionCodeFloor
         versionName = versionPropName
 
-        buildConfigField("String", "BUILD_DATE", "\"${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))}\"")
+        buildConfigField("String", "BUILD_DATE", "\"${buildStamp.substringBefore('.')}\"")
     }
 
     splits {
@@ -88,41 +154,37 @@ android {
         }
     }
     buildTypes {
-        getByName("debug") {
+        create("den") {
+            isDefault = true
+            isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = debugVersionSuffix
+            signingConfig = signingConfigs.getByName("den")
+            applicationIdSuffix = ".den"
+            versionNameSuffix = denVersionSuffix
+            matchingFallbacks += "debug"
+            buildConfigField("String", "CHANNEL", "\"den\"")
         }
-        create("beta") {
+        create("hearth") {
             isMinifyEnabled = true
             isShrinkResources = true
-            applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta.$betaSeq"
+            matchingFallbacks += "release"
+            buildConfigField("String", "CHANNEL", "\"hearth\"")
             if (keystoreFile != null) {
-                signingConfig = signingConfigs.getByName("release")
+                signingConfig = signingConfigs.getByName("hearth")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
-        // RC 渠道已取消（精简为 Debug/Alpha/Beta/Release 四渠道，规则见 docs/VERSIONING.md）
-        create("alpha") {
-            initWith(getByName("beta"))
-            applicationIdSuffix = ".alpha"
-            versionNameSuffix = "-alpha.$alphaSeq"
-        }
-        getByName("release") {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            if (keystoreFile != null) {
-                signingConfig = signingConfigs.getByName("release")
+        listOf("foxfire", "trail").forEach { channel ->
+            create(channel) {
+                initWith(getByName("hearth"))
+                applicationIdSuffix = ".$channel"
+                versionNameSuffix = "-$channel.$releaseStamp"
+                buildConfigField("String", "CHANNEL", "\"$channel\"")
             }
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
         }
     }
     compileOptions {
@@ -135,6 +197,7 @@ android {
         baseline = file("lint-baseline.xml")
     }
 
+    testBuildType = "den"
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -151,24 +214,23 @@ ksp {
 
 // AGP 9.1.1 起可直接使用 compose 1.13 家族与 miuix 0.9.5-rc01 的原生依赖声明，不再需要版本固定策略。
 androidComponents {
+    // AGP 自动声明 debug/release；禁用其变体，避免生成旧任务和 IDE 构建入口。
+    beforeVariants { variant ->
+        variant.enable = variant.buildType == "den" || variant.buildType in channelRanks
+    }
     onVariants { variant ->
-        val appName = "Badger"
+        val channel = variant.buildType ?: error("VersionConfigTester: 缺少构建渠道")
         variant.outputs.forEach { output ->
             // AGP 9 新 Variant API 移除了 APK 改名能力（issuetracker.google.com/issues/480062612），
             // 官方未补前暂用 impl 类；升级 AGP 时需回归此块。
-            val impl = output as? com.android.build.api.variant.impl.VariantOutputImpl ?: return@forEach
+            val impl = output as? VariantOutputImpl
+                ?: error("VersionConfigTester: 当前 AGP 不支持 APK 命名，请更新发布配置")
             val abi = impl.filters.firstOrNull {
-                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+                it.filterType == FilterConfiguration.FilterType.ABI
             }?.identifier ?: "universal"
-            // BuildType DSL 无 versionCode（仅 defaultConfig/productFlavors 有），Debug 固定版本号经 Variant API 覆盖
-            if (variant.name == "debug") {
-                impl.versionCode.set(debugVersionCode)
-            }
+            impl.versionCode.set(if (channel == "den") denVersionCode else channelVersionCode(channel))
             val version = "${impl.versionName.get()}-${impl.versionCode.get()}"
-            // debug 动态版本名已内嵌构建时间与 SHA，文件名不再重复拼时间戳；alpha/beta/release 版本名无时间，需时间戳区分每轮构建
-            val stamp = if (variant.name == "debug") "" else "-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))}"
-            // 命名规则见 docs/VERSIONING.md：Badger-<版本名>-<code>-<渠道>-<abi>[-<日期时间>].apk
-            impl.outputFileName.set("${appName}-${version}-${variant.name}-${abi}${stamp}.apk")
+            impl.outputFileName.set("Badger-$version-$channel-$abi.apk")
         }
     }
 }
@@ -243,8 +305,8 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
-    debugImplementation(libs.compose.ui.tooling)
-    debugImplementation(libs.compose.ui.test.manifest)
+    add("denImplementation", libs.compose.ui.tooling)
+    add("denImplementation", libs.compose.ui.test.manifest)
 
     testImplementation(libs.robolectric)
     testImplementation(libs.compose.ui.test.junit4)

@@ -1,0 +1,190 @@
+name: Publish selected channel
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      date:
+        type: string
+        default: ''
+      version:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: Action Key
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Set release plan path
+        run: printf 'PLAN_FILE=%s/release-plan.json\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Restore original run selection
+        id: restore
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/release-run.json"
+          gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts" > "$RUNNER_TEMP/release-artifacts.json"
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+          temp = Path(os.environ['RUNNER_TEMP'])
+          run = json.loads((temp / 'release-run.json').read_text())
+          created = datetime.datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))
+          day = created.astimezone(datetime.timezone(datetime.timedelta(hours=8))).date()
+          pages = json.loads((temp / 'release-artifacts.json').read_text())
+          name = 'release-plan-' + os.environ['CHANNEL']
+          matches = [a for p in pages for a in p['artifacts'] if a['name'] == name]
+          if len(matches) > 1 or any(a['expired'] for a in matches):
+              raise SystemExit('Original release plan is ambiguous or expired; refusing to reselect')
+          if int(os.environ['GITHUB_RUN_ATTEMPT']) > 1 and not matches:
+              raise SystemExit('Original release plan is unavailable; start a new workflow with an explicit date')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'as_of={day}\nrestored={str(bool(matches)).lower()}\n')
+          PY
+      - name: Download original release plan
+        if: steps.restore.outputs.restored == 'true'
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GH_REPO" --name "release-plan-$CHANNEL" --dir "$RUNNER_TEMP"
+      - name: Select immutable master source
+        id: plan
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          RELEASE_DATE: ${{ inputs.date }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RESTORED: ${{ steps.restore.outputs.restored }}
+          AS_OF: ${{ steps.restore.outputs.as_of }}
+        run: |
+          if [ "$RESTORED" = true ]; then
+            python3 tools/release_channels.py resume --plan "$PLAN_FILE" --output "$PLAN_FILE"
+          else
+            python3 tools/release_channels.py prepare --channel "$CHANNEL" --date "$RELEASE_DATE" --version "$RELEASE_VERSION" --as-of "$AS_OF" --output "$PLAN_FILE"
+          fi
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          plan = json.loads(Path(os.environ['PLAN_FILE']).read_text())
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              for key in ('publish', 'sha', 'date', 'gradle_task', 'variant', 'tag'):
+                  value = plan.get(key, '')
+                  if isinstance(value, bool):
+                      value = str(value).lower()
+                  output.write(f'{key}={value}\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('### 发布选择\n```json\n' + json.dumps(plan, ensure_ascii=False, indent=2) + '\n```\n')
+          PY
+      - name: Persist original release plan
+        if: steps.restore.outputs.restored != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-plan-${{ inputs.channel }}
+          path: ${{ env.PLAN_FILE }}
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/checkout@v4
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          ref: ${{ steps.plan.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android
+        if: steps.plan.outputs.publish == 'true'
+      - name: Decode signing key
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          SIGNING_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from tools.verify_release_apks import normalize_certificate_sha256
+          required = ['KEYSTORE_BASE64', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD', 'RELEASE_TOKEN']
+          missing = [key for key in required if not os.environ.get(key)]
+          if missing:
+              raise SystemExit('Action Key 环境缺少 secrets：' + ', '.join(missing) + '；配置步骤见 docs/RELEASING.md')
+          normalize_certificate_sha256(os.environ.get('SIGNING_CERT_SHA256', ''))
+          PY
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/badger-release.keystore"
+      - name: Build selected channel
+        if: steps.plan.outputs.publish == 'true'
+        working-directory: source
+        env:
+          BADGER_RELEASE_DATE: ${{ steps.plan.outputs.date }}
+          GRADLE_TASK: ${{ steps.plan.outputs.gradle_task }}
+          KEYSTORE_FILE: ${{ runner.temp }}/badger-release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash ./gradlew ":app:$GRADLE_TASK" --stacktrace
+      - name: Verify APK signatures and embedded versions
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          APK_DIR: source/app/build/outputs/apk/${{ steps.plan.outputs.variant }}
+          SIGNING_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: python3 tools/verify_release_apks.py --plan "$PLAN_FILE" --apk-dir "$APK_DIR" --expected-cert-sha256 "$SIGNING_CERT_SHA256"
+      - name: Upload arm64-v8a APK
+        if: steps.plan.outputs.publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.channel }}-arm64-v8a
+          path: source/app/build/outputs/apk/${{ steps.plan.outputs.variant }}/*-arm64-v8a.apk
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload armeabi-v7a APK
+        if: steps.plan.outputs.publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.channel }}-armeabi-v7a
+          overwrite: true
+          path: source/app/build/outputs/apk/${{ steps.plan.outputs.variant }}/*-armeabi-v7a.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload x86_64 APK
+        if: steps.plan.outputs.publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.channel }}-x86_64
+          overwrite: true
+          path: source/app/build/outputs/apk/${{ steps.plan.outputs.variant }}/*-x86_64.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish verified APKs and mapping
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          APK_DIR: source/app/build/outputs/apk/${{ steps.plan.outputs.variant }}
+          MAPPING_FILE: source/app/build/outputs/mapping/${{ steps.plan.outputs.variant }}/mapping.txt
+          SIGNING_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: |
+          python3 tools/release_channels.py publish --plan "$PLAN_FILE" --apk-dir "$APK_DIR" \
+            --mapping "$MAPPING_FILE" --expected-cert-sha256 "$SIGNING_CERT_SHA256"
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/badger-release.keystore"

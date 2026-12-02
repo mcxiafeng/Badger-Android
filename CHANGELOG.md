@@ -1,7 +1,53 @@
 # Badger 更新日志
 
-本文件记录每次 Alpha / Beta / RC / 正式分发的改动。格式规范见 [docs/VERSIONING.md](VERSIONING.md)。
+本文件记录合入相关变更时维护的中文更新说明；未分发内容单独标注。Foxfire / Trail / Hearth 发布时附上所选源码提交中的本文件，不生成机器人版本提交。规则见 [docs/VERSIONING.md](docs/VERSIONING.md)。
 
-## Badger 0.1.0（未分发）
+## Badger 1.0.0 新渠道（未分发）
 
-版本体系建立：`version.properties` 起始 `VERSION_NAME=0.1.0`，`VERSION_CODE=3`，各渠道序号为 0。尚无对外分发的 Alpha / Beta 版本。
+本节记录新渠道中尚未分发的改动，不代表已经创建 GitHub Release，也不代表授权 `1.0.0` Hearth 稳定发布。基础版本依据下方用户指定的历史 Beta 校正为 `1.0.0`，历史下限仍为 3；不推断下一次 PATCH/MINOR。
+
+### 新增
+
+- 定义 Den、Foxfire、Trail、Hearth 四个真实 Gradle buildType：`den`、`foxfire`、`trail`、`hearth`，`BuildConfig.BUILD_TYPE` 与渠道名一致。Den 用于开发验证；Foxfire 为每日 Edge；Trail 为每周精选；Hearth 为手动授权的稳定版。
+- 增加 Foxfire 每日 UTC+8 01:17 选取前一完整日 master first-parent 最后提交的流程，无提交则跳过，构建失败不回退更早源码。
+- 增加 Trail 周一等待同次 Foxfire 结束后，选取上一完整自然周内来源日期最新的已成功发布 Foxfire 的流程，以精确同一 SHA 重新构建 `.trail` 包，并记录来源 Foxfire Tag。当天 Foxfire 失败不阻断周发布，取消运行则跳过 Trail。
+- 增加构建前保存的 `release-plan-<channel>` artifact，保留 30 天；Actions 原运行重跑恢复原 SHA、日期、来源 Tag 和版本号。尚无保存计划时，首次选期与周一判断使用原始运行 `created_at` 的 UTC+8 日期，默认选期通过 `--as-of` 固定。
+- 增加三个 ABI APK 的固定签名证书、文件名、包名、版本、非调试属性和原生 ABI 检查；公开发布 CLI 同样要求并校验预期证书指纹。
+- 增加永久 Release 附件 `mapping.txt`，在 `release-manifest.json` 中记录映射信息，`SHA256SUMS` 同时覆盖三个 APK 与混淆映射，便于按具体版本还原崩溃。
+- 新增 [发布操作手册](docs/RELEASING.md)，说明密钥核对、GitHub 配置、首次发布、下载验收、重跑与排障。
+
+### 优化
+
+- 构建任务统一为 `assembleDen`、`assembleFoxfire`、`assembleTrail`、`assembleHearth`，APK 输出目录对应 `apk/den/`、`apk/foxfire/`、`apk/trail/`、`apk/hearth/`。通过 `beforeVariants` 禁用内置 `debug` / `release` 变体，旧任务不再可用，不提供兼容别名。
+- Den 专属资源迁至 `app/src/den/`；分发签名配置名称改为 `hearth`，Hearth 原正式包名和签名密钥不变。
+- 按用户指定的历史 Beta 将基础版本校正为 `VERSION_NAME=1.0.0`，历史下限字段保持 `VERSION_CODE_FLOOR=3`；旧 `VERSION_CODE` 无兼容别名，Alpha/Beta 序号字段也已移除。分发版本号按选期日期与渠道序位生成，须严格高于历史下限并在各渠道包名内分别严格递增；同渠道基础语义化版本也不得回退。不再自动递增或提交版本文件。
+- 发布先建立草稿，全部 APK、来源清单和校验和上传完成后才公开；精确重试校验不可变来源，只修复匹配的草稿，不覆盖已公开 Release。
+- Hearth 仅从 Actions 手动授权入口准备发布，冻结当时 origin/master 的 SHA；master 前进后构建及重跑仍使用原 SHA，并要求其仍在 master 祖先链中。版本输入须匹配冻结来源的基础版本。只有 Hearth 可成为 Latest，不再通过推送 Tag 触发发布。
+- 发布工作流默认 token 仅具备 `contents: read` 与 `actions: read`；仅最终公开发布步骤使用本仓库专用 `RELEASE_TOKEN`，支持历史选源涉及工作流差异的发布。
+- 复用公开版本时核对三个 APK 与映射的记录、附件名称与大小、`uploaded` 状态、SHA-256 格式及校验和附件存在；缺失或不完整的公开清单会阻止相关操作，不猜测或覆盖修复。该检查不等于下载远端产物重新计算哈希。
+- 统一 JDK 21 工具链（不限定厂商）、Android SDK Platform 37 与 Build Tools 36.0.0；Actions 复用预装 SDK，组件安装失败立即中止。
+- Foxfire、Trail、Hearth 在 `Action Key` 配置五项 Secret 和必填证书变量 `SIGNING_CERT_SHA256`。Environment 审批发生在选源与构建前，日更和周更也会等待。
+- master/手动 Den CI 从仓库 Secret `DEN_KEYSTORE_BASE64` 恢复固定开发签名；PR 不读取密钥 Secret、不上传产物。Den artifact 按 ABI 分开请求最多保留 3 天，分发 artifact 请求最多保留 30 天，实际受仓库和组织策略限制；主 CI 不运行测试。
+
+### 修复
+
+- Den 签名不再复制默认 `debug` 配置。本地首次执行 `validateSigningDen` 时，由依赖任务 `generateDenKeystore` 自动生成仓库外的 `~/.android/badger-den.keystore`（别名 `den`），后续复用；非 PR CI 使用配置好的固定密钥，无需逐次提供开发密码，分发签名密钥不受影响。
+- `BUILD_DATE` 使用实际 UTC+8 构建日期，与来源日、周选期及重跑计划日期分开。
+- 修正 README 中过时的 Build Tools 版本、构建变体和机器专属 JDK 路径说明，补充 Actions 手动选期与补跑入口。
+- 修正本文件指向版本规则的相对链接。
+- 移除 QQ 自动推送工作流及发布链路中的 QQ 自动化依赖。
+
+### 注意事项
+
+- Den 包名改为 `.den`，固定版本号仍为 3，使用首次自动生成的独立开发密钥。Den 独立安装，不覆盖旧 Debug，也不自动迁移旧包数据；此次变更不授权卸载旧应用或删除其数据。Hearth 保留原正式安装身份。Foxfire / Trail 不覆盖历史 `.alpha` / `.beta`，不执行静默跨包数据迁移，历史数据库兼容规则继续有效。
+- 同渠道旧日期补发若版本号低于已公开版本则拒绝；跨渠道互不阻断。同一天不能发布第二个不同版本的 Hearth，公开产物不可覆盖。
+- Re-run jobs 恢复原计划；计划过期、有歧义或缺失时拒绝重新选源，包括计划被手动删除或首次运行在保存前失败。新的 Run workflow 是一次新选择，补发须显式填写原目标日期，不能视为原计划恢复。
+- GitHub 定时任务可能延迟、漏跑或因公共仓库长期无活动而停用，需从 Actions 检查并手动补跑；本地验证不能替代远端发布验收。
+- 历史基准校正不代表新版本分发；`1.0.0` Hearth 正式发布仍需用户明确批准。旧 `.beta` 只有在包名与签名一致且通过版本检查时才能覆盖升级，不能只靠更大版本号；本次不改变 Trail 包名，也不迁移或删除旧数据。
+
+## 历史 1.0.0-beta（用户指定基准）
+
+- 用户指定上一发布 APK 为 `Badger-1.0.0-beta-3-arm64-v8a-20260612-1203.apk`。按已分发版本保护历史数据和数据库迁移；不能因没有 GitHub Tag/Release 就认定未分发。
+- 历史源码 `d83b7f6a:app/build.gradle.kts` 支持 `versionName=1.0.0-beta`、`versionCode=3`、包名 `top.mcxiafeng.badger.beta` 及对应命名规则；该 Git 引用不是已确认的此 APK 构建 SHA。
+- 实际旧 APK 尚未找到，未核验其安装 Manifest、签名证书、证书指纹或文件 SHA-256。取得文件后再验证历史签名身份和安装兼容性。
+- 文件名中的时间标识不作为真实发布时间；本节不补造旧版功能或发布日志。证据边界见 [历史基准说明](docs/VERSIONING.md#31-历史发布基准与证据边界)。
