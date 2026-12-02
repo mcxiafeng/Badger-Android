@@ -56,7 +56,7 @@ https://xhslink.com/example
 相关回归包含联系人和名片 ViewModel、Repository、名片交互、平台字段和 Miuix NavDisplay。可运行：
 
 ```bash
-./gradlew :app:testDebugUnitTest --tests '*ParsePlatformInputUseCaseTest' --tests '*AddPlatformViewModelTest' --tests '*AddPlatformScreenTest' --tests '*AddContactPlatformsTest' :app:assembleDebug
+./gradlew :app:testDenUnitTest --tests '*ParsePlatformInputUseCaseTest' --tests '*AddPlatformViewModelTest' --tests '*AddPlatformScreenTest' --tests '*AddContactPlatformsTest' :app:assembleDen
 ```
 
 设备检查使用无障碍元素树、真实点击和日志，不截图。已在现有模拟器检查我的名片入口、联系人入口、自动输入、手动搜索、字母定位、合并保存、返回详情刷新与未保存返回确认；临时测试联系人已清理。另已确认后台进程结束后以新 PID 冷启动，添加页面、原输入和识别数量恢复正确，验证草稿随后退出清理。

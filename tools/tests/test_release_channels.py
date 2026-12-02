@@ -1,0 +1,546 @@
+"""Regression tests for release selection and the draft-to-published boundary."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+from unittest.mock import Mock, patch
+
+from tools import release_channels as rc
+SHA = "a" * 40
+OTHER_SHA = "b" * 40
+TODAY = date(2026, 12, 7)  # Monday
+SUNDAY = date(2026, 12, 6)
+SATURDAY = date(2026, 12, 5)
+BASE = "0.1.0"
+
+
+def plan(channel="foxfire", day=SUNDAY, sha=SHA, source_tag=None):
+    return rc.build_plan(channel, day, sha, BASE, source_tag=source_tag)
+
+
+def public_manifest(item):
+    records = [dict(name=rc.apk_name(item, abi), abi=abi, size=42,
+                    sha256=hashlib.sha256(abi.encode()).hexdigest()) for abi in rc.ABIS]
+    mapping = dict(name=rc.MAPPING, size=64, sha256=hashlib.sha256(b"mapping").hexdigest())
+    return dict(item, apks=records, mapping=mapping)
+
+
+def release(item, draft=False, prerelease=True, **extra):
+    records = public_manifest(item)["apks"]
+    assets = [dict(name=record["name"], size=record["size"]) for record in records]
+    assets.extend([dict(name=rc.MANIFEST, size=1024), dict(name=rc.CHECKSUMS, size=300),
+                   dict(name=rc.MAPPING, size=public_manifest(item)["mapping"]["size"])])
+    for asset in assets:
+        asset["state"] = "uploaded"
+    result = dict(tag_name=item["tag"], draft=draft, prerelease=prerelease,
+                  target_commitish=item["sha"], assets=assets)
+    result.update(extra)
+    return result
+
+
+def fake_services(manifests=()):
+    git = Mock(spec=rc.Git)
+    git.head.return_value = SHA
+    git.daily_source.return_value = SHA
+    git.properties.return_value = (BASE, 3)
+    entries = [release(item) for item in manifests]
+    by_tag = {item["tag"]: public_manifest(item) for item in manifests}
+    git.tag_sha.side_effect = lambda tag: by_tag.get(tag, {}).get("sha")
+    gh = Mock(spec=rc.GitHub)
+    gh.releases.return_value = entries
+    gh.manifest.side_effect = lambda entry: by_tag.get(entry["tag_name"])
+    return git, gh
+
+
+class DateAndVersionTests(unittest.TestCase):
+    def test_defaults_and_year_rollover(self):
+        self.assertEqual(rc.selected_date("foxfire", today=date(2027, 1, 1)), date(2026, 12, 31))
+        self.assertEqual(rc.selected_date("trail", today=date(2027, 1, 4)), date(2027, 1, 3))
+        self.assertEqual(rc.selected_date("trail", today=date(2027, 1, 3)), date(2026, 12, 27))
+        self.assertEqual(rc.selected_date("hearth", today=TODAY), TODAY)
+
+    def test_incomplete_future_and_non_sunday_rejected(self):
+        cases = [("foxfire", "2026-12-07"), ("foxfire", "2026-12-08"),
+                 ("trail", "2026-12-07"), ("trail", "2026-12-05"),
+                 ("hearth", "2026-12-08")]
+        for channel, supplied in cases:
+            with self.subTest(channel=channel, supplied=supplied), self.assertRaises(rc.ReleaseError):
+                rc.selected_date(channel, supplied, TODAY)
+
+    def test_malformed_dates_and_versions(self):
+        for value in ("2026-2-03", "2026-02-30", "20261206", "2026-12-06Z", "", None):
+            with self.subTest(date=value), self.assertRaises(rc.ReleaseError):
+                rc.parse_date(value)
+        for value in ("v1.2.3", "01.2.3", "1.2", "1.2.3-beta.1", "1.2.3+meta", "1.2.3\n", None):
+            with self.subTest(version=value), self.assertRaises(rc.ReleaseError):
+                rc.version(value)
+
+    def test_codes_stable_ordered_and_bounded(self):
+        codes = [rc.distribution_code(SUNDAY, channel) for channel in rc.CHANNELS]
+        self.assertEqual(codes, [202612061, 202612062, 202612063])
+        self.assertGreater(rc.distribution_code(TODAY, "foxfire"), codes[-1])
+        self.assertEqual(rc.distribution_code(SUNDAY, "foxfire", codes[0] - 1), codes[0])
+        for floor in (2, True, codes[0], codes[0] + 1, rc.MAX_CODE + 1):
+            with self.subTest(floor=floor), self.assertRaises(rc.ReleaseError):
+                rc.distribution_code(SUNDAY, "foxfire", floor)
+
+    def test_properties_reject_old_scheme_and_malformed_floor(self):
+        valid = "# comment\nVERSION_NAME=0.1.0\nVERSION_CODE_FLOOR=3\n"
+        self.assertEqual(rc.source_properties(valid), (BASE, 3))
+        invalid = [valid + "ALPHA_SEQUENCE=0\n", valid + "BETA_SEQUENCE=0\n",
+                   valid + "VERSION_NAME=0.2.0", valid.replace("FLOOR=3", "FLOOR=0"),
+                   valid.replace("FLOOR=3", "FLOOR=3.0"), valid.replace("NAME=0.1.0", "NAME=0.1"),
+                   valid.replace("VERSION_CODE_FLOOR", "VERSION_CODE"),
+                   valid.replace("FLOOR=3", "FLOOR=+3"), valid.replace("FLOOR=3", "FLOOR=03"),
+                   valid + "VERSION_CODE=3\n", valid + "UNKNOWN=1\n"]
+        for text in invalid:
+            with self.subTest(properties=text), self.assertRaises(rc.ReleaseError):
+                rc.source_properties(text)
+
+
+class GitHistoryTests(unittest.TestCase):
+    """Use actual Git timestamps, merges and tags, not only mocks of the selection."""
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.cmd("init", "--initial-branch=master")
+        self.cmd("config", "user.name", "Release Tests")
+        self.cmd("config", "user.email", "release-tests@example.invalid")
+        self.git = rc.Git(runner=lambda args: self.cmd(*args[1:]))
+
+    def cmd(self, *args, env=None):
+        result = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True,
+                                text=True, encoding="utf-8", env=env, check=True)
+        return result.stdout.strip()
+
+    def commit(self, timestamp, message="commit"):
+        env = dict(os.environ, GIT_AUTHOR_DATE=timestamp, GIT_COMMITTER_DATE=timestamp)
+        self.cmd("commit", "--allow-empty", "-m", message, env=env)
+        sha = self.cmd("rev-parse", "HEAD")
+        self.cmd("update-ref", "refs/remotes/origin/master", sha)
+        return sha
+
+    def test_midnight_is_exclusive_and_empty_day_skips(self):
+        before = self.commit("2026-12-05T23:59:59+08:00")
+        start = self.commit("2026-12-06T00:00:00+08:00")
+        selected = self.commit("2026-12-06T23:59:59+08:00")
+        self.commit("2026-12-07T00:00:00+08:00")
+        self.assertEqual(self.git.daily_source(SUNDAY), selected)
+        self.assertNotEqual(start, before)
+        self.assertIsNone(self.git.daily_source(date(2026, 12, 4)))
+        self.assertIsNone(self.git.daily_source(date(2026, 12, 8)))
+
+    def test_first_parent_ignores_side_branch_commit(self):
+        root = self.commit("2026-12-05T12:00:00+08:00")
+        self.cmd("checkout", "-b", "topic")
+        side = self.commit("2026-12-06T23:00:00+08:00")
+        self.cmd("checkout", "master")
+        main = self.commit("2026-12-06T10:00:00+08:00")
+        env = dict(os.environ, GIT_AUTHOR_DATE="2026-12-07T01:00:00+08:00",
+                   GIT_COMMITTER_DATE="2026-12-07T01:00:00+08:00")
+        self.cmd("merge", "--no-ff", "topic", "-m", "merge", env=env)
+        self.cmd("update-ref", "refs/remotes/origin/master", "HEAD")
+        self.assertEqual(self.git.daily_source(SUNDAY), main)
+        self.assertNotIn(main, (root, side))
+
+    def test_nonmonotonic_timestamps_follow_first_parent_order(self):
+        self.commit("2026-12-06T22:00:00+08:00")
+        later_in_history = self.commit("2026-12-06T08:00:00+08:00")
+        self.assertEqual(self.git.daily_source(SUNDAY), later_in_history)
+        self.commit("2026-12-05T23:00:00+08:00")
+        self.assertEqual(self.git.daily_source(SUNDAY), later_in_history)
+
+    def test_annotated_and_lightweight_remote_tags_resolve(self):
+        sha = self.commit("2026-12-06T08:00:00+08:00")
+        self.cmd("remote", "add", "origin", str(self.root))
+        self.cmd("tag", "v0.1.0")
+        self.cmd("tag", "-a", "v0.2.0", "-m", "annotated")
+        self.assertEqual(self.git.tag_sha("v0.1.0"), sha)
+        self.assertEqual(self.git.tag_sha("v0.2.0"), sha)
+        self.assertIsNone(self.git.tag_sha("v0.3.0"))
+        with self.assertRaises(rc.ReleaseError):
+            self.git.tag_sha("--upload-pack=evil")
+
+
+class PrepareTests(unittest.TestCase):
+    def test_empty_day_has_explicit_skip_shape(self):
+        git, gh = fake_services()
+        git.daily_source.return_value = None
+        item = rc.prepare("foxfire", None, None, git, gh, TODAY)
+        self.assertFalse(item["publish"])
+        self.assertIsNone(item["sha"])
+        self.assertIsNone(item["tag"])
+        self.assertEqual(item["date"], SUNDAY.isoformat())
+        self.assertEqual(item["gradle_task"], "assembleFoxfire")
+        git.properties.assert_not_called()
+
+    def test_foxfire_uses_source_properties_and_rejects_mismatched_version(self):
+        git, gh = fake_services()
+        git.properties.return_value = ("0.2.0", 3)
+        item = rc.prepare("foxfire", None, None, git, gh, TODAY)
+        self.assertEqual(item["version_name"], "0.2.0-foxfire.20261206")
+        with self.assertRaisesRegex(rc.ReleaseError, "Requested version"):
+            rc.prepare("foxfire", None, "0.1.0", git, gh, TODAY)
+
+    def test_hearth_requires_matching_manual_version(self):
+        git, gh = fake_services()
+        with self.assertRaisesRegex(rc.ReleaseError, "requires --version"):
+            rc.prepare("hearth", None, None, git, gh, TODAY)
+        item = rc.prepare("hearth", None, BASE, git, gh, TODAY)
+        self.assertEqual(item["tag"], "v0.1.0")
+        self.assertEqual(item["variant"], "hearth")
+        self.assertEqual(item["gradle_task"], "assembleHearth")
+        self.assertEqual(item["version_code"], 202612073)
+        git.daily_source.assert_not_called()
+
+    def test_trail_selects_manifest_date_not_publication_order(self):
+        latest = plan()
+        older = plan(day=SATURDAY, sha=OTHER_SHA)
+        git, gh = fake_services([latest, older])
+        git.daily_source.side_effect = lambda day: SHA if day == SUNDAY else OTHER_SHA
+        gh.releases.return_value[0]["published_at"] = "2026-12-06T01:00:00Z"
+        gh.releases.return_value[1]["published_at"] = "2026-12-07T02:00:00Z"
+        item = rc.prepare("trail", None, None, git, gh, TODAY)
+        self.assertEqual(item["sha"], SHA)
+        self.assertEqual(item["source_tag"], latest["tag"])
+        self.assertEqual(item["version_code"], 202612062)
+
+    def test_trail_skips_draft_and_previous_week_without_fetching_manifests(self):
+        old = plan(day=date(2026, 11, 29))
+        draft = plan(day=SATURDAY)
+        git, gh = fake_services([old, draft])
+        gh.releases.return_value[1]["draft"] = True
+        item = rc.prepare("trail", None, None, git, gh, TODAY)
+        self.assertFalse(item["publish"])
+        gh.manifest.assert_not_called()
+
+    def test_trail_missing_latest_manifest_neither_falls_back_nor_skips(self):
+        latest = plan()
+        older = plan(day=SATURDAY, sha=OTHER_SHA)
+        for candidates in ([latest], [older, latest]):
+            with self.subTest(has_earlier_candidate=len(candidates) > 1):
+                git, gh = fake_services(candidates)
+                git.daily_source.side_effect = lambda day: SHA if day == SUNDAY else OTHER_SHA
+                manifests = {item["tag"]: public_manifest(item) for item in candidates}
+                gh.manifest.side_effect = lambda entry: (
+                    None if entry["tag_name"] == latest["tag"] else manifests[entry["tag_name"]])
+                with self.assertRaisesRegex(rc.ReleaseError, "has no manifest"):
+                    rc.prepare("trail", None, None, git, gh, TODAY)
+                gh.release_call.assert_not_called()
+
+    def test_trail_rejects_lineage_metadata_and_tag_mismatches(self):
+        for field, value in (("sha", OTHER_SHA), ("version_name", "0.2.0-foxfire.20261206"),
+                             ("channel", "trail"), ("version_code", 202612062),
+                             ("date", "2026-11-29")):
+            with self.subTest(field=field):
+                source = plan()
+                git, gh = fake_services([source])
+                bad = dict(source, **{field: value})
+                gh.manifest.side_effect = None
+                gh.manifest.return_value = bad
+                with self.assertRaises(rc.ReleaseError):
+                    rc.prepare("trail", None, None, git, gh, TODAY)
+        git, gh = fake_services([plan()])
+        git.tag_sha.side_effect = None
+        git.tag_sha.return_value = OTHER_SHA
+        with self.assertRaisesRegex(rc.ReleaseError, "Tag SHA"):
+            rc.prepare("trail", None, None, git, gh, TODAY)
+
+    def test_ancestry_failure_prevents_release(self):
+        git, gh = fake_services([plan()])
+        git.ancestor.side_effect = rc.ReleaseError("not ancestor")
+        with self.assertRaisesRegex(rc.ReleaseError, "not ancestor"):
+            rc.prepare("trail", None, None, git, gh, TODAY)
+
+    def test_exact_published_release_is_idempotent_even_after_newer_release(self):
+        source = plan()
+        newer = plan(channel="hearth", day=TODAY)
+        git, gh = fake_services([source, newer])
+        item = rc.prepare("foxfire", None, None, git, gh, TODAY)
+        self.assertFalse(item["publish"])
+        self.assertEqual(item["sha"], SHA)
+
+    def test_exact_published_release_with_bad_manifest_is_never_overwritten(self):
+        git, gh = fake_services([plan()])
+        gh.manifest.side_effect = None
+        gh.manifest.return_value = dict(plan(), sha=OTHER_SHA)
+        with self.assertRaisesRegex(rc.ReleaseError, "metadata conflict"):
+            rc.prepare("foxfire", None, None, git, gh, TODAY)
+
+    def test_matching_draft_retry_and_mismatched_target_rejection(self):
+        git, gh = fake_services()
+        item = plan()
+        draft = release(item, draft=True)
+        gh.releases.return_value = [draft]
+        gh.manifest.side_effect = None
+        gh.manifest.return_value = None
+        self.assertTrue(rc.prepare("foxfire", None, None, git, gh, TODAY)["publish"])
+        draft["target_commitish"] = "master"
+        with self.assertRaisesRegex(rc.ReleaseError, "exact source SHA"):
+            rc.prepare("foxfire", None, None, git, gh, TODAY)
+
+    def test_conflicting_orphan_tag_rejected(self):
+        git, gh = fake_services()
+        git.tag_sha.side_effect = None
+        git.tag_sha.return_value = OTHER_SHA
+        with self.assertRaisesRegex(rc.ReleaseError, "Tag SHA"):
+            rc.prepare("foxfire", None, None, git, gh, TODAY)
+
+    def test_newer_hearth_does_not_block_independent_foxfire_app(self):
+        git, gh = fake_services([plan(channel="hearth", day=TODAY)])
+        item = rc.prepare("foxfire", None, None, git, gh, TODAY)
+        self.assertTrue(item["publish"])
+        self.assertEqual(item["version_code"], 202612061)
+
+    def test_older_period_same_channel_is_rejected(self):
+        git, gh = fake_services([plan()])
+        with self.assertRaisesRegex(rc.ReleaseError, "Backfill"):
+            rc.prepare("foxfire", SATURDAY.isoformat(), None, git, gh, TODAY)
+
+    def test_later_date_cannot_lower_same_channel_base_version(self):
+        git, gh = fake_services([plan(day=SATURDAY)])
+        git.properties.return_value = ("0.0.1", 3)
+        with self.assertRaisesRegex(rc.ReleaseError, "Semantic version rollback"):
+            rc.prepare("foxfire", None, None, git, gh, TODAY)
+
+    def test_semantic_versions_use_numeric_components(self):
+        old = rc.build_plan("foxfire", SATURDAY, SHA, "0.9.0")
+        git, gh = fake_services([old])
+        git.properties.return_value = ("0.10.0", 3)
+        self.assertTrue(rc.prepare("foxfire", None, None, git, gh, TODAY)["publish"])
+
+    def test_published_version_suffix_must_match_channel_and_date(self):
+        for value in ("0.1.0-trail.20261205", "0.1.0-foxfire.20261206", "0.1.0"):
+            git, gh = fake_services([plan(day=SATURDAY)])
+            gh.manifest.side_effect = None
+            gh.manifest.return_value = dict(public_manifest(plan(day=SATURDAY)), version_name=value)
+            with self.subTest(version_name=value), self.assertRaisesRegex(rc.ReleaseError, "suffix"):
+                rc.prepare("foxfire", None, None, git, gh, TODAY)
+
+    def test_same_day_second_hearth_version_is_rejected(self):
+        git, gh = fake_services([plan(channel="hearth", day=TODAY)])
+        git.properties.return_value = ("0.2.0", 3)
+        with self.assertRaisesRegex(rc.ReleaseError, "Backfill"):
+            rc.prepare("hearth", None, "0.2.0", git, gh, TODAY)
+
+
+class PublicReleaseIntegrityTests(unittest.TestCase):
+    def test_complete_published_release_is_immutable(self):
+        git, gh = fake_services([plan()])
+        item = rc.prepare("foxfire", None, None, git, gh, TODAY)
+        self.assertFalse(item["publish"])
+        gh.release_call.assert_not_called()
+
+    def test_missing_public_asset_prevents_retry_skip_and_any_mutation(self):
+        for missing_index in range(len(release(plan())["assets"])):
+            git, gh = fake_services([plan()])
+            gh.releases.return_value[0]["assets"].pop(missing_index)
+            with self.subTest(asset_index=missing_index), self.assertRaisesRegex(rc.ReleaseError, "must contain"):
+                rc.publish(plan(), "does-not-exist", git, gh, TODAY)
+            gh.release_call.assert_not_called()
+
+    def test_trail_never_selects_a_source_missing_an_abi(self):
+        git, gh = fake_services([plan()])
+        gh.releases.return_value[0]["assets"].pop(0)
+        with self.assertRaisesRegex(rc.ReleaseError, "must contain"):
+            rc.prepare("trail", None, None, git, gh, TODAY)
+        gh.release_call.assert_not_called()
+
+    def test_missing_or_duplicate_manifest_abi_records_rejected(self):
+        for mutation in (lambda records: records.pop(),
+                         lambda records: records.__setitem__(1, dict(records[0]))):
+            git, gh = fake_services([plan()])
+            manifest = public_manifest(plan())
+            mutation(manifest["apks"])
+            gh.manifest.side_effect = None
+            gh.manifest.return_value = manifest
+            with self.assertRaisesRegex(rc.ReleaseError, "three ABI|duplicate or missing"):
+                rc.prepare("foxfire", None, None, git, gh, TODAY)
+
+    def test_manifest_record_name_hash_and_size_are_validated(self):
+        invalid = [("name", "../untrusted.apk"), ("abi", "universal"),
+                   ("sha256", "g" * 64), ("sha256", "a" * 63),
+                   ("size", 0), ("size", -1), ("size", True), ("size", "42"), ("size", 43)]
+        for key, value in invalid:
+            git, gh = fake_services([plan()])
+            manifest = public_manifest(plan())
+            manifest["apks"][0][key] = value
+            gh.manifest.side_effect = None
+            gh.manifest.return_value = manifest
+            with self.subTest(field=key, value=value), self.assertRaises(rc.ReleaseError):
+                rc.prepare("trail", None, None, git, gh, TODAY)
+
+    def test_asset_sizes_and_upload_completion_match_manifest(self):
+        cases = ((0, "size", 41), (0, "size", True), (0, "size", None),
+                 (3, "size", 0), (4, "size", "300"), (0, "state", "starter"))
+        for index, field, value in cases:
+            git, gh = fake_services([plan()])
+            gh.releases.return_value[0]["assets"][index][field] = value
+            with self.subTest(asset=index, field=field, value=value), self.assertRaisesRegex(rc.ReleaseError, field):
+                rc.prepare("foxfire", None, None, git, gh, TODAY)
+
+    def test_missing_downloadable_manifest_prevents_published_skip(self):
+        git, gh = fake_services([plan()])
+        gh.manifest.side_effect = None
+        gh.manifest.return_value = None
+        with self.assertRaisesRegex(rc.ReleaseError, "no manifest"):
+            rc.prepare("foxfire", None, None, git, gh, TODAY)
+
+    def test_partial_draft_assets_remain_retryable(self):
+        git, gh = fake_services([plan()])
+        entry = gh.releases.return_value[0]
+        entry["draft"] = True
+        entry["assets"] = [dict(name=rc.MANIFEST, size=1024)]
+        self.assertTrue(rc.prepare("foxfire", None, None, git, gh, TODAY)["publish"])
+
+
+class ResumeTests(unittest.TestCase):
+    def test_hearth_retains_original_period_and_sha_after_master_advances(self):
+        item = plan("hearth", TODAY)
+        git, gh = fake_services()
+        git.head.return_value = OTHER_SHA
+        resumed = rc.resume(item, git, gh, TODAY + timedelta(days=1))
+        self.assertEqual(resumed, item)
+        git.ancestor.assert_called_with(SHA)
+        gh.release_call.assert_not_called()
+
+    def test_trail_retains_original_source_when_later_candidate_appears(self):
+        original = plan(day=SATURDAY, sha=OTHER_SHA)
+        later = plan()
+        item = plan("trail", sha=OTHER_SHA, source_tag=original["tag"])
+        git, gh = fake_services([original, later])
+        git.daily_source.side_effect = lambda day: OTHER_SHA if day == SATURDAY else SHA
+        with patch.object(rc, "trail_source", side_effect=AssertionError("must not reselect")):
+            self.assertEqual(rc.resume(item, git, gh, TODAY + timedelta(days=1)), item)
+        gh.release_call.assert_not_called()
+
+    def test_resume_published_plan_validates_assets_and_skips(self):
+        git, gh = fake_services([plan()])
+        resumed = rc.resume(plan(), git, gh, TODAY)
+        self.assertFalse(resumed["publish"])
+        gh.releases.return_value[0]["assets"].pop()
+        with self.assertRaisesRegex(rc.ReleaseError, "must contain"):
+            rc.resume(plan(), git, gh, TODAY)
+        gh.release_call.assert_not_called()
+
+    def test_no_source_skip_is_preserved_without_reselecting(self):
+        item = rc.build_plan("foxfire", SUNDAY)
+        git, gh = fake_services()
+        self.assertEqual(rc.resume(item, git, gh, TODAY), item)
+        git.check.assert_not_called()
+        gh.releases.assert_not_called()
+        for changes in ({"publish": True}, {"tag": "v0.1.0"}, {"version_code": 3}):
+            with self.subTest(changes=changes), self.assertRaises(rc.ReleaseError):
+                rc.resume(dict(item, **changes), git, gh, TODAY)
+
+
+class AdapterAndGuardTests(unittest.TestCase):
+    @patch.dict(os.environ, {"GH_TOKEN": "test-only", "GH_REPO": "owner/repo",
+                             "GITHUB_REPOSITORY": "owner/repo"})
+    def test_api_pagination_and_manifest_download_use_fixed_arguments(self):
+        item = plan()
+        entry = release(item)
+        def runner(args):
+            if args[1] == "api":
+                return json.dumps([[entry], []])
+            directory = Path(args[args.index("--dir") + 1])
+            (directory / rc.MANIFEST).write_text(json.dumps(item), encoding="utf-8")
+            return ""
+        mocked = Mock(side_effect=runner)
+        gh = rc.GitHub(runner=mocked)
+        self.assertEqual(gh.releases(), [entry])
+        self.assertEqual(gh.manifest(entry), item)
+        self.assertEqual(gh.manifest(entry), item)  # download cached once
+        self.assertEqual(mocked.call_count, 2)
+        self.assertIn("--paginate", mocked.call_args_list[0].args[0])
+        self.assertIn("--slurp", mocked.call_args_list[0].args[0])
+        self.assertEqual(mocked.call_args_list[1].args[0][:4], ["gh", "release", "download", item["tag"]])
+
+    def test_master_full_history_and_pull_request_guards(self):
+        def runner(args):
+            if args[1:] == ["rev-parse", "--show-prefix"]:
+                return ""
+            if args[1:] == ["branch", "--show-current"]:
+                return "master"
+            if "--is-shallow-repository" in args:
+                return "false"
+            return SHA
+        git = rc.Git(runner=runner)
+        with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/master", "GITHUB_EVENT_NAME": "workflow_dispatch"}):
+            git.check()
+        for env in ({"GITHUB_REF": "refs/heads/topic"}, {"GITHUB_EVENT_NAME": "pull_request"},
+                    {"GITHUB_EVENT_NAME": "pull_request_target"}):
+            with patch.dict(os.environ, env), self.subTest(env=env), self.assertRaises(rc.ReleaseError):
+                git.check()
+        with self.assertRaisesRegex(rc.ReleaseError, "master checkout"):
+            rc.Git(runner=lambda args: "" if "--show-prefix" in args else "topic").check()
+
+    @patch.dict(os.environ, {"GH_TOKEN": "test-only", "GITHUB_REPOSITORY": "owner/repo"})
+    def test_fork_repository_mismatch_rejected(self):
+        with self.assertRaisesRegex(rc.ReleaseError, "workflow repository"):
+            rc.GitHub(repo="fork/repo")
+
+    def test_cli_writes_json_separately_from_diagnostics(self):
+        git, gh = fake_services()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "plan.json"
+            with patch.object(rc, "Git", return_value=git), patch.object(rc, "GitHub", return_value=gh), \
+                    patch.object(rc, "prepare", return_value=self.expected_plan()) as prepare_mock:
+                status = rc.main(["prepare", "--channel", "foxfire", "--output", str(output)])
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads(output.read_text()), self.expected_plan())
+            prepare_mock.assert_called_once()
+
+    def test_cli_empty_workflow_inputs_use_defaults_but_hearth_needs_version(self):
+        git, gh = fake_services()
+        with tempfile.TemporaryDirectory() as directory:
+            foxfire_output = Path(directory) / "foxfire.json"
+            hearth_output = Path(directory) / "hearth.json"
+            with patch.object(rc, "Git", return_value=git), patch.object(rc, "GitHub", return_value=gh):
+                foxfire_status = rc.main(["prepare", "--channel", "foxfire", "--date", "",
+                                          "--version", "", "--output", str(foxfire_output)])
+                hearth_status = rc.main(["prepare", "--channel", "hearth", "--date", "",
+                                         "--version", "", "--output", str(hearth_output)])
+            self.assertEqual(foxfire_status, 0)
+            self.assertEqual(json.loads(foxfire_output.read_text())["date"],
+                             (datetime.now(rc.LOCAL_TZ).date() - timedelta(days=1)).isoformat())
+            self.assertEqual(hearth_status, 1)
+            self.assertFalse(hearth_output.exists())
+
+    def test_cli_as_of_freezes_default_period_and_rejects_future_baseline(self):
+        git, gh = fake_services()
+        today = datetime.now(rc.LOCAL_TZ).date()
+        baseline = today - timedelta(days=1)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "plan.json"
+            with patch.object(rc, "Git", return_value=git), patch.object(rc, "GitHub", return_value=gh):
+                args = ["prepare", "--channel", "foxfire", "--output", str(output), "--as-of"]
+                self.assertEqual(rc.main(args + [baseline.isoformat()]), 0)
+                self.assertEqual(json.loads(output.read_text())["date"],
+                                 (baseline - timedelta(days=1)).isoformat())
+                self.assertEqual(rc.main(args + [(today + timedelta(days=1)).isoformat()]), 1)
+
+    def test_cli_resume_writes_original_plan_without_mutating_release(self):
+        git, gh = fake_services()
+        original = plan("hearth", datetime.now(rc.LOCAL_TZ).date() - timedelta(days=1))
+        git.head.return_value = OTHER_SHA
+        with tempfile.TemporaryDirectory() as directory:
+            saved, output = Path(directory) / "saved.json", Path(directory) / "output.json"
+            saved.write_text(json.dumps(original), encoding="utf-8")
+            with patch.object(rc, "Git", return_value=git), patch.object(rc, "GitHub", return_value=gh):
+                self.assertEqual(rc.main(["resume", "--plan", str(saved), "--output", str(output)]), 0)
+            self.assertEqual(json.loads(output.read_text()), original)
+        gh.release_call.assert_not_called()
+
+    @staticmethod
+    def expected_plan():
+        return plan()
+
+
+if __name__ == "__main__":
+    unittest.main()

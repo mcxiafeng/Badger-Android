@@ -1,0 +1,22 @@
+name: Set up Android build
+description: Use the runner SDK and the project's JDK 21 toolchain
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Install required SDK components
+      shell: bash
+      run: |
+        set -euo pipefail
+        SDKMANAGER="${ANDROID_HOME:?Android SDK missing}/cmdline-tools/latest/bin/sdkmanager"
+        test -x "$SDKMANAGER"
+        python3 - "$SDKMANAGER" <<'PY'
+        import subprocess
+        import sys
+        subprocess.run([sys.argv[1], '--licenses'], input='y\n' * 200, text=True, check=True)
+        PY
+        "$SDKMANAGER" --install 'platforms;android-37' 'build-tools;36.0.0' --channel=3

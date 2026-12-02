@@ -1,51 +1,67 @@
-name: Build Debug APK
+name: Build Den APK
 
 on:
   push:
     branches: [master]
   pull_request:
     branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: den-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept SDK Licenses
-        run: yes | sdkmanager --licenses
-
-      - name: Install SDK Components
+      - name: Restore stable Den signing key
+        if: github.event_name != 'pull_request'
+        env:
+          DEN_KEYSTORE_BASE64: ${{ secrets.DEN_KEYSTORE_BASE64 }}
         run: |
-          sdkmanager --install "build-tools;34.0.0"
-          sdkmanager --install "platforms;android-37" --channel=3 || true
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Remove local Java home override
-        run: sed -i '/org.gradle.java.home/d' gradle.properties
-
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
-
-      - name: Upload debug APK
-        if: github.event_name == 'push'
+          set -euo pipefail
+          if [ -z "$DEN_KEYSTORE_BASE64" ]; then
+            printf '%s\n' 'Missing repository secret DEN_KEYSTORE_BASE64. See docs/RELEASING.md.' >&2
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$DEN_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/badger-den.keystore"
+      - uses: ./.github/actions/setup-android
+      - name: Build Den
+        run: bash ./gradlew :app:assembleDen --stacktrace
+      - name: Upload Den APKs by ABI
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: den-arm64-v8a
+          path: app/build/outputs/apk/den/*-den-arm64-v8a.apk
+          if-no-files-found: error
           retention-days: 3
+          overwrite: true
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: den-armeabi-v7a
+          path: app/build/outputs/apk/den/*-den-armeabi-v7a.apk
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: den-x86_64
+          path: app/build/outputs/apk/den/*-den-x86_64.apk
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+      - name: Remove runner Den signing key
+        if: always() && github.event_name != 'pull_request'
+        run: rm -f "$HOME/.android/badger-den.keystore"

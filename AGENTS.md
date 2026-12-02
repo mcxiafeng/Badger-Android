@@ -80,7 +80,7 @@ Badger 是一款 Android 电子名片夹应用，核心功能：扫码存联系�
 
 | 层级      | 技术选型                                                                       |
 | --------- | ------------------------------------------------------------------------------ |
-| 语言      | Kotlin，Java 17                                                                |
+| 语言      | Kotlin，Java 21                                                                |
 | UI        | Jetpack Compose + Miuix（MIUI 风格组件库）                                     |
 | 架构      | MVVM + Use Cases（轻量 Clean Architecture）                                    |
 | DI        | Hilt（KSP 注解处理）                                                           |
@@ -164,7 +164,7 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 ## 构建配置
 
 - `compileSdk = 37`, `minSdk = 26`, `targetSdk = 37`
-- 三种构建类型：`debug`（无混淆）、`beta`（混淆）、`release`（混淆）
+- 四渠道及实际构建变体：Den（`den`，无混淆）、Foxfire（`foxfire`，混淆）、Trail（`trail`，混淆）、Hearth（`hearth`，混淆）；构建使用 JDK 21，旧 debug/release 变体禁用，不提供旧任务别名
 - ABI 分包：`arm64-v8a`、`armeabi-v7a`、`x86_64`
 - KSP 处理 Room 和 Hilt 注解
 - 签名从环境变量读取：`KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`
@@ -226,24 +226,26 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 
 ### 版本发布
 
-完整规则见 [docs/VERSIONING.md](docs/VERSIONING.md)，核心约束：
+维护者操作步骤见 [docs/RELEASING.md](docs/RELEASING.md)，版本契约见 [docs/VERSIONING.md](docs/VERSIONING.md)，核心约束：
 
-- **`version.properties`（根目录）是版本唯一来源**：`VERSION_NAME=0.1.0`、`VERSION_CODE=3`、`ALPHA_SEQUENCE`/`BETA_SEQUENCE`。Gradle 从中读取，禁止在 `app/build.gradle.kts` 硬编码
-- **四渠道**：Debug（动态标识 `0.1.0-dev.20261129.211530.a1b2c3d[.dirty]`，固定 DEBUG_VERSION_CODE，完全不参与版本管理）/ Alpha（朋友封闭测试 `-alpha.N`，`.alpha`）/ Beta（公开公测 `-beta.N`，`.beta`）/ Release（正式，无后缀）。不设 CI/Preview/RC 渠道
-- **版本号只在分发时递增**：Alpha/Beta 分发各序号 +1 且 `VERSION_CODE` +1；正式发布按语义化版本升级。普通提交、Bug 修复、UI 调整、重构、CI 构建、Debug 构建一律不动版本号
-- **1.0.0 正式发布必须用户明确批准**，Agent 不得自行宣布；仓库无 Tag 时首次 Alpha 分发为 `0.1.0-alpha.1` / code 4
-- **VERSION_CODE 永远递增不回退**；一轮分发的三个 ABI APK 共用同一版本名和版本号；产品版本与 Room version 完全独立
-- **每次 Alpha/Beta/Release 分发更新 [CHANGELOG.md](CHANGELOG.md)**（新增/优化/修复/注意事项，中文），只记录真实改动
-- **GitHub Release prerelease 保护**：`vX.Y.Z-alpha.N` / `-beta.N` Tag 自动标记 prerelease 且只构建对应渠道（release.yml 已实现）；正式 Release 用无后缀 Tag
-- **执行递增前**：读 version.properties、查 `git tag -l` 和 CHANGELOG 防回退；构建后报告新旧版本与产物位置，未实际执行的构建/发布不得声称已完成
-- APK 命名 `Badger-<版本名>-<code>-<渠道>-<abi>-<时间>.apk`（build.gradle.kts 已实现），artifact 按 ABI 分割（arm64-v8a、armeabi-v7a、x86_64）
+- **基础版本唯一来源为 `version.properties`**：`VERSION_NAME` 是产品语义版本，`VERSION_CODE_FLOOR` 是历史下限，不是实际 APK 版本号；不接受旧 VERSION_CODE 字段或 Alpha/Beta 序号。Gradle 与 `tools/release_channels.py` 使用相同日期规则生成分发版本。
+- **历史基准**：以用户指定的 `Badger-1.0.0-beta-3-arm64-v8a-20260612-1203.apk` 为上一版，基础版本沿用 `1.0.0`。历史源码记录 versionCode=3、包名 `top.mcxiafeng.badger.beta`；尚未取得该 APK 二进制，不得将源码配置当作签名或覆盖升级验证。旧 Beta 属于真实历史分发；基础版本 1.0.0 不代表已批准或发布 Hearth 稳定版。
+- **四渠道 DEN → FOXFIRE → TRAIL → HEARTH**：实际构建变体、任务和产物目录统一为 den/foxfire/trail/hearth。Den 为日常开发（.den、固定 code 3），独立于旧 Debug 安装，不自动跨包迁移数据；Foxfire 为每日前沿预览（.foxfire）；Trail 为每周测试版（.trail）；Hearth 为手动正式发布（无包名后缀）。
+- **主分支是唯一发布来源**：北京时间每日结束后选择当天 master first-parent 最后一个提交；无提交则跳过 Foxfire。每周一从上一个自然周最后一个成功发布的 Foxfire 选择原 SHA 构建 Trail，不使用当时最新 master 替代。
+- **分发 versionCode = YYYYMMDD × 10 + 渠道位**：Foxfire=1、Trail=2、Hearth=3；日期分别为选期日、周日、正式发布日期。按渠道/applicationId 单调递增，不同包名不互相阻断。同一期重跑必须校验既有清单，不覆盖公开版本；三个 ABI 共用版本。普通提交不自动改基础版本。
+- **Hearth 必须手动明确发布**：Actions 输入版本必须与 master 的 VERSION_NAME 一致，`1.0.0` 仍必须用户明确批准。推送 Tag 不再直接触发发布。
+- **预发布保护**：Foxfire/Trail 仅创建 prerelease，不占 Latest；只有 Hearth 可成为正式 Latest。发布前验证主分支来源、版本、三个 ABI、固定的签名证书 SHA-256 和 APK 内嵌信息；APK、来源清单、校验和、mapping.txt 上传并核对完整后才公开草稿。
+- **变更说明**：合并实际功能变更时维护中文 [CHANGELOG.md](CHANGELOG.md)，工作流将所选提交中的记录写入发布说明，并附源 SHA、Foxfire 来源、release-manifest.json 和 SHA256SUMS；不得由定时任务伪造更新日志或自动提交版本号。
+- **执行发布前**：核对版本文件、远程发布清单与 Tag；已发布渠道不得降级或重用不同产物。未执行的远程构建/发布不得声称完成。QQ 推送工作流已取消。
+- **人工配置**：Den CI 使用仓库 secret `DEN_KEYSTORE_BASE64` 固定开发签名；分发使用 `Action Key` 的签名 secrets、发布 token 和 `SIGNING_CERT_SHA256` 变量。默认 GITHUB_TOKEN 只读，RELEASE_TOKEN 仅用于发布步骤；Environment 审批发生在选源和构建前，配置审批后定时发布也会等待。
+- APK 命名 `Badger-<版本名>-<code>-<渠道>-<abi>.apk`，artifact 按 ABI 分割；Den 保留 3 天，分发构建保留 30 天；mapping.txt 随 Release 长期保留。产品版本与 Room version 独立，历史数据迁移继续保留。
 
 ### 数据库版本合并（Room 版本 ≠ 产品版本）
 
 Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿凭记忆判断）与产品版本独立管理，演进规则见 [docs/VERSIONING.md 第 10 节](docs/VERSIONING.md)。核心约束：
 
 - **只兼容真实存在的历史用户数据**，不为从未分发过的实验性结构背负永久迁移债务；但也不得为减少 Migration 数量而刻意合并
-- **仅本地使用、从未分发的中间数据库版本可收敛合并**；已发 Alpha/Beta 的版本、无法确认是否已分发的版本（默认视为已分发）**必须永久保留迁移路径**——APK 发给朋友即视为对外发布，与有无 GitHub Release 无关
+- **仅本地使用、从未分发的中间数据库版本可收敛合并**；已发 Foxfire/Trail/Hearth（含历史 Alpha/Beta）的版本、无法确认是否已分发的版本（默认视为已分发）**必须永久保留迁移路径**——APK 发给朋友即视为对外发布，与有无 GitHub Release 无关
 - 合并前必须查 `app/schemas/`、迁移链（`AccountDatabaseProvider.kt` 注册）、Git 历史、CHANGELOG，并确认分发范围；查不到记录一律按已分发处理
 - **禁止 `fallbackToDestructiveMigration`、禁止清空数据库**；表重建保留原始数据并验证 FTS/外键/`sqlite_sequence`（参照 MIGRATION_4_5 模式）
 - 删除已分发版本迁移、重置数据库版本，必须先说明影响并获用户明确批准

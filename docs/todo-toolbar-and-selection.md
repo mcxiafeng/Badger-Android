@@ -32,10 +32,10 @@
 Gradle Wrapper 8.14.3，Oracle Java 21 由 `gradle/gradle-daemon-jvm.properties` 选择，依赖使用已有离线缓存。为保留当前模拟器并降低提交内存峰值，将 APK/测试编译与测试执行分阶段运行；仅通过本次命令调整内存，不改工程构建配置。
 
 ```powershell
-.\gradlew.bat --offline --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=-Xmx1024M -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:ReservedCodeCacheSize=128M -Dfile.encoding=UTF-8 -Djdk.attach.allowAttachSelf=true" "-Pkotlin.compiler.execution.strategy=in-process" -I "C:\Users\MarsDemon\.openclaw\workspace\tools\badger-build\local-maven.init.gradle" "-Pandroid.injected.testOnly=false" :app:assembleDebug :app:compileDebugUnitTestKotlin
+.\gradlew.bat --offline --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=-Xmx1024M -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:ReservedCodeCacheSize=128M -Dfile.encoding=UTF-8 -Djdk.attach.allowAttachSelf=true" "-Pkotlin.compiler.execution.strategy=in-process" -I "C:\Users\MarsDemon\.openclaw\workspace\tools\badger-build\local-maven.init.gradle" "-Pandroid.injected.testOnly=false" :app:assembleDen :app:compileDenUnitTestKotlin
 ```
 
-测试运行 `:app:testDebugUnitTest`，筛选 `*Todo*Test`、`*GlassToolbarInteractionTest`、`*AnimatedListPopupTransitionTest`。覆盖六方向排序及持久化、旧记录兼容、三级叠放、方向文案和回调、父遮罩不叠加、退出期间的遮罩淡出、逐级关闭、原手动排序、类型管理、搜索、新建、多选和删除回归。
+测试运行 `:app:testDenUnitTest`，筛选 `*Todo*Test`、`*GlassToolbarInteractionTest`、`*AnimatedListPopupTransitionTest`。覆盖六方向排序及持久化、旧记录兼容、三级叠放、方向文案和回调、父遮罩不叠加、退出期间的遮罩淡出、逐级关闭、原手动排序、类型管理、搜索、新建、多选和删除回归。
 
 本轮验证已完成。`:app:assembleDebug` 与 `:app:testDebugUnitTest` 均返回 `BUILD SUCCESSFUL`。10 个测试类共 **67 项，0 失败、0 错误、0 跳过**：LocalTodoRepositoryTest 15、TodoDatePickerDialogTest 3、TodoEditorSaveTest 5、TodoMoreMenuTest 7、TodoPageInteractionTest 3、TodoRowInteractionTest 5、TodoSelectionToolbarTest 3、TodoViewModelTest 12、AnimatedListPopupTransitionTest 10、GlassToolbarInteractionTest 4。新增覆盖：日期滚轮弹窗保留原日期/非法回退当天/取消不改动、多选圆形删除按钮随选择数量切换标签并需确认、顶部圆形取消按钮退出当前模式。
 

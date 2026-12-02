@@ -35,7 +35,7 @@ import kotlin.system.measureTimeMillis
  * 7. 内存占用
  * 8. 导入/导出性能
  *
- * 运行: ./gradlew :app:testDebugUnitTest --tests "top.mcxiafeng.badger.stress.DatabaseStressTest"
+ * 运行: ./gradlew :app:testDenUnitTest --tests "top.mcxiafeng.badger.stress.DatabaseStressTest"
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])

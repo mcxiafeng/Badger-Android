@@ -11,9 +11,12 @@
 local.properties
 
 # Build outputs
-app/beta/
-app/release/
+app/den/
+app/foxfire/
+app/trail/
+app/hearth/
 app/src.zip
+__pycache__/
 
 # Large non-essential
 libdocs/

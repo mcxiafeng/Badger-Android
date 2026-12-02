@@ -30,7 +30,7 @@ import top.mcxiafeng.badger.data.Tag
  *
  * 注意:Room 不支持降级迁移,所以本测试只覆盖**升级链路**。
  *
- * 运行: ./gradlew.bat :app:testDebugUnitTest --tests "top.mcxiafeng.badger.stress.MigrationChainStressTest"
+ * 运行: ./gradlew.bat :app:testDenUnitTest --tests "top.mcxiafeng.badger.stress.MigrationChainStressTest"
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
