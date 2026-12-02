@@ -10,8 +10,7 @@ import top.mcxiafeng.badger.nfc.hce.BadgerExchangePayload
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class HomeNfcSendTest {
-    private var now = 0L
-    private val send = HomeNfcSend { now }
+    private val send = HomeNfcSend()
     private val profile = BadgerExchangePayload("名片", null, "https://example.com/card")
 
     private fun open(): HomeNfcSend.Request {
@@ -47,18 +46,14 @@ class HomeNfcSendTest {
     }
 
     @Test
-    fun expiryAndCancellationBlockLateResultsBeforeAnotherTap() {
+    fun cancellationBlocksLateResultsBeforeAnotherTap() {
         val first = open()
         send.onPrepared(first, true)
-        now = first.expiresAt
-        assertThat(outbound(first)).isNull()
-        send.onPrepared(first, true)
-        assertThat(outbound(first)).isNull()
+        assertThat(outbound(first)).isEqualTo(profile)
 
         val next = open()
-        now = next.expiresAt
         send.onPrepared(next, true)
-        assertThat(send.attempt?.phase).isEqualTo(HomeNfcSend.Phase.Preparing)
+        assertThat(send.attempt?.phase).isEqualTo(HomeNfcSend.Phase.Waiting)
         send.close()
         send.onPrepared(next, true)
         assertThat(send.request).isNull()

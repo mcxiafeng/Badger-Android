@@ -54,6 +54,15 @@ object BadgerMotion {
     const val DURATION_NFC_PROCESSING = 900
     const val DURATION_NFC_RESULT = 1_800L
 
+    /** Twin Pulse 双向交换：待机呼吸 / 信号波纹 / 连接建立 / 单程数据流 / 方向反转 / 成功 / 失败。 */
+    const val DURATION_NFC_BREATH = 2_200
+    const val DURATION_NFC_WAVE = 1_200
+    const val DURATION_NFC_LINK = 360
+    const val DURATION_NFC_TRANSFER = 650
+    const val DURATION_NFC_REVERSE = 180
+    const val DURATION_NFC_SUCCESS = 480
+    const val DURATION_NFC_FAIL = 260
+
     /** Shared nonlinear touch and selection transitions. */
     const val DURATION_TOUCH_FEEDBACK = 239
     const val DURATION_INDICATOR = 239
@@ -149,4 +158,10 @@ object BadgerDesignColors {
     /** 分享/出示二维码深色主题：浅码深底（docs/qr-display.md），底色对齐液态分支的 QR_DARK_BACKGROUND。 */
     val contactShareQrDarkBackground: Color = Color(0xFF242424)
     val contactShareQrDarkForeground: Color = Color.White
+
+    /** Twin Pulse 交换方向色：收到（对方→本机）青绿 / 回传（本机→对方）蓝，深浅主题成对。 */
+    val nfcIncomingLight: Color = Color(0xFF0D9488)
+    val nfcIncomingDark: Color = Color(0xFF2DD4BF)
+    val nfcOutgoingLight: Color = Color(0xFF2563EB)
+    val nfcOutgoingDark: Color = Color(0xFF60A5FA)
 }

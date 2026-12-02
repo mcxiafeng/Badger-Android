@@ -29,15 +29,9 @@ private const val TAG = "HceComponentsTester"
 @Composable
 internal fun HceExchangeFace(state: HceViewModel.HceUiState, active: Boolean, onClose: () -> Unit) {
     val done = state.exchangePhase == ExchangePhase.Complete
-    val status = when {
-        state.receiving -> NfcCardStatus.Processing
-        done -> NfcCardStatus.Complete
-        state.retrySuggested -> NfcCardStatus.Failed
-        else -> NfcCardStatus.Notice
-    }
     val title = if (state.receiving) "正在交换名片" else state.message.orEmpty()
     NfcCardFace("nfc_exchange_face", content = {
-        NfcStatusMark(status)
+        NfcExchangeMotion(exchangeFaceVisual(state), returning = state.returning)
         Text(title, style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Center)
         if (state.receiving) Text("请保持贴靠", style = MiuixTheme.textStyles.body2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
@@ -47,30 +41,18 @@ internal fun HceExchangeFace(state: HceViewModel.HceUiState, active: Boolean, on
 
 @Composable
 internal fun HceSendFace(
-    phase: Phase, hasLink: Boolean, nfcOn: Boolean, accepting: Boolean,
+    phase: Phase, nfcOn: Boolean, accepting: Boolean,
     onEnableNfc: () -> Unit, onRetry: () -> Unit, onBack: () -> Unit,
 ) {
-    val (title, status) = when {
-        !nfcOn -> "请先开启系统 NFC" to NfcCardStatus.Notice
-        phase == Phase.Preparing -> "正在准备发送" to NfcCardStatus.Processing
-        phase == Phase.Waiting -> "等待对方贴近" to NfcCardStatus.Waiting
-        else -> "无法启动 NFC 发送" to NfcCardStatus.Failed
+    val title = when {
+        !nfcOn -> "请先开启系统 NFC"
+        phase == Phase.Preparing -> "正在准备发送"
+        phase == Phase.Waiting -> "等待对方贴近"
+        else -> "无法启动 NFC 发送"
     }
     NfcCardFace("nfc_send_face", content = {
-        NfcStatusMark(status)
+        NfcExchangeMotion(sendFaceVisual(phase, nfcOn))
         Text(title, style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Center)
-        val detail = when {
-            !nfcOn -> "开启后回到首页，点名片即可发送"
-            phase == Phase.Preparing -> "请对方打开 Badger，停在首页即可。"
-            phase == Phase.Failed -> null
-            else -> {
-                val howToReceive = if (hasLink) "对方停在 Badger 首页即可，也可用系统 NFC 读取链接。"
-                    else "这张名片需用 Badger 接收，请对方打开 Badger 并停在首页。"
-                "$howToReceive\n双方都在发送时，请让一台返回接收，再分开贴近。"
-            }
-        }
-        if (detail != null) Text(detail, style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary, textAlign = TextAlign.Center)
     }, actions = {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (!nfcOn) CardTextAction("开启 NFC", onEnableNfc, emphasized = true)

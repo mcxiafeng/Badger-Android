@@ -118,7 +118,7 @@ class SocialCardInteractionTest {
                 SocialScreen(uiState = shareableCard(), hceState = state)
             }
         }
-        val mark = composeRule.onNodeWithText("碰一碰", useUnmergedTree = true)
+        val mark = composeRule.onNodeWithTag("social_card_nfc_mark", useUnmergedTree = true)
         mark.assertDoesNotExist()
         composeRule.runOnIdle { state = state.copy(nfcOn = true) }
         mark.assertIsDisplayed()
@@ -271,25 +271,17 @@ class SocialCardInteractionTest {
     }
 
     @Test
-    fun waitingExplainsHowToReceiveWithAndWithoutALinkAndOffersReturn() {
-        var hasLink by mutableStateOf(true)
+    fun waitingFaceShowsStatusAndOffersReturnToReceive() {
         var returns = 0
         composeRule.setContent {
             MiuixTheme {
-                HceSendFace(HomeNfcSend.Phase.Waiting, hasLink, nfcOn = true, accepting = true,
+                HceSendFace(HomeNfcSend.Phase.Waiting, nfcOn = true, accepting = true,
                     onEnableNfc = {}, onRetry = {}, onBack = { returns++ })
             }
         }
         composeRule.onNodeWithText("等待对方贴近").assertIsDisplayed()
-        composeRule.onNodeWithText("停在 Badger 首页", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("系统 NFC 读取链接", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("让一台返回接收", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("返回接收").performClick()
-        composeRule.runOnIdle { hasLink = false }
-        composeRule.onNodeWithText("打开 Badger 并停在首页", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("系统 NFC 读取链接", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("返回接收").performClick()
-        composeRule.runOnIdle { assertThat(returns).isEqualTo(2) }
+        composeRule.runOnIdle { assertThat(returns).isEqualTo(1) }
     }
 
     @Test
@@ -298,7 +290,7 @@ class SocialCardInteractionTest {
         var returns = 0
         composeRule.setContent {
             MiuixTheme {
-                HceSendFace(HomeNfcSend.Phase.Failed, hasLink = false, nfcOn = true, accepting = false,
+                HceSendFace(HomeNfcSend.Phase.Failed, nfcOn = true, accepting = false,
                     onEnableNfc = {}, onRetry = { retries++ }, onBack = { returns++ })
             }
         }
@@ -399,7 +391,7 @@ class SocialCardInteractionTest {
         composeRule.onNodeWithTag("social_business_card").performClick()
         composeRule.onNodeWithText("查看名片").performClick()
         composeRule.runOnIdle { assertThat(opens).isEqualTo(1) }
-        composeRule.onNodeWithText("碰一碰").assertDoesNotExist()
+        composeRule.onNodeWithTag("social_card_nfc_mark").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("出示二维码").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("更多名片操作").assertDoesNotExist()
         composeRule.onNodeWithText("写入 NFC 标签").assertDoesNotExist()

@@ -16,7 +16,6 @@ import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.nfc.hce.BadgerProtocol.unsigned
 
 internal object HceReader {
-    const val SEND_WINDOW_MS = 30_000L
     private const val APDU_TIMEOUT_MS = 3_500
     private const val TAG = "HceReaderTester"
     private val connection = Mutex()

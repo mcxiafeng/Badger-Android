@@ -38,6 +38,7 @@ import top.mcxiafeng.badger.nfc.hce.HomeNfcReception
 import top.mcxiafeng.badger.nfc.hce.Type4Ndef
 import top.mcxiafeng.badger.pages.account.AccountViewModel
 import top.mcxiafeng.badger.pages.account.needsAccountLogin
+import top.mcxiafeng.badger.pages.person.contact.platformItemMotion
 import top.mcxiafeng.badger.ui.components.BadgerFloatingActionButton
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.yukonga.miuix.kmp.basic.Icon
@@ -358,7 +359,7 @@ internal fun SocialScreen(
                         exchangeFace = when {
                             writeFace != null -> ({ writeFace(isActive && !showQrExpanded) })
                             activeAttempt != null -> ({
-                                HceSendFace(activeAttempt.phase, hasLink = activeAttempt.request.profile.url != null,
+                                HceSendFace(activeAttempt.phase,
                                     nfcOn = hceState.nfcOn, accepting = hceState.accepting,
                                     onEnableNfc = { NfcHelper.openNfcSettings(context) },
                                     onRetry = { nfcSend.retry(activeAttempt.request) }, onBack = nfcSend::close)
@@ -389,7 +390,8 @@ internal fun SocialScreen(
                         saving = hceState.saving,
                         onSave = { onHceSave(contact.id) },
                         onDismiss = { onHceDismiss(contact.id) },
-                        modifier = Modifier.padding(horizontal = BadgerSpacing.lg).padding(bottom = BadgerSpacing.cardGap),
+                        modifier = platformItemMotion()
+                            .padding(horizontal = BadgerSpacing.lg).padding(bottom = BadgerSpacing.cardGap),
                     )
                 }
             }

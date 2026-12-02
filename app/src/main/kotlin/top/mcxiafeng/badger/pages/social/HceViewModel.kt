@@ -41,6 +41,9 @@ class HceViewModel @Inject constructor(
 ) : ViewModel() {
     enum class ExchangePhase { Idle, Exchanging, Complete }
 
+    /** 交换结果真值：区分双向成功与仅单向接收，动画不得把单向画成双向成功。 */
+    enum class ExchangeOutcome { Mutual, IncomingOnly }
+
     @Immutable
     data class HceUiState(
         val supported: Boolean = false,
@@ -48,6 +51,8 @@ class HceViewModel @Inject constructor(
         val nfcOn: Boolean = false,
         val accepting: Boolean = true,
         val exchangePhase: ExchangePhase = ExchangePhase.Idle,
+        val returning: Boolean = false,
+        val outcome: ExchangeOutcome? = null,
         val contact: HceIncomingContact? = null,
         val saving: Boolean = false,
         val incomingMessage: String? = null,
@@ -111,8 +116,11 @@ class HceViewModel @Inject constructor(
         val read = HomeNfcReception.beginPrivateRead(window) ?: return false
         fun sessionCurrent() = HomeNfcReception.isCurrent(read) && acceptingNow()
         activeRead = read
-        _uiState.value = _uiState.value.copy(exchangePhase = ExchangePhase.Exchanging, message = null, retrySuggested = false)
-        Log.d(TAG, "开始探测 Badger 名片")
+        _uiState.value = _uiState.value.copy(
+            exchangePhase = ExchangePhase.Exchanging, message = null, retrySuggested = false,
+            returning = local != null, outcome = null,
+        )
+        Log.d(TAG, "开始探测 Badger 名片，携带回传=${local != null}")
         readJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             var result: HceExchangeResult? = null
             try {
@@ -152,8 +160,13 @@ class HceViewModel @Inject constructor(
         }
         val retrySuggested = result is HceExchangeResult.Failed ||
             (result is HceExchangeResult.ReceivedOnly && result.issue != null)
-        setMessage(message, retrySuggested, completed = !retrySuggested)
-        Log.d(TAG, "交换反馈：完成=${!retrySuggested}")
+        val outcome = when (result) {
+            is HceExchangeResult.Complete -> ExchangeOutcome.Mutual
+            is HceExchangeResult.ReceivedOnly -> ExchangeOutcome.IncomingOnly
+            else -> null
+        }
+        setMessage(message, retrySuggested, completed = !retrySuggested, outcome = outcome)
+        Log.d(TAG, "交换反馈：完成=${!retrySuggested} 结果=$outcome")
     }
 
     private fun failureMessage(reason: HceExchangeResult.Failure): String = when (reason) {
@@ -216,14 +229,17 @@ class HceViewModel @Inject constructor(
         setMessage(null)
     }
 
-    private fun setMessage(message: String?, retrySuggested: Boolean = false, completed: Boolean = false) {
+    private fun setMessage(
+        message: String?, retrySuggested: Boolean = false, completed: Boolean = false,
+        outcome: ExchangeOutcome? = null,
+    ) {
         val state = _uiState.value
         val phase = when {
             completed -> ExchangePhase.Complete
             state.receiving -> state.exchangePhase
             else -> ExchangePhase.Idle
         }
-        _uiState.value = state.copy(exchangePhase = phase, message = message, retrySuggested = retrySuggested)
+        _uiState.value = state.copy(exchangePhase = phase, message = message, retrySuggested = retrySuggested, outcome = outcome)
     }
     private fun isCurrent(): Boolean = accounts.current().key == scope.key
 

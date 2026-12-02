@@ -24,6 +24,8 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +64,7 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.ListPopupDefaults
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
@@ -141,15 +144,22 @@ private fun BusinessCardCover(
 }
 
 @Composable
-private fun BusinessCardNfcMark(bitmap: Bitmap?, cardSize: IntSize, modifier: Modifier) {
+private fun BusinessCardNfcMark(bitmap: Bitmap?, cardSize: IntSize, modifier: Modifier = Modifier) {
     val background = MiuixTheme.colorScheme.primary
     val inset = with(LocalDensity.current) { BadgerSpacing.xl.toPx() }
     var markSize by remember { mutableStateOf(IntSize.Zero) }
     val foreground = remember(bitmap, background, cardSize, markSize, inset) {
         businessCardTextColor(bitmap, background, cardSize, markSize.height, inset, topRightWidthPx = markSize.width)
     }
-    Text("碰一碰", style = MiuixTheme.textStyles.footnote1, color = foreground, maxLines = 1,
-        modifier = modifier.onSizeChanged { markSize = it }.semantics { stateDescription = "NFC 已开启" })
+    Row(
+        modifier.testTag("social_card_nfc_mark").onSizeChanged { markSize = it }
+            .semantics { stateDescription = "NFC 已开启" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(NFC_MARK_ICON_GAP),
+    ) {
+        Icon(Icons.Filled.Nfc, contentDescription = null, tint = foreground, modifier = Modifier.size(NFC_MARK_ICON_SIZE))
+        Text("NFC", style = MiuixTheme.textStyles.footnote1, color = foreground, maxLines = 1)
+    }
 }
 
 @Composable
@@ -397,6 +407,10 @@ fun PlatformIconsCard(
 
 /** 名片卡骨架块在 primary 底色上的覆盖透明度 */
 private const val CARD_SKELETON_ALPHA = 0.3f
+
+/** 名片右上角 NFC 角标：图标与 footnote1 文字同排的视觉尺寸 */
+private val NFC_MARK_ICON_SIZE = 14.dp
+private val NFC_MARK_ICON_GAP = 2.dp
 
 private val CARD_NAME_SKELETON_WIDTH = 120.dp
 private val CARD_NAME_SKELETON_HEIGHT = 26.dp
