@@ -24,6 +24,14 @@ internal fun PersonDeleteDialog(count: Int, onDismiss: () -> Unit, onConfirm: ()
 }
 
 @Composable
+internal fun PersonContactDeleteDialog(name: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    WindowDialog(show = true, title = "删除联系人",
+        summary = "确定要删除「$name」吗？此操作不可撤销。", onDismissRequest = onDismiss) {
+        DialogButtonRow(positiveText = "删除", onNegative = onDismiss, onPositive = onConfirm, isDestructive = true)
+    }
+}
+
+@Composable
 internal fun PersonImportDialogs(viewModel: PersonViewModel) {
     val state by viewModel.qaImportState.collectAsStateWithLifecycle()
     val progress by viewModel.qaImportProgress.collectAsStateWithLifecycle()

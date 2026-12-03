@@ -240,6 +240,22 @@ class PersonViewModel @Inject constructor(
 
     fun consumeMessage() { _message.value = null }
 
+    /** Long-press menu deletion for one contact; the result surfaces through [message]. */
+    fun deleteContact(id: Long) {
+        viewModelScope.launch {
+            try {
+                repository.deleteByIds(listOf(id))
+                Log.d(TAG, "Deleted contact $id from long-press menu")
+                _message.value = "已删除联系人"
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e(TAG, "Contact deletion failed", error)
+                _message.value = "删除失败，请重试"
+            }
+        }
+    }
+
     fun refreshUserProfile() {
         viewModelScope.launch {
             val row = userProfileRepository.getUserProfileOnce()

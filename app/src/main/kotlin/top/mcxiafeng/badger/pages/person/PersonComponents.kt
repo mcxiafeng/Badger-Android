@@ -60,6 +60,7 @@ internal fun MyProfileHeader(profile: UserProfile?, onClick: () -> Unit) {
 @Composable
 internal fun PersonContactItem(
     contact: Contact, dots: List<Tag>, selection: PersonSelectionState, onClick: () -> Unit, onShare: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     val isSelected = contact.id in selection.ids
     var showMenu by remember(selection.enabled) { mutableStateOf(false) }
@@ -86,21 +87,32 @@ internal fun PersonContactItem(
         if (!selection.enabled) PersonContactMenu(showMenu, onDismiss = { showMenu = false }, onShare = {
             showMenu = false
             onShare()
+        }, onDelete = onDelete?.let { action ->
+            {
+                showMenu = false
+                action()
+            }
         })
     }
 }
 
 @Composable
-private fun PersonContactMenu(show: Boolean, onDismiss: () -> Unit, onShare: () -> Unit) {
+private fun PersonContactMenu(show: Boolean, onDismiss: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)? = null) {
     OverlayListPopup(
         show = show,
         alignment = PopupPositionProvider.Align.TopStart,
         popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
         onDismissRequest = onDismiss,
     ) {
+        val options = buildList {
+            add("分享" to onShare)
+            if (onDelete != null) add("删除" to onDelete)
+        }
         ListPopupColumn {
-            DropdownImpl(text = "分享", optionSize = 1, isSelected = false, index = 0,
-                onSelectedIndexChange = { onShare() })
+            options.forEachIndexed { index, (label, action) ->
+                DropdownImpl(text = label, optionSize = options.size, isSelected = false, index = index,
+                    onSelectedIndexChange = { action() })
+            }
         }
     }
 }

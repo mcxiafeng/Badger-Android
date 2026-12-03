@@ -1,6 +1,7 @@
 package top.mcxiafeng.badger.pages.person
 
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -159,6 +160,7 @@ private fun PersonTopBar(
             actions = { PersonSelectAllButton(viewModel, selection) },
         )
     } else {
+        val context = LocalContext.current
         PageActionBar(title = "联系人", subtitle = "共 $contactCount 位", actions = {
             GlassActionGroup {
                 IconButton(
@@ -172,7 +174,11 @@ private fun PersonTopBar(
                 PersonMoreMenu(
                     onSelect = viewModel::enterSelection,
                     onCreateContact = onCreateContact,
-                    onImport = { launcher.launch("*/*") },
+                    onImport = {
+                        Log.d("PersonPageTester", "Open QAuxv import file picker")
+                        Toast.makeText(context, "请选择 QAuxv 导出的 JSON 好友文件", Toast.LENGTH_LONG).show()
+                        launcher.launch("*/*")
+                    },
                 )
             }
         })
@@ -193,7 +199,7 @@ internal fun PersonMoreMenu(
             val options = buildList {
                 if (onCreateContact != null) add("新建联系人" to onCreateContact)
                 add("多选" to onSelect)
-                if (onImport != null) add("从 QAuxiliary 导入 QQ 好友" to onImport)
+                if (onImport != null) add("导入 QQ 好友" to onImport)
             }
             ListPopupColumn {
                 options.forEachIndexed { index, (label, action) ->
@@ -261,6 +267,7 @@ internal fun PersonPagingContent(
     contentPadding: PaddingValues = PaddingValues(), pageHeader: (@Composable () -> Unit)? = null,
 ) {
     var shareContact by remember(session) { mutableStateOf<Contact?>(null) }
+    var contactToDelete by remember(session) { mutableStateOf<Contact?>(null) }
     val rows = session.rows.collectAsLazyPagingItems()
     val searching = session.query.isNotEmpty()
     val letters = if (searching) emptyList() else viewModel.letterCounts.collectAsStateWithLifecycle(emptyList()).value
@@ -282,10 +289,19 @@ internal fun PersonPagingContent(
                 Log.d("PersonPageTester", "Opened contact sharing")
                 onShareOpened()
                 shareContact = contact
+            }, onDelete = { contact ->
+                Log.d("PersonPageTester", "Requested contact deletion; id=${contact.id}")
+                contactToDelete = contact
             })
     }
     shareContact?.let { contact ->
         PersonContactShareDialog(contact, viewModel, onDismiss = { shareContact = null })
+    }
+    contactToDelete?.let { contact ->
+        PersonContactDeleteDialog(name = contact.name, onDismiss = { contactToDelete = null }, onConfirm = {
+            contactToDelete = null
+            viewModel.deleteContact(contact.id)
+        })
     }
 }
 
@@ -320,7 +336,7 @@ private fun PersonLoadedContent(
     letters: List<LetterCount>, sections: List<PersonContactSection>, tags: Map<Long, List<Tag>>, profile: UserProfile?,
     selection: PersonSelectionState, anchor: PersonScrollAnchor, fixedItems: Int, searching: Boolean,
     onContactClick: (Long) -> Unit, contentPadding: PaddingValues, pageHeader: (@Composable () -> Unit)?,
-    onShare: (Contact) -> Unit,
+    onShare: (Contact) -> Unit, onDelete: (Contact) -> Unit = {},
 ) {
     val showIndex = !selection.enabled && !searching
     val gutter = if (showIndex) BadgerSize.indexRailWidth else BadgerSpacing.xs
@@ -341,7 +357,7 @@ private fun PersonLoadedContent(
                 Box(Modifier.padding(end = gutter)) { MyProfileHeader(profile) { onContactClick(MY_CONTACT_ID) } }
             }
             personRows(rows, sectionStarts, letterStarts, searching, tags, selection,
-                Modifier.padding(end = gutter), viewModel::toggleSelection, onContactClick, onShare)
+                Modifier.padding(end = gutter), viewModel::toggleSelection, onContactClick, onShare, onDelete)
         }
         if (showIndex) ContactLetterIndex(letters, listState, fixedItems, fixedItems - 1,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(
@@ -358,7 +374,7 @@ private fun PersonLoadedContent(
 private fun LazyListScope.personRows(
     rows: LazyPagingItems<PersonContactRow>, sections: Map<Int, PersonContactSection>, letters: Map<Int, String>,
     searching: Boolean, tags: Map<Long, List<Tag>>, selection: PersonSelectionState, modifier: Modifier,
-    onToggle: (Long) -> Unit, onContactClick: (Long) -> Unit, onShare: (Contact) -> Unit,
+    onToggle: (Long) -> Unit, onContactClick: (Long) -> Unit, onShare: (Contact) -> Unit, onDelete: (Contact) -> Unit,
 ) {
     items(count = rows.itemCount, key = rows.itemKey { it.key }, contentType = { "contact" }) { index ->
         val row = rows[index]
@@ -372,6 +388,7 @@ private fun LazyListScope.personRows(
                     if (selection.enabled) onToggle(row.contact.id) else onContactClick(row.contact.id)
                 },
                 onShare = { onShare(row.contact) },
+                onDelete = { onDelete(row.contact) },
             )
         }
     }
