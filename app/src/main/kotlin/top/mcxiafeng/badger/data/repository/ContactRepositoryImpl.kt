@@ -188,6 +188,25 @@ class ContactRepositoryImpl @Inject constructor(
         contactDao.bumpContact(normalized.id)
     }
 
+    override suspend fun updateContactIdentity(
+        contactId: Long, name: String?, avatarPath: String?, avatarUrl: String?,
+    ): Unit = contactMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val latest = requireNotNull(contactDao.getContactById(contactId)) { "Contact missing" }
+            val resolvedName = name?.trim()?.takeIf(String::isNotEmpty) ?: latest.name
+            val replaceAvatar = avatarPath != null || avatarUrl != null
+            contactDao.updateContact(latest.copy(
+                name = resolvedName,
+                pinyinInitial = normalizePinyinInitial(resolvedName, latest.pinyinInitial),
+                avatarPath = if (replaceAvatar) avatarPath else latest.avatarPath,
+                avatarUrl = if (replaceAvatar) avatarUrl else latest.avatarUrl,
+                updateTime = System.currentTimeMillis(),
+            ))
+            contactDao.bumpContact(contactId)
+            Log.d("ContactRepositoryImplTester", "身份字段已更新，保留其他联系人数据")
+        }
+    }
+
     override suspend fun updateContactBio(contactId: Long, bio: String?) = contactMutex.withLock {
         withContext(Dispatchers.IO) {
             val existing = contactDao.getContactById(contactId) ?: return@withContext
@@ -249,6 +268,26 @@ class ContactRepositoryImpl @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    override suspend fun enrichContactPlatform(
+        contactId: Long, fieldKey: String, expected: PlatformEntry, resolved: PlatformEntry,
+    ): ContactPlatform? = contactMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val current = contactPlatformDao.getPlatformsByContact(contactId).firstOrNull { it.platformKey == fieldKey }
+            if (current == null || current.value != expected.value || current.jumpLink != expected.jumpLink ||
+                current.originalLink != expected.originalLink) {
+                Log.d("ContactRepositoryImplTester", "丢弃过期平台资料，账号已变化或移除")
+                return@withContext null
+            }
+            val enriched = current.copy(
+                displayName = current.displayName?.takeIf(String::isNotBlank) ?: resolved.displayName,
+                avatarUrl = current.avatarUrl?.takeIf(String::isNotBlank) ?: resolved.avatarUrl,
+            )
+            if (enriched != current) contactPlatformDao.insertPlatform(enriched)
+            Log.d("ContactRepositoryImplTester", "平台资料补全完成，保留现有身份与手动资料")
+            enriched
         }
     }
 

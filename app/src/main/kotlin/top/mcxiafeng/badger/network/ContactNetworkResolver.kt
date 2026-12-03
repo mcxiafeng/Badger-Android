@@ -1,6 +1,7 @@
 package top.mcxiafeng.badger.network
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
@@ -117,6 +118,8 @@ object ContactNetworkResolver {
                     type = contentType
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "getResultInfo failed", e)
             return null

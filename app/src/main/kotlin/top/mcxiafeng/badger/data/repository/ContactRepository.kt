@@ -58,6 +58,9 @@ interface ContactRepository {
 
     suspend fun updateContact(contact: Contact)
 
+    /** Null name keeps the current name; null avatar path and URL keep the current avatar. */
+    suspend fun updateContactIdentity(contactId: Long, name: String?, avatarPath: String?, avatarUrl: String?)
+
     /**
      * 仅更新个人介绍（bio）字段。保留其它字段不变，写入后自动 bumpContact
      * 触发 PagingSource/Flow 重发（详见 [[feedback_room_paging_invalidation]]）。
@@ -79,6 +82,11 @@ interface ContactRepository {
     // ========== 联系人社交平台操作 ==========
 
     suspend fun updateContactPlatform(contactId: Long, fieldKey: String, entry: PlatformEntry)
+
+    /** Fill missing metadata only while the saved account still matches the request. */
+    suspend fun enrichContactPlatform(
+        contactId: Long, fieldKey: String, expected: PlatformEntry, resolved: PlatformEntry,
+    ): ContactPlatform?
 
     /** 写前查重；有重复时整批不写入，避免覆盖已有平台。 */
     suspend fun addContactPlatforms(contactId: Long, entries: Map<String, PlatformEntry>): AddPlatformsResult

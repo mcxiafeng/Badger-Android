@@ -16,18 +16,18 @@ import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.repository.AddPlatformsResult
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.domain.ParsePlatformInputUseCase
-import top.mcxiafeng.badger.network.ContactNetworkResolver
+import top.mcxiafeng.badger.domain.ResolvePlatformEntryUseCase
 import top.mcxiafeng.badger.network.PlatformIdExtractor
 import top.mcxiafeng.badger.ocr.ADDABLE_PLATFORMS
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
-import top.mcxiafeng.badger.ocr.buildPlatformLink
 import top.mcxiafeng.badger.utils.PinyinUtils
 
 @HiltViewModel
 internal class AddPlatformViewModel @Inject constructor(
     private val repository: ContactRepository,
     private val parser: ParsePlatformInputUseCase,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val entryResolver: ResolvePlatformEntryUseCase = ResolvePlatformEntryUseCase(),
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(restoreDraft())
     val uiState = _uiState.asStateFlow()
@@ -138,7 +138,7 @@ internal class AddPlatformViewModel @Inject constructor(
 
     /**
      * 「开始获取」：把粘贴的平台链接联网解析成账号/昵称/头像，替换原候选条目。
-     * 与扫码页同一条解析通道（[ContactNetworkResolver.getResultInfo] → 平台适配器），
+     * 通过 [ResolvePlatformEntryUseCase] 复用扫码页的通用解析器与平台适配器，
      * 平台差异由适配器和字段注册表决定；类型已由本地识别提供，不让适配器再猜。
      * 获取成功后按钮回到「保存 N 个平台」统一入库，与手动添加的后续流程一致。
      */
@@ -159,23 +159,13 @@ internal class AddPlatformViewModel @Inject constructor(
             for (link in targets) {
                 try {
                     val (fieldKey, base) = findEntryByLink(link) ?: continue
-                    val type = FIELD_DEF_MAP[fieldKey]?.contactType
-                    val network = ContactNetworkResolver.getResultInfo(link, mutableMapOf(), type)
-                    val account = network?.contactMap?.entries
-                        ?.firstOrNull { PlatformIdExtractor.normalizeToKey(it.key) == PlatformIdExtractor.normalizeToKey(fieldKey) }
-                        ?.value?.takeIf(String::isNotBlank)
-                    val resolved = account?.let { account -> base.copy(
-                        value = account,
-                        jumpLink = buildPlatformLink(fieldKey, account),
-                        displayName = base.displayName ?: network?.nickname?.takeIf(String::isNotBlank),
-                        avatarUrl = base.avatarUrl ?: network?.avatarUrl?.takeIf(String::isNotBlank)
-                    ) }
+                    val resolved = entryResolver(fieldKey, base)
                     if (resolved != null) {
-                        applyResolvedEntry(link, resolved)
+                        applyResolvedEntry(link, base, resolved)
                         Log.d(TAG, "平台资料获取成功: platform=$fieldKey, hasNickname=${!resolved.displayName.isNullOrBlank()}")
                     } else {
                         failed += "无法从链接中提取${FIELD_DEF_MAP[fieldKey]?.displayName ?: "平台"}账号"
-                        Log.d(TAG, "平台资料获取失败: platform=$fieldKey, hasResult=${network != null}")
+                        Log.d(TAG, "平台账号提取失败: platform=$fieldKey")
                     }
                 } catch (error: CancellationException) {
                     throw error
@@ -200,12 +190,12 @@ internal class AddPlatformViewModel @Inject constructor(
     }
 
     /** 获取结果按原始链接写回对应候选行或手动条目，不影响其他行。 */
-    private fun applyResolvedEntry(link: String, resolved: PlatformEntry) {
+    private fun applyResolvedEntry(link: String, expected: PlatformEntry, resolved: PlatformEntry) {
         _uiState.update { current ->
-            val pendingKey = current.pending.entries.firstOrNull { it.value.originalLink == link }?.key
+            val pendingKey = current.pending.entries.firstOrNull { it.value.originalLink == link && it.value == expected }?.key
             current.copy(
                 candidates = current.candidates.map { candidate ->
-                    if (candidate.entry?.originalLink == link) candidate.copy(entry = resolved) else candidate
+                    if (candidate.entry?.originalLink == link && candidate.entry == expected) candidate.copy(entry = resolved) else candidate
                 },
                 pending = if (pendingKey != null) current.pending + (pendingKey to resolved) else current.pending
             )
@@ -227,7 +217,7 @@ internal class AddPlatformViewModel @Inject constructor(
     }
 
     fun save() {
-        if (_uiState.value.isSaving || _uiState.value.isLoading || _uiState.value.isSaved) return
+        if (_uiState.value.isSaving || _uiState.value.isFetchingProfiles || _uiState.value.isLoading || _uiState.value.isSaved) return
         _uiState.update { it.copy(error = null) }
         refreshCandidates()
         val state = _uiState.value

@@ -58,7 +58,7 @@ internal data class AddPlatformUiState(
         get() = pending + candidates.filter { it.entry != null && it.message == null }
             .associate { requireNotNull(it.fieldKey) to requireNotNull(it.entry) }
 
-    /** 粘贴的链接还没有联网换取账号/昵称，需要先「开始获取」。 */
+    /** 链接尚未识别出账号；昵称、头像补全由引导确认步骤独立处理。 */
     val needsProfileFetch: Boolean
         get() = candidates.any { it.fieldKey != null && it.entry != null && it.message == null &&
             platformEntryNeedsFetch(it.fieldKey, it.entry) } ||

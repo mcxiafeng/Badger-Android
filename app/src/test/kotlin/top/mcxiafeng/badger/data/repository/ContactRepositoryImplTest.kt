@@ -66,6 +66,46 @@ class ContactRepositoryImplTest {
         ContactRepositoryImpl.avatarDownloader = { _ -> returnBmp }
     }
 
+    @Test
+    fun updateIdentityPreservesLatestUnrelatedFieldsAndClearsOldRemoteAvatarForManualImage() = runTest {
+        val latest = Contact(id = MY_CONTACT_ID, name = "Old", bio = "最新介绍", note = "保留备注",
+            avatarPath = "old.webp", avatarUrl = "https://example.com/old.png")
+        coEvery { contactDao.getContactById(MY_CONTACT_ID) } returns latest
+        repository.updateContactIdentity(MY_CONTACT_ID, " New ", "manual.webp", null)
+        coVerify { contactDao.updateContact(match {
+            it.name == "New" && it.avatarPath == "manual.webp" && it.avatarUrl == null &&
+                it.bio == latest.bio && it.note == latest.note && it.createTime == latest.createTime
+        }) }
+    }
+
+    @Test
+    fun updateIdentityWithoutSuggestionsKeepsExistingNameAndAvatar() = runTest {
+        val latest = Contact(id = MY_CONTACT_ID, name = "Existing", avatarPath = "existing.webp")
+        coEvery { contactDao.getContactById(MY_CONTACT_ID) } returns latest
+        repository.updateContactIdentity(MY_CONTACT_ID, null, null, null)
+        coVerify { contactDao.updateContact(match {
+            it.name == "Existing" && it.avatarPath == "existing.webp"
+        }) }
+    }
+
+    @Test
+    fun enrichmentPreservesRowAndManualMetadataAndRejectsRemovedOrChangedAccount() = runTest {
+        val original = PlatformEntry(value = "octocat", jumpLink = "https://github.com/octocat")
+        val resolved = original.copy(displayName = "Remote", avatarUrl = "https://example.com/avatar.png")
+        val current = ContactPlatform(id = 9, contactId = MY_CONTACT_ID, platformKey = "github",
+            value = original.value, jumpLink = original.jumpLink, displayName = "Manual")
+        coEvery { contactPlatformDao.getPlatformsByContact(MY_CONTACT_ID) } returns listOf(current)
+        assertThat(repository.enrichContactPlatform(MY_CONTACT_ID, "github", original, resolved)?.id).isEqualTo(9L)
+        coVerify(exactly = 1) { contactPlatformDao.insertPlatform(match {
+            it.id == 9L && it.value == "octocat" && it.displayName == "Manual" && it.avatarUrl == resolved.avatarUrl
+        }) }
+        coEvery { contactPlatformDao.getPlatformsByContact(MY_CONTACT_ID) } returns listOf(current.copy(value = "other"))
+        assertThat(repository.enrichContactPlatform(MY_CONTACT_ID, "github", original, resolved)).isNull()
+        coEvery { contactPlatformDao.getPlatformsByContact(MY_CONTACT_ID) } returns emptyList()
+        assertThat(repository.enrichContactPlatform(MY_CONTACT_ID, "github", original, resolved)).isNull()
+        coVerify(exactly = 1) { contactPlatformDao.insertPlatform(any()) }
+    }
+
     // ========== calculateNameSimilarity (via reflection) ==========
 
     @Test

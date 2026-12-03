@@ -10,6 +10,7 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -233,7 +234,7 @@ class AddPlatformViewModelTest {
             contactMap = mutableMapOf("bilibili" to "42"), type = ContactType.Bilibili
         )
         viewModel.fetchLinkProfiles()
-        advanceUntilIdle()
+        viewModel.uiState.first { !it.isFetchingProfiles }
         unmockkObject(ContactNetworkResolver)
 
         val state = viewModel.uiState.value
@@ -259,7 +260,7 @@ class AddPlatformViewModelTest {
         mockkObject(ContactNetworkResolver)
         coEvery { ContactNetworkResolver.getResultInfo(any(), any(), any()) } returns null
         viewModel.fetchLinkProfiles()
-        advanceUntilIdle()
+        viewModel.uiState.first { !it.isFetchingProfiles }
         unmockkObject(ContactNetworkResolver)
 
         val state = viewModel.uiState.value

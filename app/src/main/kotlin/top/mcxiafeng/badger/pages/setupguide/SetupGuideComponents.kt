@@ -1,156 +1,106 @@
 package top.mcxiafeng.badger.pages.setupguide
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
-import top.mcxiafeng.badger.ui.LocalFloatingBarBottomPadding
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import top.mcxiafeng.badger.ui.designsystem.BadgerSize
+import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 
 @Composable
-internal fun StepProgressIndicator(
-    currentStep: Int,
-    totalSteps: Int,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        for (i in 0 until totalSteps) {
-            val isCompleted = i < currentStep
-            val isActive = i == currentStep
-
-            val size by animateDpAsState(
-                targetValue = if (isActive) 10.dp else 8.dp,
-                animationSpec = tween(300)
-            )
-            val color by animateColorAsState(
-                targetValue = when {
-                    isCompleted || isActive -> MiuixTheme.colorScheme.primary
-                    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.3f)
-                },
-                animationSpec = tween(300)
-            )
-
-            Box(
-                modifier = Modifier
-                    .size(size)
-                    .clip(CircleShape)
-                    .background(color),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isCompleted) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(8.dp)
-                    )
-                }
+internal fun SetupGuideHeader(state: SetupGuideUiState, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.md),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (state.step != SetupStep.Welcome) {
+            IconButton(onClick = onBack, enabled = !state.isBusy,
+                modifier = Modifier.size(BadgerSize.minimumTouchTarget).semantics(mergeDescendants = true) {
+                    contentDescription = "上一步"
+                    role = Role.Button
+                    if (state.isBusy) disabled()
+                }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
             }
-        }
+        } else Box(Modifier.size(BadgerSize.minimumTouchTarget))
+        Text(text = "${state.step.ordinal + 1} / ${SetupStep.entries.size}",
+            style = MiuixTheme.textStyles.footnote1, textAlign = TextAlign.Center,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.weight(1f).semantics {
+                contentDescription = "第 ${state.step.ordinal + 1} 步，共 ${SetupStep.entries.size} 步"
+            })
+        Box(Modifier.size(BadgerSize.minimumTouchTarget))
     }
 }
 
 @Composable
-internal fun SetupStepNavButtons(
-    onBack: (() -> Unit)? = null,
-    onNext: () -> Unit,
-    nextEnabled: Boolean = true,
-    nextText: String = "下一步",
-    backText: String = "上一步"
+internal fun SetupStepContent(
+    title: String,
+    scrollable: Boolean = true,
+    centered: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (onBack != null) {
-            TextButton(
-                text = backText,
-                onClick = onBack,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Button(
-            onClick = onNext,
-            modifier = Modifier.weight(1f),
-            colors = ButtonDefaults.buttonColorsPrimary(),
-            enabled = nextEnabled
-        ) {
-            Text(text = nextText)
-        }
+    val scrolling = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    Column(Modifier.fillMaxSize().then(scrolling).padding(BadgerSpacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = if (centered) Arrangement.spacedBy(BadgerSpacing.xl, Alignment.CenterVertically)
+            else Arrangement.spacedBy(BadgerSpacing.xl)) {
+        Text(title, style = MiuixTheme.textStyles.title2, textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() })
+        content()
     }
 }
 
 @Composable
-internal fun SetupStepScaffold(
-    onBack: (() -> Unit)? = null,
-    onSkip: (() -> Unit)? = null,
-    onNext: () -> Unit,
-    nextEnabled: Boolean = true,
-    nextText: String = "下一步",
-    backText: String = "上一步",
-    skipText: String = "暂不填写",
-    content: @Composable () -> Unit
-) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = 72.dp + LocalFloatingBarBottomPadding.current)
-        ) {
-            content()
+internal fun SetupGuideActions(state: SetupGuideUiState, onNext: () -> Unit, onRetry: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.xl, vertical = BadgerSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
+        state.error?.let {
+            Text(it, color = MiuixTheme.colorScheme.error, style = MiuixTheme.textStyles.body2,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 32.dp, vertical = 16.dp)
-        ) {
-            SetupStepNavButtons(
-                onBack = onBack,
-                onNext = onNext,
-                nextEnabled = nextEnabled,
-                nextText = nextText,
-                backText = backText
-            )
-            if (onSkip != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    Text(skipText, Modifier.clickable { onSkip() }, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                }
-            }
+        if ((!state.isLoaded || state.failedPlatform != null) && state.error != null) {
+            TextButton(text = if (state.failedPlatform != null) "重试保存平台" else "重新加载", onClick = onRetry,
+                modifier = Modifier.fillMaxWidth().heightIn(min = BadgerSize.minimumTouchTarget))
+        }
+        Button(onClick = onNext, colors = ButtonDefaults.buttonColorsPrimary(),
+            enabled = state.canContinue || (state.step == SetupStep.Welcome && !state.isBusy),
+            modifier = Modifier.fillMaxWidth().heightIn(min = BadgerSize.minimumTouchTarget)) {
+            Text(when {
+                state.isSaving || state.isSavingAvatar -> "正在保存…"
+                state.isSyncing -> "正在获取信息…"
+                state.step == SetupStep.Welcome -> "开始"
+                state.step == SetupStep.Platforms && state.platforms.isEmpty() -> "暂不添加"
+                state.step == SetupStep.Platforms -> "继续"
+                else -> "开始使用"
+            })
         }
     }
 }
