@@ -85,34 +85,39 @@ private fun PlatformPagerItem(fieldKey: String?, isCentered: Boolean, onClick: (
     val feedback = rememberButtonTouchFeedback(material)
     val iconInteractions = remember { MutableInteractionSource() }
     val label = if (fieldKey == null) "添加" else FIELD_DEF_MAP[fieldKey]?.displayName ?: fieldKey
-    val iconModifier = Modifier.size(PlatformIconSize.dp).clip(CircleShape)
-        // Glass-on: halo + scale inside the circle, no native mask.
-        // Flat: no custom animation, native mask clipped to the circle.
-        .glassPressFeedback(material, (PlatformIconSize / 2f).dp, feedback,
-            motionEnabled = material, haloEnabled = material)
-        .clickable(
-            interactionSource = iconInteractions,
-            indication = if (material) null else LocalIndication.current,
-            onClick = onClick,
-        )
     Column(
         modifier = Modifier.fillMaxWidth().semantics { selected = isCentered },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(PlatformIconSpacing),
     ) {
-        if (fieldKey == null) {
-            Box(
-                modifier = iconModifier.background(if (isCentered) colors.primary else colors.surfaceContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "添加平台", modifier = Modifier.size(AddIconSize),
-                    tint = if (isCentered) colors.onPrimary else colors.onSurfaceVariantSummary)
-            }
-        } else {
-            Box(iconModifier) {
+        Box(
+            modifier = Modifier.size(PlatformIconSize.dp).clip(CircleShape)
+                // Glass-on: halo + scale inside the circle, no native mask.
+                .glassPressFeedback(material, (PlatformIconSize / 2f).dp, feedback,
+                    motionEnabled = material, haloEnabled = material),
+        ) {
+            if (fieldKey == null) {
+                Box(
+                    modifier = Modifier.matchParentSize()
+                        .background(if (isCentered) colors.primary else colors.surfaceContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "添加平台", modifier = Modifier.size(AddIconSize),
+                        tint = if (isCentered) colors.onPrimary else colors.onSurfaceVariantSummary)
+                }
+            } else {
                 PlatformIcon(fieldKey, sizeDp = PlatformIconSize, shape = CircleShape,
                     color = if (isCentered) colors.primary else colors.onSurfaceVariantSummary.copy(alpha = UnselectedIconAlpha))
             }
+            // The clickable sits above the opaque icon so the native flat-mode mask is drawn on
+            // top of it (Miuix draws its indication before content, which would hide otherwise).
+            Box(
+                Modifier.matchParentSize().clickable(
+                    interactionSource = iconInteractions,
+                    indication = if (material) null else LocalIndication.current,
+                    onClick = onClick,
+                ),
+            )
         }
         Text(label, style = MiuixTheme.textStyles.footnote2, maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = if (isCentered) colors.primary else colors.onSurfaceVariantSummary,
