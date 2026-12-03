@@ -67,13 +67,24 @@ internal fun OverlayListPopup(
     if (style.flatMode) {
         // Miuix's own panel, scrim and reveal; the host theme lifts the panel onto the elevated container,
         // and the 8dp anchor gap is kept regardless of the zero-margin provider callers pass.
-        Log.d(GLASS_MENUS_LOG_TAG, "Flat list menu; native=MiuixOverlayListPopup; show=$show; dim=$enableWindowDim; anchorGapDp=${BadgerSpacing.menuAnchorGap.value}; alignment=$alignment; rootScaffold=$renderInRootScaffold")
-        MiuixOverlayListPopup(
-            show = show, popupModifier = popupModifier, popupPositionProvider = FlatMenuPositionProvider,
-            alignment = alignment, enableWindowDim = enableWindowDim, onDismissRequest = onDismissRequest,
-            onDismissFinished = onDismissFinished, maxHeight = maxHeight, minWidth = minWidth,
-            renderInRootScaffold = renderInRootScaffold, content = content,
-        )
+        Log.d(GLASS_MENUS_LOG_TAG, "Flat list menu; native=MiuixOverlayListPopup; show=$show; dim=$enableWindowDim; anchorGapDp=${BadgerSpacing.menuAnchorGap.value}; alignment=$alignment; rootScaffold=$renderInRootScaffold; cornerDp=${GlassMenuRadius.value}")
+        val colors = MiuixTheme.colorScheme
+        val shape = remember { BadgerShapes.rounded(GlassMenuRadius) }
+        // The native popup hardcodes a 16dp panel corner. Render its own surface transparent and
+        // draw the shared 32dp menu surface inside, so the radius is identical with glass on/off.
+        MiuixTheme(colors = colors.copy(surfaceContainer = Color.Transparent)) {
+            MiuixOverlayListPopup(
+                show = show, popupModifier = popupModifier, popupPositionProvider = FlatMenuPositionProvider,
+                alignment = alignment, enableWindowDim = enableWindowDim, onDismissRequest = onDismissRequest,
+                onDismissFinished = onDismissFinished, maxHeight = maxHeight, minWidth = minWidth,
+                renderInRootScaffold = renderInRootScaffold,
+                content = {
+                    FlatPopupButtonScope {
+                        Box(Modifier.background(colors.surfaceContainer, shape).clip(shape)) { content() }
+                    }
+                },
+            )
+        }
         return
     }
     val backdrop = LocalMenuBackdrop.current ?: LocalGlassBackdrop.current ?: LocalPageBackdrop.current?.value
@@ -98,7 +109,9 @@ internal fun OverlayListPopup(
                 val background = if (style.enabled) Modifier.glassSurface(GlassMenuRadius, tint, underlay, backdrop)
                     else Modifier.background(colors.surfaceContainer, shape)
                 Box(Modifier.padding(BadgerSize.menuShadowOutset), propagateMinConstraints = true) {
-                    Box(Modifier.menuShadow(shape).then(background).clip(shape), propagateMinConstraints = true) { content() }
+                    Box(Modifier.menuShadow(shape).then(background).clip(shape), propagateMinConstraints = true) {
+                        FlatPopupButtonScope { content() }
+                    }
                 }
             }
         }
@@ -131,6 +144,8 @@ internal fun WindowDialog(
     // The window background matches the page color, so panels lift off the page on the elevated container.
     val panelBackground = if (backgroundColor == Color.Unspecified) MiuixTheme.colorScheme.surfaceContainerHigh
         else backgroundColor
+    // The original dialog radius, shared by both presentations so material never changes it.
+    val cornerRadius = BadgerRadius.menu
     if (style.flatMode) {
         // Miuix draws the surface, radius, dim and slide; the retained host keeps the app's exit hand-off.
         Log.d(GLASS_MENUS_LOG_TAG, "Flat dialog; native=MiuixWindowDialog; show=$show; title=${title != null}; dim=$enableWindowDim; elevatedBody=true; retainedExit=true")
@@ -141,13 +156,15 @@ internal fun WindowDialog(
                 enableWindowDim = enableWindowDim, onDismissRequest = onDismissRequest,
                 onDismissFinished = onDismissFinished, outsideMargin = outsideMargin,
                 insideMargin = insideMargin, defaultWindowInsetsPadding = defaultWindowInsetsPadding,
+                cornerRadius = cornerRadius,
                 content = content,
             )
         }
         return
     }
     val spec = WindowDialogSpec(title, titleColor, summary, summaryColor, panelBackground,
-        outsideMargin, insideMargin, defaultWindowInsetsPadding, enableWindowDim, nativeDialogClipGuard(getRoundedCorner()))
+        outsideMargin, insideMargin, defaultWindowInsetsPadding, enableWindowDim,
+        nativeDialogClipGuard(getRoundedCorner()), cornerRadius)
     RetainedPopup(show, onDismissFinished) { motion ->
         PopupWindow(motion, onDismissRequest) {
             WindowDialogPlacement(motion, spec, modifier, onDismissRequest) {
@@ -161,17 +178,20 @@ internal fun WindowDialog(
 private fun WindowDialogSurface(spec: WindowDialogSpec, content: @Composable () -> Unit) {
     val style = LocalGlassStyle.current
     val backdrop = LocalMenuBackdrop.current ?: LocalGlassBackdrop.current ?: LocalPageBackdrop.current?.value
-    val shape = remember { BadgerShapes.rounded(BadgerRadius.menu) }
+    val shape = remember(spec.cornerRadius) { BadgerShapes.rounded(spec.cornerRadius) }
     val shadow = Modifier.menuShadow(shape)
-    val surface = shadow.then(Modifier.modalPopupSurface(BadgerRadius.menu, backdrop))
-    LaunchedEffect(spec.guard, style, spec.background, backdrop) {
-        Log.d(GLASS_LOG_TAG, "Continuous dialog; radiusDp=${BadgerRadius.menu.value}; nativeClipGuardDp=${spec.guard.value}; shadowDp=${MenuShadowElevation.value}; glass=${style.enabled}; material=${style.materialEnabled}; underlayAlpha=${spec.background.alpha}; backdropAvailable=${backdrop != null}; retainedExit=true; transitionMs=${BadgerMotion.DURATION_TOUCH_FEEDBACK}")
+    val surface = shadow.then(Modifier.modalPopupSurface(spec.cornerRadius, backdrop))
+    LaunchedEffect(spec.guard, style, spec.background, backdrop, spec.cornerRadius) {
+        Log.d(GLASS_LOG_TAG, "Continuous dialog; radiusDp=${spec.cornerRadius.value}; nativeClipGuardDp=${spec.guard.value}; shadowDp=${MenuShadowElevation.value}; glass=${style.enabled}; material=${style.materialEnabled}; underlayAlpha=${spec.background.alpha}; backdropAvailable=${backdrop != null}; retainedExit=true; transitionMs=${BadgerMotion.DURATION_TOUCH_FEEDBACK}; dialogButtons=flat")
     }
     Column(surface.clip(shape).padding(horizontal = spec.inside.width, vertical = spec.inside.height)) {
         if (spec.title != null) DialogHeading(spec.title, spec.titleColor, isTitle = true)
         if (spec.summary != null) DialogHeading(spec.summary, spec.summaryColor, isTitle = false)
-        CompositionLocalProvider(LocalGlassUnderlay provides spec.background, LocalGlassBackdrop provides null,
-            LocalGlassStyle provides style, content = content)
+        // 弹窗内的按钮保持扁平填充、无缩放无光晕；玻璃开启时逐层再压掉原生遮罩。
+        GlassIndicationPolicy(style.materialEnabled) {
+            CompositionLocalProvider(LocalGlassUnderlay provides spec.background, LocalGlassBackdrop provides null,
+                LocalGlassStyle provides style.copy(glassButtons = false), content = content)
+        }
     }
 }
 

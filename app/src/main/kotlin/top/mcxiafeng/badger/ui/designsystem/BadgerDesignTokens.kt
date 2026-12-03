@@ -26,25 +26,33 @@ object BadgerSpacing {
 
 object BadgerDesignUnits {
     const val PER_DP = 3.5f
-    const val SURFACE_CORNER_PX = 73f
-    const val MENU_CORNER_PX = 123f
+
+    /** 2026-12-01 卡片圆角逐轮调整：≈20.86 → 24 → 48 → 32dp（当前）；112px / 3.5 = 32dp。 */
+    const val SURFACE_CORNER_PX = 112f
+
+    /** 2026-12-03 对话框圆角从 ≈46.86dp 调到 60dp；157.5px / 2.625 = 60dp。 */
+    const val MENU_CORNER_PX = 157.5f
     const val MENU_REFERENCE_DENSITY = 2.625f
 }
 
 object BadgerRadius {
+    /** 所有卡片的统一圆角（2026-12-01 试验值 32dp，经 24/48 两轮后收敛）。 */
     val surface: Dp = (BadgerDesignUnits.SURFACE_CORNER_PX / BadgerDesignUnits.PER_DP).dp
 
-    /** 同一参考密度下将原 139px 菜单圆角缩至 123px，跨设备仍以 dp 缩放。 */
+    /** 对话框圆角（2026-12-03 从 ≈46.86dp 调到 60dp）。 */
     val menu: Dp = (BadgerDesignUnits.MENU_CORNER_PX / BadgerDesignUnits.MENU_REFERENCE_DENSITY).dp
     val chip: Dp = 8.dp
     val inner: Dp = 12.dp
-    val card: Dp = 16.dp
+
+    /** 卡片圆角与 surface 统一（2026-12-01 试验值 32dp，前一版 48dp）。 */
+    val card: Dp = 32.dp
     val large: Dp = 24.dp
 
     /** Single icon size for every glass control so toolbar and standalone buttons match. */
     val icon: Dp = 24.dp
 
-    val cardCornerRadius = 16.dp
+    /** 卡片圆角与 surface 统一（2026-12-01 试验值 32dp，前一版 48dp）。 */
+    val cardCornerRadius = 32.dp
 }
 
 object BadgerMotion {
@@ -58,33 +66,77 @@ object BadgerMotion {
     const val DURATION_INDICATOR_GLASS = 100
 }
 
-/** 按压反馈：按住轻微缩小 + 内容微暗，150ms 单段进出，无回弹、无光晕（2026-11-27 动效重做）。 */
+/**
+ * 按压反馈（2026-12-02 从 PersonPage-improve 分支回迁，用户点名要求该版本）：
+ * 按下放大到 115%，松手先收缩到 90% 再回弹到 100%，每段 239ms；触点位置 20% 白加法光晕，
+ * 跟随手指移动并随按压淡出。按钮重新启用水平跟手（±5dp、15% 跟随率）。
+ */
 object BadgerTouchFeedback {
     val dragFollowLimit: Dp = 5.dp
     const val DRAG_FOLLOW_FRACTION = 0.15f
-    const val PRESSED_CONTENT_ALPHA = 0.70f
-    const val PRESSED_SCALE = 0.97f
-    const val NAV_PRESSED_SCALE = 0.98f
+    const val PRESSED_CONTENT_ALPHA = 0.50f
+    const val PRESSED_SCALE = 1.15f
+    const val RELEASE_MIN_SCALE = 0.90f
+    /** 底栏缩放（2026-12-04 用户要求）：按下 +5%，松手谷底 −5%（原 +5/−5 已是此值，从历史 105/95 确认）。 */
+    const val NAV_PRESSED_SCALE = 1.05f
+    const val NAV_RELEASE_MIN_SCALE = 0.95f
+
+    /** 整项列表按压的浅白高亮（2026-12-03 恢复：触点光晕只用于圆形/胶囊按钮，整项保持高亮）。 */
     const val ITEM_HIGHLIGHT_ALPHA = 0.10f
+    const val GLOW_VISIBLE_MIN = 0.01f
+
+    /** 触点光晕：加法混合白斑，半径取按钮高度的 1.25 倍，跟随触点。 */
+    const val GLOW_ALPHA = BadgerNavIndicator.TOUCH_GLOW_ALPHA
+    const val GLOW_RADIUS_FACTOR = BadgerNavIndicator.TOUCH_GLOW_RADIUS_FACTOR
 }
 
 object BadgerNavIndicator {
     val iconLabelGap = 2.dp
+    /** 2026-12-01 跟随全局填充统一为 39%（先由 39% 提到 50%，实机偏实后再降回）。 */
     const val SOLID_FILL_ALPHA = 0.39f
     const val IDLE_SCALE = 0.91f
 
-    /** 按压时选中框轻微缩小，与其他按钮一致；无速度形变、无到位惯性。 */
-    const val PRESSED_SCALE = 0.97f
+    /** 选中框按压放大（2026-12-02 从 PersonPage-improve 回迁动效）：按下 150%，松手单段回到 100%。 */
+    const val PRESSED_SCALE = 1.50f
+
+    /**
+     * 选中框放大状态下的镜头采样缩小（2026-12-04 用户要求）：胶囊按到 150% 时，
+     * 玻璃镜头采样的内容同步缩小 5%，读数如发散透镜；回到静止比例时归零。
+     */
+    const val PRESSED_SAMPLE_SHRINK = 0.05f
+
     const val POINTER_BUFFER_MS = 32f
     const val POINTER_SNAP_DISTANCE = 0.002f
-    const val IDLE_FILL_ALPHA = 0.19f
+    /** 选中框静止黑遮罩（2026-12-02：39% 实机仍偏重，降回 29%）。 */
+    const val IDLE_FILL_ALPHA = 0.29f
     const val ACTIVE_FILL_ALPHA = 0f
 
-    /** 选中 Tab 图标随变色轻微放大，单段 150ms，不回弹（2026-11-27 动效重做补充）。 */
-    const val SELECTED_ICON_SCALE = 1.06f
+    /** 底栏触点光晕（2026-12-02 回迁）：浅浅一层，裁切在底栏胶囊内，位于图标之上、选中框之下。 */
+    const val TOUCH_GLOW_ALPHA = 0.20f
+    const val TOUCH_GLOW_RADIUS_FACTOR = 1.25f
+
+    /** 速度形变：拖动越快胶囊越宽越扁（2026-12-03 调到 ±30%，原 ±20/25%）。 */
+    const val MAX_WIDTH_STRETCH = 0.30f
+    const val MAX_HEIGHT_SQUASH = 0.30f
+    const val FULL_DEFORMATION_SLOTS_PER_SECOND = 12f
+
+    /**
+     * 到位形变（2026-12-04 用户重新要求）：选中框到位时先变高 5%、变窄 5%，再 239ms 恢复
+     * 原状；无速度阈值——每次到位都播放，与位置动画首尾相接。
+     */
+    const val INERTIA_WIDTH_SHRINK = 0.05f
+    const val INERTIA_HEIGHT_GROWTH = 0.05f
+
+    /**
+     * Scale of the accent copy of the tab row that is clipped to the selection capsule
+     * (2026-12-04 user spec, 13% after tuning): inside the frame the icon/label are larger and
+     * accent-coloured; outside the frame the base row stays at its original size and colour.
+     */
+    const val ACTIVE_CONTENT_SCALE = 1.13f
 }
 
 object BadgerAlpha {
+    /** 已不再用于底栏（2026-12-01 底栏填充走全局 39%），保留给需要 9% 黑遮罩的其他场景。 */
     const val LIGHT_NAV_BAR_BLACK_TINT = 0.09f
     const val SOCIAL_CARD_IMAGE_SCRIM_ALPHA = 0.25f
     const val SNACKBAR_SHADOW_ALPHA = 0.1f

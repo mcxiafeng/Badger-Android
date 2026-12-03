@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.ui.navigation
+﻿package top.mcxiafeng.badger.ui.navigation
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
@@ -246,7 +246,7 @@ class FloatingNavBarTest {
     }
 
     @Test
-    fun clickPositionRunsAloneWithoutDeformationAndGlassFollowsOnlyRealTravel() {
+    fun clickPositionDeformsWithVelocityAndGlassFollowsOnlyRealTravel() {
         lateinit var indicator: FloatingTabIndicator
         compose.setContent {
             val scope = rememberCoroutineScope()
@@ -267,8 +267,9 @@ class FloatingNavBarTest {
         compose.runOnIdle {
             assertThat(indicator.position).isGreaterThan(0f)
             assertThat(indicator.position).isLessThan(MainTab.MY_PAGE.ordinal.toFloat())
-            // 无速度形变：tap 位移期间选中框保持原始方形比例
-            assertThat(indicator.renderedScale).isEqualTo(Offset(1f, 1f))
+            // tap 位移带速度：速度形变让胶囊宽拉伸、高压缩。
+            assertThat(indicator.renderedScale.x).isGreaterThan(1f)
+            assertThat(indicator.renderedScale.y).isLessThan(1f)
             assertThat(indicator.opticsActive).isTrue()
         }
         compose.mainClock.advanceTimeBy(220)
@@ -349,7 +350,7 @@ class FloatingNavBarTest {
             assertThat(remainingScale).isGreaterThan(0f)
             assertThat(remainingScale).isLessThan(1f)
             assertThat(indicator.opticalProgress.value).isLessThan(remainingScale)
-            assertThat(indicator.fillAlpha / 0.19f).isWithin(0.01f).of(1f - indicator.opticalProgress.value)
+            assertThat(indicator.fillAlpha / BadgerNavIndicator.IDLE_FILL_ALPHA).isWithin(0.01f).of(1f - indicator.opticalProgress.value)
         }
         compose.mainClock.advanceTimeBy(220)
         compose.runOnIdle {

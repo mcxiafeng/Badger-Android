@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.person.contact
+﻿package top.mcxiafeng.badger.pages.person.contact
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +20,7 @@ import top.mcxiafeng.badger.ui.components.rememberSkeletonDelayVisible
 import top.mcxiafeng.badger.ui.components.Card
 import top.mcxiafeng.badger.ui.components.TextField
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
+import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
 import top.mcxiafeng.badger.ui.glass.springOverscroll
@@ -76,6 +77,6 @@ private fun ContactDraftLoadingHint() {
             .padding(horizontal = 28.dp)
             .fillMaxWidth(0.5f)
             .height(DRAFT_SKELETON_HEIGHT)
-            .clip(RoundedCornerShape(BadgerRadius.chip))
+            .clip(BadgerShapes.rounded(BadgerRadius.surface))
     )
 }

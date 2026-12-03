@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -16,22 +17,119 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
+/**
+ * Where the 45-degree point of a corner sits, as a fraction of the corner radius measured inward
+ * from the rect corner. Used only by [nativeDialogClipGuard] as a conservative inset.
+ */
 internal const val G2_CORNER_MIDPOINT = 0.29289323f
-internal const val G2_CORNER_CONTROL = 0.9f
+
+/**
+ * Continuous-corner exponent. `|x|^n + |y|^n = 1` describes the corner: n = 2 is a plain circle,
+ * n = 4 is the iOS *app-icon* squircle. The previous 2-segment Bezier could not hold this shape —
+ * it forced zero curvature at every segment end, so lowering its control point produced two humps
+ * per corner (four corners = eight isolated bulges, which is why round buttons read as octagons).
+ * A real superellipse has zero curvature at the tangent points and peaks once at the diagonal.
+ *
+ * n = 3 is chosen deliberately over 4: the bow grows quickly with the exponent (n=2.5 → 7.2% of
+ * the radius, n=3 → 12.2%, n=4 → 18.9%). At n=4 a 36dp capsule corner bulges 6.8dp, which reads
+ * as a blob rather than a corner; n=3 keeps it at 4.4dp, the strength iOS uses for controls.
+ */
+internal const val SQUIRCLE_EXPONENT = 3f
+
+/** Cubic segments per corner. Eight keeps the curvature profile smooth to well under a pixel. */
+private const val SQUIRCLE_SEGMENTS = 8
+
+/** Dense sampling used to resample the curve evenly by arc length. */
+private const val SQUIRCLE_DENSE_SAMPLES = 512
+
+/**
+ * Rounding at or above this share of the short side counts as an arc. Anything that is very close
+ * to a capsule gets the true arc treatment, because a squircle there bulges far enough to escape
+ * the shape it is supposed to sit inside — the 26dp colour slider track, inset by 0.5dp, sits at
+ * 0.96 and was the case that exposed it. The lens shader's `radius >= min(halfSize) - 1` check
+ * uses the same intent in pixel space, so the drawn path and the refraction edge agree.
+ */
+private const val ARC_RADIUS_RATIO = 0.95f
 
 @Immutable
 internal data class G2CornerCubic(val start: Offset, val control1: Offset, val control2: Offset, val end: Offset)
 
-/** Normalized corner, from (1,0) to (0,1). Each line join has exactly zero curvature. */
+/**
+ * The shared continuous corner, normalized to (0,0)..(1,1) with the curve running from (1,0) to
+ * (0,1). Both ends are exactly tangent to the straight edges, so the corner joins a card's side
+ * without a visible seam.
+ */
 internal object G2CornerGeometry {
-    private const val MID_TANGENT = 2f * G2_CORNER_MIDPOINT
-    val segments = listOf(
-        G2CornerCubic(Offset(1f, 0f), Offset(G2_CORNER_CONTROL, 0f), Offset(MID_TANGENT, 0f),
-            Offset(G2_CORNER_MIDPOINT, G2_CORNER_MIDPOINT)),
-        G2CornerCubic(Offset(G2_CORNER_MIDPOINT, G2_CORNER_MIDPOINT), Offset(0f, MID_TANGENT),
-            Offset(0f, G2_CORNER_CONTROL), Offset(0f, 1f)),
-    )
+    val segments: List<G2CornerCubic> = buildSquircle()
+
+    private fun buildSquircle(): List<G2CornerCubic> {
+        val exponent = SQUIRCLE_EXPONENT.toDouble()
+        val dense = List(SQUIRCLE_DENSE_SAMPLES + 1) { index ->
+            // Parametrization sweeps from (1,0) to (0,1) as t runs from pi/2 down to 0.
+            val t = (1.0 - index.toDouble() / SQUIRCLE_DENSE_SAMPLES) * PI / 2.0
+            val u = cos(t).coerceAtLeast(0.0).pow(2.0 / exponent)
+            val v = sin(t).coerceAtLeast(0.0).pow(2.0 / exponent)
+            Offset((1.0 - u).toFloat(), (1.0 - v).toFloat())
+        }
+        val accumulated = DoubleArray(dense.size)
+        for (index in 1 until dense.size) {
+            accumulated[index] = accumulated[index - 1] +
+                (dense[index] - dense[index - 1]).getDistance().toDouble()
+        }
+        val total = accumulated.last().takeIf { it > 0.0 } ?: 1.0
+
+        fun pointAtLength(length: Double): Offset {
+            var low = 0
+            var high = dense.lastIndex
+            while (low + 1 < high) {
+                val middle = (low + high) / 2
+                if (accumulated[middle] < length) low = middle else high = middle
+            }
+            val span = accumulated[high] - accumulated[low]
+            val fraction = if (span > 1e-12) ((length - accumulated[low]) / span).toFloat() else 0f
+            return lerp(dense[low], dense[high], fraction)
+        }
+
+        val points = List(SQUIRCLE_SEGMENTS + 1) { index ->
+            pointAtLength(total * index / SQUIRCLE_SEGMENTS)
+        }
+        // Take the tangent analytically from the superellipse rather than from neighbouring
+        // samples. A central difference at the joint is contaminated by the resampling error and
+        // points slightly off the curve, which used to push a segment's second handle to the far
+        // side of the edge — an S-shaped hook whose curvature spike is what made corners read as
+        // eight separate facets. For 1 - local = (u, v) with u^n + v^n = 1, the tangent is
+        // (v^(n-1), -u^(n-1)) travelling from (1,0) toward (0,1).
+        fun tangentAtPoint(point: Offset): Offset {
+            val u = (1f - point.x).coerceAtLeast(0f).toDouble()
+            val v = (1f - point.y).coerceAtLeast(0f).toDouble()
+            val power = (SQUIRCLE_EXPONENT - 1f).toDouble()
+            // Travelling from (1,0) toward (0,1), u increases while v decreases, so the tangent
+            // is (-v^(n-1), +u^(n-1)). Flipping either sign sends the handle outside the shape and
+            // puts an S-hook at the edge, which is what produced the visible faceting.
+            val dx = -v.pow(power).toFloat()
+            val dy = u.pow(power).toFloat()
+            val length = sqrt(dx * dx + dy * dy)
+            return if (length > 1e-6f) Offset(dx / length, dy / length) else Offset(-1f, 0f)
+        }
+
+        return List(SQUIRCLE_SEGMENTS) { index ->
+            val start = points[index]
+            val end = points[index + 1]
+            val chord = (end - start).getDistance() / 3f
+            G2CornerCubic(
+                start = start,
+                control1 = start + tangentAtPoint(start) * chord,
+                control2 = end - tangentAtPoint(end) * chord,
+                end = end,
+            )
+        }
+    }
 }
 
 /** Content uses one design radius; controls can retain their own radius while sharing the G2 profile. */
@@ -65,13 +163,16 @@ internal fun Modifier.continuousClip(shape: Shape): Modifier {
     if (shape !is G2RoundedCornerShape) return nativeClip(shape)
     return drawWithCache {
         val path = (shape.createOutline(size, layoutDirection, this) as Outline.Generic).path
-        onDrawWithContent { clipPath(path) { this@onDrawWithContent.drawContent() } }
+        onDrawWithContent {
+            val scope = this
+            clipPath(path) { scope.drawContent() }
+        }
     }
 }
 
 private enum class Corner { TopRight, BottomRight, BottomLeft, TopLeft }
 
-/** Shared by content clipping, glass rims, shadow outlines and the moving accent mask. */
+/** Shared by content clipping, glass outlines, shadow outlines and the moving accent mask. */
 internal fun Path.addG2RoundRect(bounds: RoundRect) {
     if (bounds.width <= 0f || bounds.height <= 0f) return
     fun radius(corner: CornerRadius) = CornerRadius(
@@ -80,6 +181,21 @@ internal fun Path.addG2RoundRect(bounds: RoundRect) {
     val topRight = radius(bounds.topRightCornerRadius)
     val bottomRight = radius(bounds.bottomRightCornerRadius)
     val bottomLeft = radius(bounds.bottomLeftCornerRadius)
+
+    val shortSide = minOf(bounds.width, bounds.height)
+    val circularLimit = shortSide / 2f
+    val arcThreshold = circularLimit * ARC_RADIUS_RATIO
+    fun isArc(corner: CornerRadius) =
+        corner.x >= arcThreshold && corner.y >= arcThreshold
+
+    // Circles, pills and the bottom bar must stay true arcs. A squircle profile would bow them
+    // outward into the polygonal look the continuous corner was meant to fix in the first place.
+    if (isArc(topLeft) && isArc(topRight) && isArc(bottomRight) && isArc(bottomLeft)) {
+        addRoundRect(RoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
+            topLeft, topRight, bottomRight, bottomLeft))
+        return
+    }
+
     moveTo(bounds.left + topLeft.x, bounds.top)
     lineTo(bounds.right - topRight.x, bounds.top)
     addCorner(bounds, topRight, Corner.TopRight)

@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.social
+﻿package top.mcxiafeng.badger.pages.social
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
@@ -35,7 +35,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -61,10 +65,12 @@ import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
 import top.mcxiafeng.badger.ui.glass.PopupEnterEasing
 import top.mcxiafeng.badger.ui.glass.PopupExitEasing
 import top.mcxiafeng.badger.ui.glass.PopupMotionState
+import top.mcxiafeng.badger.ui.glass.OutlineEdge
 import top.mcxiafeng.badger.ui.glass.modalPopupSurface
 import top.mcxiafeng.badger.ui.glass.menuShadow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 private const val QR_MINIMUM_CONTRAST = 4.5
@@ -75,8 +81,12 @@ private const val QR_LUMINANCE_DIVISOR = 4
 private const val QR_CONTRAST_STEPS = 10
 private const val QR_AVATAR_SIZE = 72
 private const val QR_INVERTED_DEGREES = 180f
+private const val QR_FLIP_SEGMENT_MS = POPUP_SEGMENT_DURATION_MS
+private const val QR_FLIP_SETTLE_MS = QR_FLIP_SEGMENT_MS * 2L + 32L
+
+/** 2026-12-03 用户指定二维码弹窗圆角 72dp（原 ≈46.86dp 的菜单圆角）。 */
+private val QR_PANEL_CORNER = 72.dp
 private val QR_DARK_BACKGROUND = Color(0xFF242424)
-private val QR_DIRECTION_FADE_SPEC = tween<Float>(POPUP_SEGMENT_DURATION_MS, easing = FastOutSlowInEasing)
 
 @Immutable
 internal data class QrDisplayPalette(val foreground: Color, val background: Color)
@@ -104,6 +114,41 @@ internal fun QrDisplayPanel(
     avatarPath: String?, onDismiss: () -> Unit, onInvert: () -> Unit, onCycleColor: () -> Unit,
     motion: PopupMotionState? = null,
 ) {
+    var flipAnimating by remember { mutableStateOf(false) }
+    var pendingInvert by remember { mutableStateOf(false) }
+    val startFlip: () -> Unit = {
+        flipAnimating = true
+        Log.d(QR_DISPLAY_LOG_TAG, "开始换向动画；inverted=${!inverted}; segmentMs=$QR_FLIP_SEGMENT_MS")
+        onInvert()
+    }
+    val requestInvert: () -> Unit = {
+        when {
+            flipAnimating -> Log.d(QR_DISPLAY_LOG_TAG, "忽略换向请求：上一段换向动画尚未结束")
+            motion != null && motion.progress.value < 1f -> {
+                pendingInvert = true
+                Log.d(QR_DISPLAY_LOG_TAG, "换向请求排队：等待二维码弹窗进场动画结束")
+            }
+            else -> startFlip()
+        }
+    }
+    // A queued flip starts only after the popup's own entrance has fully landed.
+    LaunchedEffect(motion) {
+        val state = motion ?: return@LaunchedEffect
+        snapshotFlow { state.progress.value }.collect { progress ->
+            if (progress >= 1f && pendingInvert && !flipAnimating) {
+                pendingInvert = false
+                startFlip()
+            }
+        }
+    }
+    // Serialize flips: the old panel leaves, the new panel enters, then input unlocks.
+    LaunchedEffect(inverted) {
+        if (flipAnimating) {
+            delay(QR_FLIP_SETTLE_MS)
+            flipAnimating = false
+            Log.d(QR_DISPLAY_LOG_TAG, "换向动画结束；inverted=$inverted")
+        }
+    }
     Box(Modifier.fillMaxSize().clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {
         Log.d(QR_DISPLAY_LOG_TAG, "点击空白关闭二维码")
         onDismiss()
@@ -113,16 +158,21 @@ internal fun QrDisplayPanel(
             (EnterTransition.None togetherWith ExitTransition.None).using(null)
         }, label = "QrInvertTransition") { direction ->
             Box(Modifier.fillMaxSize(), contentAlignment = if (direction) Alignment.TopCenter else Alignment.BottomCenter) {
+                // 2026-12-04 用户要求：换向拆成前后两段，旧面板先滑出，结束后新面板再从
+                // 自己贴靠的一侧滑入；每段 239ms、无渐隐渐显，不再两段同时运行。
                 val panelTransition = Modifier.animateEnterExit(
-                    enter = slideInVertically(tween(POPUP_SEGMENT_DURATION_MS, easing = PopupEnterEasing)) {
-                        if (direction) -it else it
-                    } + fadeIn(QR_DIRECTION_FADE_SPEC),
-                    exit = slideOutVertically(tween(POPUP_SEGMENT_DURATION_MS, easing = PopupExitEasing)) {
-                        if (direction) -it else it
-                    } + fadeOut(QR_DIRECTION_FADE_SPEC),
+                    enter = slideInVertically(
+                        animationSpec = tween(QR_FLIP_SEGMENT_MS, delayMillis = QR_FLIP_SEGMENT_MS,
+                            easing = PopupEnterEasing),
+                        initialOffsetY = { if (direction) -it else it },
+                    ),
+                    exit = slideOutVertically(
+                        animationSpec = tween(QR_FLIP_SEGMENT_MS, easing = PopupExitEasing),
+                        targetOffsetY = { if (direction) -it else it },
+                    ),
                 )
                 QrDisplayPanelSurface(direction, motion, panelTransition) {
-                    QrDisplayIdentity(userName, platformName, platformValue, avatarPath, onInvert)
+                    QrDisplayIdentity(userName, platformName, platformValue, avatarPath, requestInvert)
                     Spacer(Modifier.height(BadgerSpacing.lg))
                     QrDisplayImage(bitmap, onCycleColor)
                     Spacer(Modifier.height(BadgerSpacing.sm))
@@ -143,8 +193,8 @@ private fun QrDisplayPanelSurface(
         if (inverted) WindowInsets.statusBars.getTop(this).toDp() else WindowInsets.navigationBars.getBottom(this).toDp()
     }
     val shape = remember(inverted) {
-        val top = if (inverted) 0.dp else BadgerRadius.menu
-        val bottom = if (inverted) BadgerRadius.menu else 0.dp
+        val top = if (inverted) 0.dp else QR_PANEL_CORNER
+        val bottom = if (inverted) QR_PANEL_CORNER else 0.dp
         BadgerShapes.corners(top, top, bottom, bottom)
     }
     DisposableEffect(inverted) {
@@ -168,9 +218,10 @@ private fun QrDisplayPanelSurface(
 private fun Modifier.qrPanelMotion(motion: PopupMotionState?, inverted: Boolean): Modifier {
     if (motion == null) return this
     return graphicsLayer {
+        // 2026-12-03 用户要求：整面板滑入滑出，无渐隐渐显；239ms 非线性缓动在
+        // popupMotionSpec。inverted（顶出）保持从顶部滑入。
         val progress = motion.progress.value
         translationY = (if (inverted) -size.height else size.height) * (1f - progress)
-        alpha = progress.coerceIn(0f, 1f)
     }
 }
 
@@ -192,7 +243,7 @@ private fun QrDisplayIdentity(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
             if (!platformName.isNullOrBlank()) {
                 Text(platformName, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onPrimary,
-                    modifier = Modifier.continuousClip(BadgerShapes.rounded(BadgerRadius.chip))
+                    modifier = Modifier.continuousClip(BadgerShapes.rounded(BadgerRadius.surface))
                         .background(MiuixTheme.colorScheme.primary)
                         .padding(horizontal = BadgerSpacing.sm, vertical = BadgerSpacing.xs))
             }
@@ -218,10 +269,14 @@ private fun Modifier.qrPanelBackground(inverted: Boolean): Modifier {
     val style = LocalGlassStyle.current
     val backdrop = LocalGlassBackdrop.current
     LaunchedEffect(style, backdrop, inverted) {
-        Log.d(QR_DISPLAY_LOG_TAG, "二维码外壳；radiusDp=${BadgerRadius.menu.value}；glass=${style.enabled}；material=${style.materialEnabled}；backdrop=${backdrop != null}；squareScreenEdge=${if (inverted) "top" else "bottom"}；shadowDp=${BadgerSize.menuShadowElevation.value}；contentsRotateIndependently=true")
+        Log.d(QR_DISPLAY_LOG_TAG, "二维码外壳；radiusDp=${QR_PANEL_CORNER.value}；glass=${style.enabled}；material=${style.materialEnabled}；backdrop=${backdrop != null}；squareScreenEdge=${if (inverted) "top" else "bottom"}；outlineEdges=${if (inverted) "top-only" else "bottom-only"}；shadowDp=${BadgerSize.menuShadowElevation.value}；contentsRotateIndependently=true")
     }
-    return modalPopupSurface(BadgerRadius.menu, backdrop,
-        bounds = { qrPanelBounds(size.width, size.height, inverted, BadgerRadius.menu.toPx()) })
+    // The flat side docks to the screen edge (bottom normally, top inverted): no light rides
+    // along the screen edge itself, so the outline covers only the rounded side.
+    val outlineEdges = if (inverted) setOf(OutlineEdge.Bottom) else setOf(OutlineEdge.Top)
+    return modalPopupSurface(QR_PANEL_CORNER, backdrop,
+        outlineEdges = outlineEdges,
+        bounds = { qrPanelBounds(size.width, size.height, inverted, QR_PANEL_CORNER.toPx()) })
 }
 
 /** Physical edge stays square; rotating the contents does not swap the outer panel's corners. */

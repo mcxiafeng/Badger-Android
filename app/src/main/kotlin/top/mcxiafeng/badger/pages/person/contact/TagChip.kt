@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.person.contact
+﻿package top.mcxiafeng.badger.pages.person.contact
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
+import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
@@ -83,9 +84,9 @@ internal fun TagChip(
 
     Box(
         modifier = modifier
-            .clip(BadgerShapes.rounded(20.dp))
+            .clip(BadgerShapes.rounded(BadgerRadius.surface))
             .background(containerColor)
-            .border(BorderStroke(1.dp, SolidColor(borderColor)), BadgerShapes.rounded(20.dp))
+            .border(BorderStroke(1.dp, SolidColor(borderColor)), BadgerShapes.rounded(BadgerRadius.surface))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -199,10 +200,10 @@ internal fun TagChipWithProgress(
     Column(
         modifier = modifier
             .widthIn(min = 96.dp)
-            .glassPressFeedback(enabledGlass, 14.dp, feedback)
-            .clip(BadgerShapes.rounded(14.dp))
-            .buttonGlassOrBackground(14.dp, containerColor)
-            .border(BorderStroke(1.dp, SolidColor(borderColor)), BadgerShapes.rounded(14.dp))
+            .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
+            .clip(BadgerShapes.rounded(BadgerRadius.surface))
+            .buttonGlassOrBackground(BadgerRadius.surface, containerColor)
+            .border(BorderStroke(1.dp, SolidColor(borderColor)), BadgerShapes.rounded(BadgerRadius.surface))
             .clickable(onClick = onClick,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = if (enabledGlass) null else LocalIndication.current)

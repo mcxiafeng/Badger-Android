@@ -1,10 +1,12 @@
-package top.mcxiafeng.badger.ui.navigation
+﻿package top.mcxiafeng.badger.ui.navigation
 
 import android.app.Application
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
@@ -15,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.ui.FloatingTabIndicator
+import top.mcxiafeng.badger.ui.indicatorBounds
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.designsystem.BadgerNavIndicator
 import top.mcxiafeng.badger.ui.designsystem.BadgerTouchFeedback
@@ -88,8 +91,9 @@ class FloatingNavBufferTest {
         compose.mainClock.advanceTimeBy(48)
         compose.runOnIdle {
             assertThat(indicator.opticalProgress.value).isEqualTo(1f)
-            assertThat(indicator.scale.value.x).isGreaterThan(BadgerNavIndicator.PRESSED_SCALE)
-            assertThat(indicator.scale.value.x).isLessThan(1f)
+            // 放大段中途：值在 1.0 与 1.5 之间。
+            assertThat(indicator.scale.value.x).isGreaterThan(1f)
+            assertThat(indicator.scale.value.x).isLessThan(BadgerNavIndicator.PRESSED_SCALE)
         }
         compose.mainClock.advanceTimeBy(160)
         compose.runOnIdle {
@@ -136,24 +140,85 @@ class FloatingNavBufferTest {
     }
 
     @Test
-    fun clickKeepsGlassUntilTravelStopsThenReturnsToBlackIdleFill() {
+    fun clickGlassFadesOutBeforeTheCapsuleLands() {
         val indicator = mountIndicator()
         var sequence = 0
         compose.runOnIdle { sequence = indicator.beginTap(3) }
-        compose.mainClock.advanceTimeBy(128)
+        compose.mainClock.advanceTimeBy(112L)
         compose.runOnIdle {
-            assertThat(indicator.opticalProgress.value).isEqualTo(1f)
-            assertThat(indicator.fillAlpha).isEqualTo(0f)
+            // 位移前段镜头已基本全亮，填充让位给玻璃（淡入 100ms 在帧边界收尾）。
+            assertThat(indicator.opticalProgress.value).isAtLeast(0.99f)
+            assertThat(indicator.fillAlpha).isAtMost(BadgerNavIndicator.IDLE_FILL_ALPHA * 0.01f)
             assertThat(indicator.position).isLessThan(3f)
             assertThat(indicator.scale.value).isEqualTo(Offset(1f, 1f))
         }
-        compose.mainClock.advanceTimeBy(SETTLE_MS)
-        compose.runOnIdle { indicator.finishTap(sequence, 3) }
+        // 淡出在位移最后 100ms 内提前启动，并留一帧余量；到位那一帧已是黑色静止遮罩。
+        compose.mainClock.advanceTimeBy(BadgerMotion.DURATION_INDICATOR - 112L)
+        compose.runOnIdle {
+            assertThat(indicator.opticalProgress.value).isEqualTo(0f)
+            assertThat(indicator.fillAlpha).isEqualTo(BadgerNavIndicator.IDLE_FILL_ALPHA)
+            indicator.finishTap(sequence, 3)
+        }
+        // 帧对齐让位移的最后一帧落在 239ms 之后，补一帧再断言完全静止。
+        compose.mainClock.advanceTimeBy(32L)
         assertIdle(indicator, 3f)
     }
 
     @Test
-    fun holdingAnotherTabShrinksAndReleaseKeepsSelectionAndIndependentTiming() {
+    fun arrivalPulseGrowsHeightAndShrinksWidthFivePercentThenRecovers() {
+        val indicator = mountIndicator()
+        var sequence = 0
+        compose.runOnIdle { sequence = indicator.beginTap(3) }
+        val track = Size(400f, 100f)
+        val idle = indicatorBounds(track, 3f, LayoutDirection.Ltr)
+        var narrowest = Float.MAX_VALUE
+        var tallest = 0f
+        // 位移 239ms + 到位两段各 239ms；50 帧覆盖全程且每帧都采样。
+        repeat(50) { index ->
+            compose.mainClock.advanceTimeBy(16)
+            compose.runOnIdle {
+                val bounds = indicator.bounds(track, LayoutDirection.Ltr)
+                if (index == 15) {
+                    // 到位附近应已经处于“更高更窄”的峰值，而不是先回到正常形状再变形。
+                    assertThat(bounds.width / idle.width)
+                        .isWithin(0.02f).of(1f - BadgerNavIndicator.INERTIA_WIDTH_SHRINK)
+                    assertThat(bounds.height / idle.height)
+                        .isWithin(0.02f).of(1f + BadgerNavIndicator.INERTIA_HEIGHT_GROWTH)
+                }
+                narrowest = minOf(narrowest, bounds.width / idle.width)
+                tallest = maxOf(tallest, bounds.height / idle.height)
+            }
+        }
+        compose.runOnIdle {
+            assertThat(narrowest).isWithin(0.01f).of(1f - BadgerNavIndicator.INERTIA_WIDTH_SHRINK)
+            assertThat(tallest).isWithin(0.01f).of(1f + BadgerNavIndicator.INERTIA_HEIGHT_GROWTH)
+            indicator.finishTap(sequence, 3)
+        }
+        compose.mainClock.advanceTimeBy(SETTLE_MS)
+        compose.runOnIdle {
+            val bounds = indicator.bounds(track, LayoutDirection.Ltr)
+            assertThat(bounds.width).isWithin(0.01f).of(idle.width)
+            assertThat(bounds.height).isWithin(0.01f).of(idle.height)
+        }
+        assertIdle(indicator, 3f)
+    }
+
+    @Test
+    fun maskedContentStaysEnlargedWhilePressedEvenAfterTheFrameStops() {
+        val indicator = mountIndicator()
+        compose.runOnIdle { indicator.press(0, 0, 0f) }
+        compose.mainClock.advanceTimeBy(400)
+        compose.runOnIdle {
+            // Pressing the already-centered tab: the capsule stops but stays enlarged/pressed.
+            assertThat(indicator.position).isEqualTo(0f)
+            assertThat(indicator.contentActive).isTrue()
+            indicator.releasePress(0)
+        }
+        compose.runOnIdle { assertThat(indicator.contentActive).isFalse() }
+    }
+
+    @Test
+    fun holdingAnotherTabEnlargesAndReleaseKeepsSelectionAndIndependentTiming() {
         val indicator = mountIndicator(withNavigation = true)
         val target = compose.onNodeWithText(MainTab.MY_PAGE.label)
         target.performTouchInput { down(center) }
@@ -169,10 +234,18 @@ class FloatingNavBufferTest {
         target.performTouchInput { up() }
         compose.mainClock.advanceTimeBy(80)
         compose.runOnIdle {
-            assertThat(indicator.scale.value.x).isGreaterThan(BadgerNavIndicator.PRESSED_SCALE)
-            assertThat(indicator.scale.value.x).isLessThan(1f)
-            assertThat(indicator.fillAlpha / 0.19f).isWithin(0.001f).of(1f - indicator.opticalProgress.value)
+            // 松手单段回缩：选中框从 150% 向 100% 收缩（底栏自身的放大另有 barFeedback）。
+            assertThat(indicator.scale.value.x).isLessThan(BadgerNavIndicator.PRESSED_SCALE)
+            assertThat(indicator.scale.value.x).isGreaterThan(1f)
+            assertThat(indicator.fillAlpha / BadgerNavIndicator.IDLE_FILL_ALPHA).isWithin(0.001f).of(1f - indicator.opticalProgress.value)
         }
+        // 底栏松手两段在动画内部连续衔接，测试时钟停不到谷底帧；逐帧采样最小值断言谷底。
+        var barMinimum = Float.MAX_VALUE
+        repeat(15) {
+            compose.mainClock.advanceTimeBy(40)
+            compose.runOnIdle { barMinimum = minOf(barMinimum, indicator.barFeedback.scale.value) }
+        }
+        compose.runOnIdle { assertThat(barMinimum).isAtMost(BadgerTouchFeedback.NAV_RELEASE_MIN_SCALE + 0.05f) }
         compose.mainClock.advanceTimeBy(BAR_RELEASE_MS)
         target.assertIsSelected()
         assertIdle(indicator, 3f)
@@ -180,26 +253,26 @@ class FloatingNavBufferTest {
     }
 
     @Test
-    fun barSurfacePressActivatesGlassAndWholeBarShrinksWithoutMovingSelection() {
+    fun barSurfacePressActivatesGlassAndWholeBarGrowsWithoutMovingSelection() {
         val indicator = mountIndicator()
-        compose.runOnIdle { indicator.pressSurface() }
+        compose.runOnIdle { indicator.glowAt(Offset(50f, 20f)) }
         compose.mainClock.advanceTimeBy(128)
         compose.runOnIdle {
             assertThat(indicator.opticalProgress.value).isEqualTo(1f)
             assertThat(indicator.position).isEqualTo(0f)
+            assertThat(indicator.touchGlow.value).isGreaterThan(0f)
         }
-        compose.mainClock.advanceTimeBy(160)
+        compose.mainClock.advanceTimeBy(BadgerMotion.DURATION_TOUCH_FEEDBACK + 48L)
         compose.runOnIdle {
-            assertThat(indicator.barFeedback.scale.value).isWithin(0.001f).of(BadgerTouchFeedback.NAV_PRESSED_SCALE)
-            indicator.releaseSurface()
+            assertThat(indicator.barFeedback.scale.value).isWithin(0.01f).of(BadgerTouchFeedback.NAV_PRESSED_SCALE)
+            indicator.glowOff()
         }
-        compose.mainClock.advanceTimeBy(75)
+        // 底栏松手两段：谷底 95% → 回弹 100%，各 239ms；触点光晕 240ms 淡出。
+        compose.mainClock.advanceTimeBy(BadgerMotion.DURATION_TOUCH_FEEDBACK + 48L)
         compose.runOnIdle {
-            // 单段释放：条面从 0.98 回 1.0，绝不出现 0.95 谷底
-            assertThat(indicator.barFeedback.scale.value).isGreaterThan(BadgerTouchFeedback.NAV_PRESSED_SCALE)
-            assertThat(indicator.barFeedback.scale.value).isLessThan(1f)
+            assertThat(indicator.barFeedback.scale.value).isWithin(0.01f).of(BadgerTouchFeedback.NAV_RELEASE_MIN_SCALE)
         }
-        compose.mainClock.advanceTimeBy(160)
+        compose.mainClock.advanceTimeBy(BadgerMotion.DURATION_TOUCH_FEEDBACK + 64L)
         compose.runOnIdle { assertThat(indicator.barFeedback.scale.value).isEqualTo(1f) }
         assertIdle(indicator, 0f)
     }
@@ -221,6 +294,6 @@ class FloatingNavBufferTest {
         assertThat(indicator.velocity).isEqualTo(0f)
         assertThat(indicator.renderedScale).isEqualTo(Offset(1f, 1f))
         assertThat(indicator.opticsActive).isFalse()
-        assertThat(indicator.fillAlpha).isEqualTo(0.19f)
+        assertThat(indicator.fillAlpha).isEqualTo(BadgerNavIndicator.IDLE_FILL_ALPHA)
     }
 }

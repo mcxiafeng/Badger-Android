@@ -19,7 +19,6 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -29,17 +28,25 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.addG2RoundRect
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal const val GLASS_LOG_TAG = "GlassSurfaceTester"
-internal const val CHROME_TINT_ALPHA = 0.19f
-internal const val MENU_TINT_ALPHA = 0.29f
-internal const val LIGHT_MENU_TINT_ALPHA = 0.09f
-internal const val BUTTON_TINT_ALPHA = 0.50f
+
+/**
+ * One fill opacity for every glass surface. 2026-12-01 the user first asked for a single value
+ * (the four-tier ladder chrome 19 / dark menu 29 / light menu 9 / button 50 was collapsed), then
+ * lowered that shared value from 50% to 39% after judging 50% too opaque on device. Only opacity
+ * is unified — each call site keeps its own base colour for the user's later re-specification.
+ */
+internal const val GLASS_FILL_ALPHA = 0.39f
+internal const val CHROME_TINT_ALPHA = GLASS_FILL_ALPHA
+internal const val MENU_TINT_ALPHA = GLASS_FILL_ALPHA
+internal const val LIGHT_MENU_TINT_ALPHA = GLASS_FILL_ALPHA
+internal const val BUTTON_TINT_ALPHA = GLASS_FILL_ALPHA
 
 /**
  * Saturation restored after every Gaussian pass. Averaging desaturates, so a blur without this
@@ -77,18 +84,11 @@ private const val SATURATION_LUMINANCE_BLUE = 0.072f
 private const val GLASS_LIFT_RED = 1.05f
 private const val GLASS_LIFT_GREEN = 1.02f
 private const val GLASS_LIFT_BLUE = 1.06f
-/** Menus follow the card surface radius for a lighter corner profile than the dialog radius. */
-internal val GlassMenuRadius = BadgerRadius.surface
-private val GlassRimWidth = 0.8.dp
-
 /**
- * One complete hairline around every glass panel. A uniform stroke, not a vertical gradient:
- * gradient sides (8% white) read as a border cut off at the capsule ends, and additive white on
- * light surfaces disappears entirely. Dark glass keeps a light line; light glass takes a dark
- * hairline, the way light frosted recipes separate their panes.
+ * The button-expanded menu's own corner (2026-12-03 user spec: back to 32dp, matching the card
+ * surface; a one-step 24dp experiment was judged too small on device).
  */
-private val DarkGlassRim = Color(0x40FFFFFF)
-private val LightGlassRim = Color(0x1F000000)
+internal val GlassMenuRadius = 32.dp
 
 @Stable
 internal data class GlassStyle(
@@ -210,6 +210,9 @@ internal fun Modifier.buttonGlassOrBackground(
 ): Modifier =
     if (LocalGlassStyle.current.buttonsEnabled) buttonGlass(radius, ready, underlay) else background(color)
 
+/** Which edges of a pane carry the light outline; sheets docked to a screen edge skip that edge. */
+internal enum class OutlineEdge { Top, Bottom, Left, Right }
+
 @Composable
 internal fun Modifier.glassSurface(
     radius: Dp,
@@ -218,9 +221,9 @@ internal fun Modifier.glassSurface(
     backdrop: GlassBackdrop? = LocalGlassBackdrop.current,
     frosted: Boolean = true,
     opacity: () -> Float = { 1f },
-    edgeGlow: () -> Float = { 0f },
     opticalParameters: () -> GlassOpticalParameters = { GlassOpticalParameters.Default },
     solidColor: Color = Color.Unspecified,
+    outlineEdges: Set<OutlineEdge> = OutlineEdge.entries.toSet(),
     bounds: DrawScope.() -> RoundRect = {
         RoundRect(Offset.Zero.x, Offset.Zero.y, size.width, size.height, CornerRadius(radius.toPx()))
     },
@@ -234,11 +237,9 @@ internal fun Modifier.glassSurface(
     val origin = remember { mutableStateOf(Offset.Unspecified) }
     val position = if (backdrop == null) Modifier else Modifier.onGloballyPositioned { origin.value = it.glassOrigin() }
     val saturation = glassBlurSaturation(LocalAppDarkTheme.current)
-    val rim = if (LocalAppDarkTheme.current) DarkGlassRim else LightGlassRim
     return this.then(position).drawWithCache {
         val path = Path()
         val renderer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassOptics() else null
-        val stroke = Stroke(width = GlassRimWidth.toPx())
         onDrawWithContent {
             val panel = bounds()
             val alpha = opacity().coerceIn(0f, 1f)
@@ -247,14 +248,15 @@ internal fun Modifier.glassSurface(
                 path.rewind()
                 path.addG2RoundRect(panel)
                 withGlassOpacity(panel, alpha) {
-                    drawGlassGlow(path, edgeGlow())
                     clipPath(path) {
                         if (renderer != null && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
                             renderer.draw(this, panel, backdrop, sourceOffset, underlay, tint, frosted, saturation, opticalParameters())
                         } else {
                             drawFallback(backdrop, sourceOffset, underlay, tint, frosted)
                         }
-                        if (frosted || renderer == null) drawPath(path, rim, style = stroke)
+                        // One additive white hairline lights the pane's own top and bottom edges.
+                        // Drawn last and inside the clip so only the glass-side half survives.
+                        drawGlassOutline(path, panel, outlineEdges)
                     }
                 }
             }

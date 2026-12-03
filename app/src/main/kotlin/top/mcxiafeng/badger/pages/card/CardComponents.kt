@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.card
+﻿package top.mcxiafeng.badger.pages.card
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -208,7 +208,7 @@ internal fun CardGridSkeleton(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)
             ) {
                 repeat(2) {
-                    Card(modifier = Modifier.weight(1f).height(200.dp), cornerRadius = 16.dp) {
+                    Card(modifier = Modifier.weight(1f).height(200.dp), cornerRadius = BadgerRadius.card) {
                         Column(
                             modifier = Modifier.fillMaxSize().padding(BadgerSpacing.cardPadding),
                             verticalArrangement = Arrangement.SpaceBetween
@@ -216,20 +216,20 @@ internal fun CardGridSkeleton(modifier: Modifier = Modifier) {
                             SkeletonBox(
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .clip(RoundedCornerShape(BadgerRadius.chip))
+                                    .clip(BadgerShapes.rounded(BadgerRadius.surface))
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
                                 SkeletonBox(
                                     modifier = Modifier
                                         .width(96.dp)
                                         .height(16.dp)
-                                        .clip(RoundedCornerShape(BadgerRadius.chip))
+                                        .clip(BadgerShapes.rounded(BadgerRadius.surface))
                                 )
                                 SkeletonBox(
                                     modifier = Modifier
                                         .width(72.dp)
                                         .height(12.dp)
-                                        .clip(RoundedCornerShape(BadgerRadius.chip))
+                                        .clip(BadgerShapes.rounded(BadgerRadius.surface))
                                 )
                             }
                         }

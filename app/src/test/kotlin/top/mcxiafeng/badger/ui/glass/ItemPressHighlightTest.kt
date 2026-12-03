@@ -17,7 +17,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Paint synthetic pixels; never capture a device or a real Compose UI. */
+/**
+ * The whole-item highlight (flat 10% brighten over the rounded item) on synthetic pixels;
+ * the touch halo is only for round/capsule buttons. No device or real Compose UI is captured.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

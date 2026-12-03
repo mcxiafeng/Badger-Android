@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.person.contact
+﻿package top.mcxiafeng.badger.pages.person.contact
 
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
 import top.mcxiafeng.badger.ui.glass.springOverscroll
@@ -105,7 +105,7 @@ private fun ContactDetailSkeleton(paddingValues: PaddingValues) {
                 modifier = Modifier
                     .width(CONTACT_NAME_SKELETON_WIDTH)
                     .height(CONTACT_NAME_SKELETON_HEIGHT)
-                    .clip(RoundedCornerShape(BadgerRadius.chip))
+                    .clip(BadgerShapes.rounded(BadgerRadius.surface))
             )
         }
         SkeletonListPlaceholder(rowCount = CONTACT_DETAIL_SKELETON_ROW_COUNT)
@@ -237,7 +237,7 @@ internal fun ContactDetailPageContent(
                                 // G2 clip matches the glass panel's own corner profile; a perfect
                                 // CircleShape would cut the squircle rim at the four diagonals.
                                 .clip(BadgerShapes.Capsule)
-                                .buttonGlassOrBackground(12.dp, MiuixTheme.colorScheme.primary),
+                                .buttonGlassOrBackground(BadgerRadius.surface, MiuixTheme.colorScheme.primary),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -255,11 +255,11 @@ internal fun ContactDetailPageContent(
                     val feedback = rememberButtonTouchFeedback(enabledGlass)
                     Row(
                         modifier = Modifier
-                            .glassPressFeedback(enabledGlass, 24.dp, feedback)
+                            .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
                             // Same layer order as every standard glass button: the surface outside,
                             // the clip inside. The glass bounds are a true capsule so the rim and
                             // the clip follow one contour instead of the clip cutting it.
-                            .buttonGlass(24.dp, bounds = {
+                            .buttonGlass(BadgerRadius.surface, bounds = {
                                 RoundRect(0f, 0f, size.width, size.height,
                                     CornerRadius(minOf(size.width, size.height) / 2f))
                             })

@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.ui
+﻿package top.mcxiafeng.badger.ui
 
 import android.util.Log
 import androidx.compose.animation.animateColorAsState
@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -33,7 +34,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,17 +42,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -61,6 +62,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -71,7 +73,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import top.mcxiafeng.badger.ui.designsystem.BadgerAlpha
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.designsystem.BadgerNavIndicator
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
@@ -79,10 +80,10 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.designsystem.BadgerTouchFeedback
 import top.mcxiafeng.badger.ui.designsystem.addG2RoundRect
-import top.mcxiafeng.badger.ui.glass.BAR_GLASS_DISPERSION
-import top.mcxiafeng.badger.ui.glass.BAR_GLASS_REFRACTION
+import top.mcxiafeng.badger.ui.glass.GLASS_OUTLINE_MID_ALPHA
 import top.mcxiafeng.badger.ui.glass.GlassGlowOutset
 import top.mcxiafeng.badger.ui.glass.GlassOpticalParameters
+import top.mcxiafeng.badger.ui.glass.GlassOutlineWidth
 import top.mcxiafeng.badger.ui.glass.GlassStyle
 import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
 import top.mcxiafeng.badger.ui.glass.glassSurface
@@ -97,51 +98,20 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private const val TAG = "FloatingNavBarTester"
-private const val OUTLINE_ALPHA = 0.14f
+private const val TOUCH_GLOW_VISIBLE_MIN = 0.01f
+/** Masked content finishes its shrink a frame before the capsule lands, like the lens outline. */
+private const val MASK_RECOVERY_LEAD_MS = 16
+
+/** Flat mode keeps the floating bar lifted with one soft omnidirectional shadow (2026-12-04). */
+private val FlatBarShadowElevation = 10.dp
+private const val FLAT_BAR_SHADOW_AMBIENT_ALPHA = 0.14f
+private const val FLAT_BAR_SHADOW_SPOT_ALPHA = 0.22f
+
 private val BarMinHeight = 72.dp
 private val TabIconSize = 22.dp
 
-/** Pointer light on the pane: a quiet sheen under the selection capsule, never a full sweep. */
-private val BarGlintRadius = 44.dp
-private const val BAR_GLINT_ALPHA = 0.22f
-private const val GLINT_MIN_ENVELOPE = 0.01f
-
 /** Keep the visible capsule edges aligned with the todo rows' outer padding. */
 private val BarEndTrim = 0.dp
-
-/**
- * Pointer light (liquid-glass signature): while the glass state is live, a soft radial sheen
- * rides under the selection capsule and follows it — the capsule itself tracks the buffered
- * pointer, so the light lands where the finger is. It rides the existing 100ms optical
- * envelope, stays clipped inside the bar capsule and never sweeps the whole pane; this is a
- * moving directional light, not the round touch halo the 2026-11-27 motion redo removed.
- */
-@Composable
-private fun Modifier.barGlint(indicator: FloatingTabIndicator): Modifier {
-    val direction = LocalLayoutDirection.current
-    if (!LocalGlassStyle.current.materialEnabled) return this
-    return drawWithCache {
-        val bar = Path()
-        val radiusPx = BarGlintRadius.toPx()
-        val glint = Brush.radialGradient(
-            colors = listOf(Color.White.copy(alpha = BAR_GLINT_ALPHA), Color.Transparent),
-            center = Offset.Zero, radius = radiusPx,
-        )
-        onDrawBehind {
-            val envelope = indicator.opticalProgress.value.coerceIn(0f, 1f)
-            if (envelope <= GLINT_MIN_ENVELOPE) return@onDrawBehind
-            bar.rewind()
-            bar.addG2RoundRect(barBounds(size, BarEndTrim.toPx()))
-            val capsule = indicator.bounds(size, direction)
-            val focus = Offset((capsule.left + capsule.right) / 2f, (capsule.top + capsule.bottom) / 2f)
-            clipPath(bar) {
-                translate(focus.x, focus.y) {
-                    drawCircle(brush = glint, radius = radiusPx, center = Offset.Zero, alpha = envelope)
-                }
-            }
-        }
-    }
-}
 
 /** 主页面内容和浮动操作按钮需要预留的高度，系统栏由 Scaffold 避让。 */
 val LocalFloatingBarBottomPadding = staticCompositionLocalOf { 0.dp }
@@ -166,10 +136,10 @@ internal fun FloatingNavBar(
     }
     SideEffect { indicator.settleTo(currentPage) }
     LaunchedEffect(backdrop) {
-        Log.d(TAG, "Bar shadow=0; indicator source=barAndIcons; indicatorIdle=black19%; activeFill=0; pressedScale=${BadgerNavIndicator.PRESSED_SCALE}; pointerBufferMs=${BadgerNavIndicator.POINTER_BUFFER_MS}; idleScale=91%; accentClip=indicatorBounds; deformation=none; endpointCenters=idleTabCenters; durationMs=${BadgerMotion.DURATION_INDICATOR}; barOptics=soft(refraction=${BAR_GLASS_REFRACTION},dispersion=${BAR_GLASS_DISPERSION})")
+        Log.d(TAG, "Bar shadow=0; indicator source=barAndIcons; indicatorIdle=${BadgerNavIndicator.IDLE_FILL_ALPHA}; activeFill=0; pressedScale=${BadgerNavIndicator.PRESSED_SCALE}; pointerBufferMs=${BadgerNavIndicator.POINTER_BUFFER_MS}; idleScale=91%; accentClip=indicatorBounds; deformation=none; endpointCenters=idleTabCenters; durationMs=${BadgerMotion.DURATION_INDICATOR}; barLens=${GlassOpticalParameters.BottomBar}")
     }
     LaunchedEffect(Unit) {
-        Log.d(TAG, "Bar glint; radiusDp=${BarGlintRadius.value}; alpha=$BAR_GLINT_ALPHA; envelope=opticalProgress100ms; follows=selectionCapsule; glassOnly=true")
+        Log.d(TAG, "Bar pointer light removed; outlineAlphaMid=$GLASS_OUTLINE_MID_ALPHA; outlineWidthDp=${GlassOutlineWidth.value}; blendMode=Plus")
     }
     val gestures = if (pagerState == null) Modifier else Modifier
         .observeTabPress(pagerState, indicator, direction)
@@ -187,11 +157,67 @@ internal fun FloatingNavBar(
                 BadgerSpacing.xs.roundToPx()).toDp()
         }
         LaunchedEffect(inset) { Log.d(TAG, "Centered tab cluster; trackInsetDp=${inset.value}; barEndTrimDp=${BarEndTrim.value}; iconLabelGapDp=${BadgerNavIndicator.iconLabelGap.value}") }
+        // Flat material has no glass lens, so the floating bar gets a visible all-direction shadow.
+        // It sits OUTSIDE the backdrop recording layer, otherwise the recording clips it away.
+        val flatShadow = if (animated) Modifier else Modifier.shadow(
+            elevation = FlatBarShadowElevation,
+            shape = BadgerShapes.Capsule,
+            clip = false,
+            ambientColor = Color.Black.copy(alpha = FLAT_BAR_SHADOW_AMBIENT_ALPHA),
+            spotColor = Color.Black.copy(alpha = FLAT_BAR_SHADOW_SPOT_ALPHA),
+        )
         // The source includes the bar and its icons; the selection is a separate, later overlay.
         val recording = if (backdrop == null) Modifier else Modifier.recordGlassBackdrop(backdrop)
-        FloatingNavTabs(pagerState, indicator, Modifier.then(recording).navBarSurface(BarEndTrim), gestures, scope, inset)
-        Box(Modifier.matchParentSize().barGlint(indicator))
+        FloatingNavTabs(pagerState, indicator,
+            Modifier.then(flatShadow).then(recording).navBarSurface(BarEndTrim), gestures, scope, inset)
         Box(Modifier.matchParentSize().padding(horizontal = inset, vertical = BadgerSpacing.xs).slidingTabIndicator(indicator, backdrop))
+        // 2026-12-04 user spec: the selection capsule is a mask. Inside its shape the tab content
+        // is already 13% larger and accent-coloured; outside it stays exactly as drawn underneath.
+        if (animated) {
+            Box(Modifier.matchParentSize().padding(horizontal = inset, vertical = BadgerSpacing.xs)) {
+                FloatingNavAccentMask(indicator, direction)
+            }
+        }
+    }
+}
+
+/** Remove the base tab glyphs inside the capsule so only the accent copy remains visible there. */
+private fun Modifier.tabContentExclusion(indicator: FloatingTabIndicator, direction: LayoutDirection): Modifier =
+    drawWithContent {
+        val path = Path().apply { addG2RoundRect(indicator.bounds(size, direction)) }
+        clipPath(path, clipOp = ClipOp.Difference) { this@drawWithContent.drawContent() }
+    }
+
+/** Accent/magnified copy of the tab row, clipped to the selection capsule's live bounds. */
+@Composable
+private fun FloatingNavAccentMask(indicator: FloatingTabIndicator, direction: LayoutDirection) {
+    val accent = MiuixTheme.colorScheme.primary
+    // Release starts the shrink immediately; it completes a frame before the capsule lands.
+    val active = indicator.contentActive
+    val contentScale by animateFloatAsState(
+        if (active) BadgerNavIndicator.ACTIVE_CONTENT_SCALE else 1f,
+        tween(
+            if (active) BadgerMotion.DURATION_INDICATOR else BadgerMotion.DURATION_INDICATOR - MASK_RECOVERY_LEAD_MS,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "navMaskContentScale",
+    )
+    Row(
+        modifier = Modifier.fillMaxSize()
+            .clearAndSetSemantics { }
+            .drawWithContent {
+                val path = Path().apply { addG2RoundRect(indicator.bounds(size, direction)) }
+                clipPath(path) { this@drawWithContent.drawContent() }
+            },
+    ) {
+        MainTab.entries.forEach { tab ->
+            FloatingNavTabContent(
+                tab = tab,
+                tint = accent,
+                contentScale = contentScale,
+                modifier = Modifier.weight(1f).fillMaxHeight().padding(BadgerSpacing.xs),
+            )
+        }
     }
 }
 
@@ -203,8 +229,9 @@ private fun Modifier.indicatorClearance(): Modifier = layout { measurable, const
     val minimumBottom = BadgerSpacing.lg.roundToPx()
     val content = measurable.measure(constraints.offset(vertical = -minimumTop - minimumBottom))
     val trackHeight = (content.height - BadgerSpacing.xs.roundToPx() * 2).coerceAtLeast(0)
+    // The capsule enlarges to 150% on press, so the clearance follows idle × press × bar feedback.
     val largestHeight = trackHeight * BadgerNavIndicator.IDLE_SCALE *
-        BadgerNavIndicator.PRESSED_SCALE * BadgerTouchFeedback.PRESSED_SCALE
+        BadgerNavIndicator.PRESSED_SCALE * BadgerTouchFeedback.NAV_PRESSED_SCALE
     val overflow = ceil(((largestHeight - content.height) / 2f).coerceAtLeast(0f) + GlassGlowOutset.toPx()).toInt()
     val top = maxOf(minimumTop, overflow)
     val bottom = maxOf(minimumBottom, overflow)
@@ -218,24 +245,25 @@ private fun FloatingNavTabs(
 ) {
     val currentPage = pagerState?.currentPage ?: MainTab.MY_CARD.ordinal
     val animated = LocalGlassStyle.current.materialEnabled
-    // The color target rounds the sliding indicator's position, so the accent arrives together
-    // with the capsule instead of waiting for the pager to settle.
-    val colorPage by remember(indicator) {
-        derivedStateOf { indicator.position.roundToInt().coerceIn(MainTab.entries.indices) }
+    val direction = LocalLayoutDirection.current
+    LaunchedEffect(indicator, animated) {
+        Log.d(TAG, "Tab content mask=$animated; scale=${BadgerNavIndicator.ACTIVE_CONTENT_SCALE}; insideAccent=true")
     }
-    LaunchedEffect(colorPage) {
-        Log.d(TAG, "Tab accent retarget; page=$colorPage; colorMs=${BadgerMotion.DURATION_FAST}; iconScale=${BadgerNavIndicator.SELECTED_ICON_SCALE}")
-    }
-    val touch = if (animated) Modifier.observeBarTouch(indicator) else Modifier
+    val touch = if (animated) Modifier.tabTouchGlow(indicator, horizontalInset)
+        .observeBarTouch(indicator, horizontalInset) else Modifier
+    // With the mask active, the base glyphs are removed inside the capsule and the single accent
+    // copy is drawn on top of the indicator; otherwise base + accent would ghost each other.
+    val contentExclusion = if (animated) Modifier.tabContentExclusion(indicator, direction) else Modifier
     Row(Modifier.fillMaxWidth().heightIn(min = BarMinHeight).height(IntrinsicSize.Min)
         .then(surface).then(touch)
         .padding(horizontal = horizontalInset, vertical = BadgerSpacing.xs)
+        .then(contentExclusion)
         .selectableGroup().then(gestures)) {
         MainTab.entries.forEach { tab ->
             val onClick: (() -> Unit)? = pagerState?.let { pager ->
                 { selectTab(pager, indicator, tab.ordinal, scope, animated) }
             }
-            FloatingNavTab(tab, tab.ordinal == currentPage, colorPage, onClick)
+            FloatingNavTab(tab, tab.ordinal == currentPage, onClick)
         }
     }
 }
@@ -253,8 +281,16 @@ private fun selectTab(pager: PagerState, indicator: FloatingTabIndicator, page: 
     }
 }
 
+/**
+ * Bottom bar fill opacity, owned by the bar rather than the shared [GLASS_FILL_ALPHA]: the wide
+ * capsule still read too heavy at the shared 39%, so glass mode renders it at 15% in both light
+ * and dark themes while every other glass surface keeps the shared value (2026-12-01 request).
+ */
+internal const val NAV_BAR_FILL_ALPHA = 0.15f
+
+/** Both themes draw the same neutral tint; only the base colour flips with the theme. */
 internal fun navBarTint(style: GlassStyle): Color =
-    if (style.dark) style.chromeTint else Color.Black.copy(alpha = BadgerAlpha.LIGHT_NAV_BAR_BLACK_TINT)
+    (if (style.dark) Color.White else Color.Black).copy(alpha = NAV_BAR_FILL_ALPHA)
 
 /** Bar capsule bounds, trimmed horizontally so both ends meet the idle selection edges. */
 private fun barBounds(size: Size, trimPx: Float): RoundRect {
@@ -267,65 +303,91 @@ private fun Modifier.navBarSurface(horizontalTrim: Dp): Modifier {
     val style = LocalGlassStyle.current
     val colors = MiuixTheme.colorScheme
     val tint = navBarTint(style)
-    LaunchedEffect(style.dark, tint) {
-        Log.d(TAG, "Bar surface tint; dark=${style.dark}; alpha=${tint.alpha}; pressScale=${BadgerTouchFeedback.NAV_PRESSED_SCALE}")
+    LaunchedEffect(style.dark, tint, style.materialEnabled) {
+        Log.d(TAG, "Bar surface tint; dark=${style.dark}; alpha=${tint.alpha}; pressScale=${BadgerTouchFeedback.NAV_PRESSED_SCALE}; flatShadowDp=${if (style.materialEnabled) 0f else FlatBarShadowElevation.value}")
     }
     return if (style.enabled) {
-        // Long capsules take the soft lens: less mid-band bending and far less dispersion than a
-        // compact pill, or the wide bar reads as rainbow striping over patterned content.
+        // The bar carries its own stronger lens (2026-12-02): it is the largest glass surface on
+        // screen and floats over scrolling content, so it takes the extra depth and bend alone —
+        // the smaller long capsules keep the global recipe.
         glassSurface(BarMinHeight, tint, colors.surface,
             bounds = { barBounds(size, horizontalTrim.toPx()) },
-            opticalParameters = { GlassOpticalParameters.Bar })
+            opticalParameters = { GlassOpticalParameters.BottomBar })
     } else {
+        // Classic bar keeps its opaque card fill but no longer draws a hairline outline.
         drawWithCache {
             val path = Path().apply { addG2RoundRect(barBounds(size, horizontalTrim.toPx())) }
-            val stroke = Stroke(Dp.Hairline.toPx())
             val fill = colors.surfaceContainer
-            val outline = colors.onSurface.copy(alpha = OUTLINE_ALPHA)
-            onDrawBehind {
-                drawPath(path, fill)
-                drawPath(path, outline, style = stroke)
-            }
+            onDrawBehind { drawPath(path, fill) }
         }
     }
 }
 
-/** The complete capsule observes touches without consuming child clicks or drag gestures. */
-private fun Modifier.observeBarTouch(indicator: FloatingTabIndicator): Modifier =
-    pointerInput(indicator) {
+/**
+ * The complete capsule observes touches without consuming child clicks or drag gestures. Pointer
+ * positions arrive in the padded tab-track space, so shift them onto the bar before feeding the
+ * touch glow.
+ */
+private fun Modifier.observeBarTouch(indicator: FloatingTabIndicator, trackInset: Dp): Modifier =
+    pointerInput(indicator, trackInset) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            indicator.pressSurface()
+            val inset = Offset(trackInset.toPx(), BadgerSpacing.xs.toPx())
+            indicator.glowAt(down.position - inset)
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    indicator.moveGlow(change.position - inset)
                     if (!change.pressed) break
                 }
             } finally {
-                indicator.releaseSurface()
+                indicator.glowOff()
             }
         }
     }
+
+/**
+ * Touch halo on the bar surface: above the icons, below the selection overlay, clipped to the
+ * capsule. The glow point arrives in the padded tab-track space, so shift it onto the bar.
+ */
+private fun Modifier.tabTouchGlow(indicator: FloatingTabIndicator, trackInset: Dp): Modifier = drawWithContent {
+    drawContent()
+    val strength = indicator.touchGlow.value
+    val rawPoint = indicator.glowPoint
+    if (strength > TOUCH_GLOW_VISIBLE_MIN && rawPoint != Offset.Unspecified) {
+        val point = rawPoint + Offset(trackInset.toPx(), BadgerSpacing.xs.toPx())
+        val path = Path().apply { addG2RoundRect(barBounds(size, BarEndTrim.toPx())) }
+        clipPath(path) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = strength * BadgerNavIndicator.TOUCH_GLOW_ALPHA),
+                        Color.Transparent,
+                    ),
+                    center = point,
+                    radius = size.height * BadgerNavIndicator.TOUCH_GLOW_RADIUS_FACTOR,
+                ),
+                blendMode = BlendMode.Plus,
+            )
+        }
+    }
+}
 
 @Composable
 private fun RowScope.FloatingNavTab(
     tab: MainTab,
     selected: Boolean,
-    colorPage: Int,
     onClick: (() -> Unit)?,
 ) {
     val colors = MiuixTheme.colorScheme
-    val accentuated = colorPage == tab.ordinal
-    val tint by animateColorAsState(
-        if (accentuated) colors.primary else colors.onSurfaceVariantSummary,
-        tween(BadgerMotion.DURATION_FAST, easing = FastOutSlowInEasing),
+    val material = LocalGlassStyle.current.materialEnabled
+    // Glass material leaves the base row neutral: accent/enlargement come from the clipped mask.
+    // Flat material keeps the plain Miuix selected colour and no scaling.
+    val baseTint by animateColorAsState(
+        if (!material && selected) colors.primary else colors.onSurfaceVariantSummary,
+        tween(BadgerMotion.DURATION_INDICATOR, easing = FastOutSlowInEasing),
         label = "navTabTint",
-    )
-    val iconScale by animateFloatAsState(
-        if (accentuated) BadgerNavIndicator.SELECTED_ICON_SCALE else 1f,
-        tween(BadgerMotion.DURATION_FAST, easing = FastOutSlowInEasing),
-        label = "navTabIconScale",
     )
     val selection = if (onClick == null) Modifier else {
         val interactions = remember { MutableInteractionSource() }
@@ -333,25 +395,36 @@ private fun RowScope.FloatingNavTab(
         Modifier.selectable(
             selected = selected,
             interactionSource = interactions,
+            // The bar owns its press language; a rectangular per-slot Miuix mask is never desired.
             indication = null,
             role = Role.Tab,
             onClick = onClick,
         ).then(if (focused) Modifier.border(Dp.Hairline, colors.primary, BadgerShapes.Capsule) else Modifier)
     }
+    FloatingNavTabContent(
+        tab = tab,
+        tint = baseTint,
+        contentScale = 1f,
+        modifier = Modifier.weight(1f).fillMaxHeight().then(selection).padding(BadgerSpacing.xs),
+    )
+}
+
+@Composable
+private fun FloatingNavTabContent(
+    tab: MainTab,
+    tint: Color,
+    contentScale: Float,
+    modifier: Modifier,
+) {
     Column(
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .then(selection)
-            .padding(BadgerSpacing.xs),
+        modifier = modifier.graphicsLayer {
+            scaleX = contentScale
+            scaleY = contentScale
+        },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(BadgerNavIndicator.iconLabelGap, Alignment.CenterVertically),
     ) {
-        Icon(tab.icon, contentDescription = null, tint = tint,
-            modifier = Modifier.size(TabIconSize).graphicsLayer {
-                scaleX = iconScale
-                scaleY = iconScale
-            })
+        Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(TabIconSize))
         Text(tab.label, style = MiuixTheme.textStyles.footnote1, textAlign = TextAlign.Center, color = tint)
     }
 }

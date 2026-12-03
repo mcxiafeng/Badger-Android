@@ -29,6 +29,7 @@ import top.mcxiafeng.badger.ui.components.Card
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
+import top.mcxiafeng.badger.ui.glass.FlatPopupButtonScope
 import top.mcxiafeng.badger.ui.glass.LocalGlassBackdrop
 import top.mcxiafeng.badger.ui.glass.LocalMenuBackdrop
 import top.mcxiafeng.badger.ui.glass.LocalPageBackdrop
@@ -69,11 +70,17 @@ private fun NfcModalFrame(blockBack: Boolean, onDismiss: () -> Unit, content: @C
         PopupWindow(motion, onDismissRequest = if (blockBack) null else onDismiss) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = NfcHorizontalMargin)
-                    .graphicsLayer { alpha = motion.progress.value.coerceIn(0f, 1f) }
+                    // 2026-12-03 用户要求：弹窗整面板从屏幕底下滑入，无渐隐渐显；
+                    // 239ms 非线性缓动由 popupMotionSpec 提供。
+                    .graphicsLayer { translationY = (1f - motion.progress.value) * size.height }
                     .modalPopupSurface(BadgerRadius.surface, backdrop),
                     cornerRadius = BadgerRadius.surface,
                     colors = CardDefaults.defaultColors(color = Color.Transparent),
-                    insideMargin = PaddingValues(BadgerSpacing.xl), content = content)
+                    insideMargin = PaddingValues(BadgerSpacing.xl)) {
+                    // 2026-12-04 用户要求：弹层里的按钮统一走玻璃关闭时的扁平反馈，
+                    // 面板本身仍保持玻璃（材质开关打开时）。
+                    FlatPopupButtonScope { content() }
+                }
             }
         }
     }

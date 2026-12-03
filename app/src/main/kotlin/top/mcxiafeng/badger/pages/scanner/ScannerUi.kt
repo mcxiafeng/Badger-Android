@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.scanner
+﻿package top.mcxiafeng.badger.pages.scanner
 
 import android.util.Log
 import androidx.compose.animation.core.LinearEasing
@@ -22,6 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
+import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
+import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.geometry.Offset
@@ -39,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.mcxiafeng.badger.ui.glass.buttonGlassOrBackground
 import top.mcxiafeng.badger.ui.glass.TopBarTitleWeight
 import top.mcxiafeng.badger.ui.glass.glassButtonForeground
@@ -69,7 +70,7 @@ internal fun ModeItem(
     )
     Row(
         modifier = Modifier
-            .clip(BadgerShapes.rounded(16.dp))
+            .clip(BadgerShapes.rounded(BadgerRadius.surface))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -102,8 +103,8 @@ internal fun SwipeableModeTab(
     Box(
         modifier = Modifier
             .widthIn(max = 280.dp)
-            .clip(BadgerShapes.rounded(20.dp))
-            .buttonGlassOrBackground(20.dp, Color.White.copy(alpha = 0.2f), Color.Black)
+            .clip(BadgerShapes.rounded(BadgerRadius.surface))
+            .buttonGlassOrBackground(BadgerRadius.surface, Color.White.copy(alpha = 0.2f), Color.Black)
             .padding(3.dp)
     ) {
         Layout(
@@ -112,7 +113,7 @@ internal fun SwipeableModeTab(
                 Box(
                     modifier = Modifier
                         .layoutId("capsule")
-                        .clip(BadgerShapes.rounded(16.dp))
+                        .clip(BadgerShapes.rounded(BadgerRadius.surface))
                         .background(Color.White.copy(alpha = 0.35f))
                 )
                 CapsuleModeItem(

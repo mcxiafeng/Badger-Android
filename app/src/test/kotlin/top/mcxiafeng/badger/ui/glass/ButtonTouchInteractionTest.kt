@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.ui.glass
+﻿package top.mcxiafeng.badger.ui.glass
 
 import android.app.Application
 import androidx.compose.foundation.IndicationNodeFactory
@@ -43,16 +43,16 @@ class ButtonTouchInteractionTest {
     private lateinit var feedback: ButtonTouchFeedback
 
     @Test
-    fun pressDimsContentToSeventyPercentAndReleaseRestoresItWhileClickStillFires() {
+    fun pressDimsContentToHalfAndReleaseRestoresItWhileClickStillFires() {
         mountTouchTarget()
         val target = compose.onNodeWithTag("target")
         target.performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(75)
+        compose.mainClock.advanceTimeBy(120)
         compose.runOnIdle {
             assertThat(feedback.contentAlpha.value).isGreaterThan(BadgerTouchFeedback.PRESSED_CONTENT_ALPHA)
             assertThat(feedback.contentAlpha.value).isLessThan(1f)
         }
-        compose.mainClock.advanceTimeBy(100)
+        compose.mainClock.advanceTimeBy(300)
         compose.runOnIdle {
             assertThat(feedback.contentAlpha.value).isWithin(0.001f).of(BadgerTouchFeedback.PRESSED_CONTENT_ALPHA)
             assertThat(feedback.scale.scale.value).isWithin(0.001f).of(BadgerTouchFeedback.PRESSED_SCALE)
@@ -71,7 +71,7 @@ class ButtonTouchInteractionTest {
         mountTouchTarget()
         val target = compose.onNodeWithTag("target")
         target.performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(200)
+        compose.mainClock.advanceTimeBy(300)
         compose.runOnIdle {
             assertThat(feedback.contentAlpha.value).isWithin(0.001f).of(BadgerTouchFeedback.PRESSED_CONTENT_ALPHA)
             assertThat(feedback.scale.scale.value).isWithin(0.001f).of(BadgerTouchFeedback.PRESSED_SCALE)
@@ -86,12 +86,29 @@ class ButtonTouchInteractionTest {
     }
 
     @Test
-    fun sharedGlassButtonsNeverCreateTheNativeMaskAndAllStillRespondToTouch() = verifySharedButtons(material = true)
+    fun flatMaterialCreatesNoCustomButtonFeedback() {
+        var feedback: ButtonTouchFeedback? = null
+        compose.setContent {
+            MiuixTheme {
+                CompositionLocalProvider(
+                    LocalGlassStyle provides GlassStyle(enabled = true, materialEnabled = false),
+                ) {
+                    feedback = rememberButtonTouchFeedback(true)
+                }
+            }
+        }
+        compose.runOnIdle { assertThat(feedback).isNull() }
+    }
 
     @Test
-    fun opaqueMaterialKeepsButtonActionsAndDoesNotRestoreTheNativePressMask() = verifySharedButtons(material = false)
+    fun sharedGlassButtonsNeverCreateTheNativeMaskAndAllStillRespondToTouch() =
+        verifySharedButtons(material = true, nativeMaskExpected = false)
 
-    private fun verifySharedButtons(material: Boolean) {
+    @Test
+    fun flatMaterialRestoresTheNativePressMaskAndKeepsEveryAction() =
+        verifySharedButtons(material = false, nativeMaskExpected = true)
+
+    private fun verifySharedButtons(material: Boolean, nativeMaskExpected: Boolean) {
         val nativeMask = CountingIndication()
         var accent = Color.Unspecified
         compose.setContent {
@@ -118,7 +135,11 @@ class ButtonTouchInteractionTest {
             assertThat(layouts.single().layoutInput.style.color).isEqualTo(accent)
         }
         compose.runOnIdle {
-            assertThat(nativeMask.created).isEqualTo(0)
+            if (nativeMaskExpected) {
+                assertThat(nativeMask.created).isAtLeast(1)
+            } else {
+                assertThat(nativeMask.created).isEqualTo(0)
+            }
             assertThat(clicks).isEqualTo(6)
         }
     }

@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.scanner
+﻿package top.mcxiafeng.badger.pages.scanner
 
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
+import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,9 +103,9 @@ internal fun ScanMarkerConfigRow(
             val feedback = rememberButtonTouchFeedback(enabledGlass)
             Box(
                 modifier = Modifier
-                    .glassPressFeedback(enabledGlass, 10.dp, feedback)
-                    .clip(BadgerShapes.rounded(10.dp))
-                    .buttonGlassOrBackground(10.dp,
+                    .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
+                    .clip(BadgerShapes.rounded(BadgerRadius.surface))
+                    .buttonGlassOrBackground(BadgerRadius.surface,
                         if (selected) cs.primary.copy(alpha = 0.14f)
                         else cs.surfaceContainer
                     )

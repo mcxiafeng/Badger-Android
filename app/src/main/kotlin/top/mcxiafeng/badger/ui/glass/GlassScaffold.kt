@@ -151,10 +151,14 @@ internal fun GlassPopupHost() {
     val colors = MiuixTheme.colorScheme
     if (style.flatMode) {
         Log.d(GLASS_POPUP_HOST_LOG_TAG, "Flat popup host; surfaceContainer=surfaceContainerHigh; nativePanel=true")
-        MiuixTheme(colors = colors.copy(surfaceContainer = colors.surfaceContainerHigh)) { MiuixPopupHost() }
+        MiuixTheme(colors = colors.copy(surfaceContainer = colors.surfaceContainerHigh)) {
+            GlassIndicationPolicy(style.materialEnabled) { MiuixPopupHost() }
+        }
         return
     }
-    MiuixTheme(colors = colors.copy(surfaceContainer = Color.Transparent)) { MiuixPopupHost() }
+    MiuixTheme(colors = colors.copy(surfaceContainer = Color.Transparent)) {
+        GlassIndicationPolicy(style.materialEnabled) { MiuixPopupHost() }
+    }
 }
 
 @Composable

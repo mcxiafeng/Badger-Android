@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.IconButton as MaterialIconButtonBase
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,17 +73,21 @@ internal fun Button(
     indication: Indication? = LocalIndication.current,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val glass = LocalGlassStyle.current.buttonsEnabled
+    val style = LocalGlassStyle.current
+    val glass = style.buttonsEnabled
+    // 2026-12-03: 缩放/光晕跟"玻璃材质"开关走（用户的"玻璃效果"即此开关），不是按钮形态开关。
+    val material = style.materialEnabled
     // Content buttons keep the accent fill in flat mode; only floating chrome flattens to the surface.
     val styledColors = if (glass) ButtonColors(
         Color.Transparent, Color.Transparent, glassButtonForeground(floating = false), colors.disabledContentColor,
     ) else colors
     val feedback = rememberButtonTouchFeedback(glass && enabled)
     MiuixButton(onClick,
-        modifier.glassPressFeedback(glass && enabled, cornerRadius, feedback)
+        modifier.glassPressFeedback(glass && enabled, cornerRadius, feedback,
+            motionEnabled = glass && material, haloEnabled = glass && material)
             .continuousButton(enabled, cornerRadius, floating = false),
         enabled, 0.dp, minWidth, minHeight, styledColors, insideMargin, interactionSource,
-        if (glass) null else indication) {
+        if (material) null else indication) {
         Row(Modifier.buttonPressContentAlpha(feedback), verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
@@ -141,18 +146,28 @@ internal fun IconButton(
     val resolvedMinHeight = if (minHeight != Dp.Unspecified) minHeight
     else if (unified) GlassButtonTarget else IconButtonDefaults.MinHeight
     val feedback = rememberButtonTouchFeedback(enabled && (glass || grouped))
-    HaloOnlyIndicationScope(glass || grouped) {
-        MiuixIconButton(
-            onClick,
-            modifier.glassPressFeedback(enabled && (glass || grouped), radius, feedback,
-                motionEnabled = !grouped).continuousButton(enabled, radius),
-            enabled, holdDownState, if (glass) Color.Transparent else backgroundColor,
-            0.dp, resolvedMinHeight, resolvedMinWidth,
-        ) {
-            Box(Modifier.buttonPressContentAlpha(feedback), contentAlignment = Alignment.Center) {
-                GlassButtonContent(enabled) {
-                    if (content != null) content()
-                    else if (icon != null) Icon(icon, contentDescription, modifier = Modifier.size(iconSize))
+    // 2026-12-03: 缩放/光晕跟"玻璃材质"开关走——材质开 = 光晕 + 缩放；材质关 = 无光晕
+    // 无缩放，Miuix 原生按压遮罩接管。
+    val material = LocalGlassStyle.current.materialEnabled
+    // MiuixIconButton remembers its clickable modifier; recreate it when the indication mode
+    // changes so toggling the material cannot leave a stale native mask or halo-only clickable.
+    key(material && (glass || grouped)) {
+        HaloOnlyIndicationScope(material) {
+            MiuixIconButton(
+                onClick,
+                // Grouped toolbar buttons are lit by the group capsule's own halo only; drawing
+                // another halo inside each round child reads as a circular mask on top of it.
+                modifier.glassPressFeedback(enabled && glass && !grouped, radius, feedback,
+                    motionEnabled = material && !grouped, haloEnabled = material && !grouped)
+                    .continuousButton(enabled, radius),
+                enabled, holdDownState, if (glass) Color.Transparent else backgroundColor,
+                0.dp, resolvedMinHeight, resolvedMinWidth,
+            ) {
+                Box(Modifier.buttonPressContentAlpha(feedback), contentAlignment = Alignment.Center) {
+                    GlassButtonContent(enabled) {
+                        if (content != null) content()
+                        else if (icon != null) Icon(icon, contentDescription, modifier = Modifier.size(iconSize))
+                    }
                 }
             }
         }
@@ -177,9 +192,13 @@ internal fun FloatingActionButton(
     // opaque shadow ring is what made the floating buttons read as flat cards.
     val elevation = if (glass) 0.dp else shadowElevation
     val feedback = rememberButtonTouchFeedback(glass)
-    HaloOnlyIndicationScope(glass) {
+    // 2026-12-03: 缩放/光晕跟"玻璃材质"开关走；材质关 = 无光晕无缩放，原生遮罩接管。
+    val material = LocalGlassStyle.current.materialEnabled
+    HaloOnlyIndicationScope(material) {
         MiuixFloatingActionButton(onClick,
-            modifier.glassPressFeedback(glass, FloatingActionRadius, feedback).continuousButton(true, FloatingActionRadius),
+            modifier.glassPressFeedback(glass, FloatingActionRadius, feedback,
+                motionEnabled = material, haloEnabled = material)
+                .continuousButton(true, FloatingActionRadius),
             shape, if (glass) Color.Transparent else containerColor, elevation, minWidth, minHeight) {
             Box(Modifier.buttonPressContentAlpha(feedback), contentAlignment = Alignment.Center) {
                 GlassButtonContent(content = {
@@ -234,13 +253,16 @@ internal fun GlassActionText(
         classicPadding
     }
     val glass = LocalGlassStyle.current.buttonsEnabled
+    // 2026-12-03: 缩放/光晕跟"玻璃材质"开关走（enabled 侧 buttonsEnabled 保持原行为）。
+    val material = LocalGlassStyle.current.materialEnabled
     val feedback = rememberButtonTouchFeedback(glass)
-    Text(text, modifier.glassPressFeedback(glass, GlassButtonTarget, feedback)
+    Text(text, modifier.glassPressFeedback(glass, GlassButtonTarget, feedback,
+        motionEnabled = material, haloEnabled = material)
         .clickable(role = Role.Button, onClick = {
             Log.d("GlassButtonsTester", "Text-only action invoked; glassFeedback=$glass")
             onClick()
         }, interactionSource = remember { MutableInteractionSource() },
-            indication = if (glass) null else LocalIndication.current)
+            indication = if (material) null else LocalIndication.current)
         .buttonPressContentAlpha(feedback).padding(padding),
         style = style, color = color)
 }
@@ -260,8 +282,11 @@ internal fun MaterialIconButton(
     val feedback = rememberButtonTouchFeedback(enabled)
     Box(modifier.widthIn(min = GlassButtonTarget).heightIn(min = GlassButtonTarget)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick,
-            interactionSource = remember { MutableInteractionSource() }, indication = null)
-        .glassPressFeedback(enabled, GlassIconRadius, feedback).continuousButton(enabled, GlassIconRadius),
+            interactionSource = remember { MutableInteractionSource() },
+            indication = if (LocalGlassStyle.current.materialEnabled) null else LocalIndication.current)
+        .glassPressFeedback(enabled, GlassIconRadius, feedback,
+            motionEnabled = LocalGlassStyle.current.materialEnabled, haloEnabled = LocalGlassStyle.current.materialEnabled)
+        .continuousButton(enabled, GlassIconRadius),
         contentAlignment = Alignment.Center) {
         Box(Modifier.buttonPressContentAlpha(feedback), contentAlignment = Alignment.Center, content = { content() })
     }

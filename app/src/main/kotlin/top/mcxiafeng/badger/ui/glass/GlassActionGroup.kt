@@ -28,7 +28,8 @@ internal fun GlassActionGroup(content: @Composable RowScope.() -> Unit) {
         }
         // A long pill takes the soft lens: less mid-band bending and far less dispersion, or a
         // wide capsule over patterned content reads as rainbow striping.
-        Row(Modifier.glassPressFeedback(style.enabled, BadgerRadius.large)
+        Row(Modifier.glassPressFeedback(style.enabled && style.materialEnabled, BadgerRadius.large,
+            motionEnabled = style.materialEnabled, haloEnabled = style.materialEnabled)
             .clip(BadgerShapes.Capsule)
             .buttonGlass(BadgerRadius.large, opticalParameters = { GlassOpticalParameters.Bar }),
             verticalAlignment = Alignment.CenterVertically) {

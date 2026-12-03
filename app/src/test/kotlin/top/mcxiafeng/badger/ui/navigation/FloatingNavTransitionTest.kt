@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.ui.navigation
+﻿package top.mcxiafeng.badger.ui.navigation
 
 import android.app.Application
 import androidx.compose.runtime.remember
@@ -36,6 +36,7 @@ class FloatingNavTransitionTest {
         val tab = compose.onNodeWithText(MainTab.MY_CARD.label)
         tab.performTouchInput { down(center) }
         compose.runOnIdle {
+            // autoAdvance 完成按下段（239ms）后到 150% 峰值。
             assertThat(indicator.scale.value)
                 .isEqualTo(Offset(BadgerNavIndicator.PRESSED_SCALE, BadgerNavIndicator.PRESSED_SCALE))
             assertThat(indicator.opticalProgress.value).isEqualTo(1f)
@@ -117,6 +118,7 @@ class FloatingNavTransitionTest {
         compose.runOnIdle { indicators.forEach { (page, indicator) -> indicator.press(page, page, page.toFloat()) } }
         compose.mainClock.advanceTimeBy(TRANSITION_SETTLE_MS)
         compose.runOnIdle { indicators.forEach { (page, indicator) -> indicator.releasePress(page) } }
+        // 单段释放 239ms；26×16=416ms 覆盖全程且每步断言中心不漂移。
         repeat(26) {
             compose.mainClock.advanceTimeBy(16)
             compose.runOnIdle {
@@ -138,12 +140,13 @@ class FloatingNavTransitionTest {
 
     private fun assertRetreatIsContinuous(indicator: FloatingTabIndicator) {
         compose.runOnIdle {
+            // 单段释放：80ms 处仍在 150% → 100% 的中途，尚未到位。
             val remainingScale = (indicator.scale.value.x - 1f) / (BadgerNavIndicator.PRESSED_SCALE - 1f)
             assertThat(remainingScale).isGreaterThan(0f)
             assertThat(remainingScale).isLessThan(1f)
             assertThat(indicator.opticalProgress.value).isAtLeast(0f)
             assertThat(indicator.opticalProgress.value).isAtMost(1f)
-            assertThat(indicator.fillAlpha / 0.19f).isWithin(0.01f).of(1f - indicator.opticalProgress.value)
+            assertThat(indicator.fillAlpha / BadgerNavIndicator.IDLE_FILL_ALPHA).isWithin(0.01f).of(1f - indicator.opticalProgress.value)
         }
     }
 
@@ -166,7 +169,7 @@ class FloatingNavTransitionTest {
         assertThat(indicator.opticalProgress.targetValue).isEqualTo(0f)
         assertThat(indicator.opticalProgress.isRunning).isFalse()
         assertThat(indicator.opticsActive).isFalse()
-        assertThat(indicator.fillAlpha).isEqualTo(0.19f)
+        assertThat(indicator.fillAlpha).isEqualTo(BadgerNavIndicator.IDLE_FILL_ALPHA)
     }
 
     private fun assertEndpointCenter(indicator: FloatingTabIndicator, page: Int) {

@@ -3,6 +3,7 @@ package top.mcxiafeng.badger.ui.glass
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
@@ -61,14 +63,18 @@ internal fun SaveIconButton(
     }
     Box(
         modifier.size(GlassButtonTarget)
+            // Clip the native press mask to the circular button instead of its square slot.
+            .clip(CircleShape)
             .clickable(
                 interactionSource = interactions,
-                indication = null,
+                indication = if (style.materialEnabled) null else LocalIndication.current,
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
             )
-            .glassPressFeedback(enabled, SaveButtonRadius, feedback)
+            // 2026-12-03: 缩放/光晕跟"玻璃材质"开关走；材质关 = 无光晕无缩放，原生遮罩接管。
+            .glassPressFeedback(enabled, SaveButtonRadius, feedback,
+                motionEnabled = style.materialEnabled, haloEnabled = style.materialEnabled)
             .then(glassModifier),
         contentAlignment = Alignment.Center,
     ) {

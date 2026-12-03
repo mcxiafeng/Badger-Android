@@ -20,12 +20,17 @@ class ModalPopupStyleTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun modalFillUsesWhiteForGlassAndOpaqueCardColorForFlatThemes() {
+    fun modalFillFollowsTheThemeAtFiftyPercentAndFlatUsesOpaqueCard() {
+        // 2026-12-03 用户定案：弹窗面板填充 50%，浅色白、深色黑。
         val card = Color(0xFFE4E7EF)
         listOf(false, true).forEach { material ->
             listOf(false, true).forEach { dark ->
                 val style = GlassStyle(enabled = true, materialEnabled = material, dark = dark)
-                val expected = if (material) Color.White.copy(alpha = 0.09f) else card
+                val expected = when {
+                    !material -> card
+                    dark -> Color.Black.copy(alpha = MODAL_POPUP_WHITE_FILL_ALPHA)
+                    else -> Color.White.copy(alpha = MODAL_POPUP_WHITE_FILL_ALPHA)
+                }
                 assertThat(modalPopupFill(style, card)).isEqualTo(expected)
             }
         }
@@ -52,12 +57,13 @@ class ModalPopupStyleTest {
     }
 
     @Test
-    fun modalDimUsesFifteenPercentBlackAndClampsReboundOvershoot() {
+    fun modalDimUsesFiftyPercentBlackScrimAndClampsReboundOvershoot() {
+        // 2026-12-03 用户定案：遮罩统一黑色 50%（与面板填充一同从 63% 收敛）。
         assertThat(modalPopupDimAlpha(-0.1f)).isEqualTo(0f)
         assertThat(modalPopupDimAlpha(0f)).isEqualTo(0f)
-        assertThat(modalPopupDimAlpha(0.5f)).isWithin(0.0001f).of(0.075f)
-        assertThat(modalPopupDimAlpha(1f)).isEqualTo(0.15f)
-        assertThat(modalPopupDimAlpha(1.1f)).isEqualTo(0.15f)
+        assertThat(modalPopupDimAlpha(0.5f)).isWithin(0.0001f).of(0.25f)
+        assertThat(modalPopupDimAlpha(1f)).isEqualTo(0.50f)
+        assertThat(modalPopupDimAlpha(1.1f)).isEqualTo(0.50f)
     }
 
     @Test

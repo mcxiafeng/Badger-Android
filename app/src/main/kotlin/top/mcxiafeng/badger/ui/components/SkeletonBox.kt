@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.ui.components
+﻿package top.mcxiafeng.badger.ui.components
 
 import android.util.Log
 import androidx.compose.animation.core.LinearEasing
@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
+import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -120,14 +121,14 @@ fun SkeletonListRow(modifier: Modifier = Modifier, avatar: Boolean = true, summa
                 Modifier
                     .width(SkeletonTitleWidth)
                     .height(SkeletonTitleHeight)
-                    .clip(RoundedCornerShape(BadgerRadius.chip))
+                    .clip(BadgerShapes.rounded(BadgerRadius.surface))
             )
             if (summary) {
                 SkeletonBox(
                     Modifier
                         .fillMaxWidth(0.6f)
                         .height(SkeletonSummaryHeight)
-                        .clip(RoundedCornerShape(BadgerRadius.chip))
+                        .clip(BadgerShapes.rounded(BadgerRadius.surface))
                 )
             }
         }

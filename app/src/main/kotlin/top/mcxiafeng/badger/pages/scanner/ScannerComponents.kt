@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.scanner
+﻿package top.mcxiafeng.badger.pages.scanner
 
 import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
+import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -110,9 +111,9 @@ internal fun BoxScope.ScannerControls(
             .statusBarsPadding()
             .padding(top = 8.dp, end = 16.dp)
             .size(40.dp)
-            .glassPressFeedback(manualEnabledGlass, 20.dp, manualFeedback)
+            .glassPressFeedback(manualEnabledGlass, BadgerRadius.surface, manualFeedback)
             .clip(CircleShape)
-            .buttonGlassOrBackground(20.dp, Color.White.copy(alpha = 0.2f), Color.Black)
+            .buttonGlassOrBackground(BadgerRadius.surface, Color.White.copy(alpha = 0.2f), Color.Black)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = if (manualEnabledGlass) null else LocalIndication.current,
@@ -164,9 +165,9 @@ internal fun BoxScope.ScannerControls(
             Box(
                 modifier = Modifier
                     .size(72.dp)
-                    .glassPressFeedback(enabledGlass, 36.dp, feedback)
+                    .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
                     .clip(CircleShape)
-                    .buttonGlassOrBackground(36.dp,
+                    .buttonGlassOrBackground(BadgerRadius.surface,
                         if (canCollect) Color.White else Color.White.copy(alpha = 0.5f), Color.Black)
                     .clickable(enabled = !showResultDialog && canCollect,
                         interactionSource = remember { MutableInteractionSource() },

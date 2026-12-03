@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.todo
+﻿package top.mcxiafeng.badger.pages.todo
 
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -44,6 +44,7 @@ import top.mcxiafeng.badger.ui.components.Card
 import top.mcxiafeng.badger.ui.components.SkeletonBox
 import top.mcxiafeng.badger.ui.components.rememberSkeletonDelayVisible
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
+import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.glass.GlassActionGroup
@@ -186,7 +187,7 @@ private fun TodoListSkeleton(modifier: Modifier = Modifier) {
                     SkeletonBox(
                         Modifier
                             .size(BadgerSize.minimumTouchTarget)
-                            .clip(RoundedCornerShape(BadgerRadius.chip))
+                            .clip(BadgerShapes.rounded(BadgerRadius.surface))
                     )
                     Column(
                         Modifier.weight(1f).padding(horizontal = BadgerSpacing.md),
@@ -194,17 +195,17 @@ private fun TodoListSkeleton(modifier: Modifier = Modifier) {
                     ) {
                         SkeletonBox(
                             Modifier.fillMaxWidth(0.7f).height(18.dp)
-                                .clip(RoundedCornerShape(BadgerRadius.chip))
+                                .clip(BadgerShapes.rounded(BadgerRadius.surface))
                         )
                         SkeletonBox(
                             Modifier.fillMaxWidth(0.5f).height(12.dp)
-                                .clip(RoundedCornerShape(BadgerRadius.chip))
+                                .clip(BadgerShapes.rounded(BadgerRadius.surface))
                         )
                     }
                     SkeletonBox(
                         Modifier
                             .size(BadgerSize.minimumTouchTarget)
-                            .clip(RoundedCornerShape(BadgerRadius.chip))
+                            .clip(BadgerShapes.rounded(BadgerRadius.surface))
                     )
                 }
             }

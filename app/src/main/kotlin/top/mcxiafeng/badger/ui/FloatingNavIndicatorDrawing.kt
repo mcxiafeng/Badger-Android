@@ -15,9 +15,6 @@ import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
 import top.mcxiafeng.badger.ui.glass.glassSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private const val INDICATOR_EDGE_DEPTH = 60f
-private const val INDICATOR_DISPERSION = 18f
-private val IndicatorOptics = GlassOpticalParameters(depth = INDICATOR_EDGE_DEPTH, dispersion = INDICATOR_DISPERSION)
 private val IndicatorRadius = 64.dp
 
 @Composable
@@ -39,11 +36,18 @@ internal fun Modifier.slidingTabIndicator(
             drawPath(path, fill)
         }
     }
+    // The capsule's own thin lens (2026-12-03): shallower than the global recipe, because the
+    // capsule is small and always moving — a full-depth band reads as a wobbling heavy edge.
+    // Refraction and dispersion stay on the global values; only the band narrows.
     val lens = if (style.opticsEnabled) Modifier.glassSurface(
         radius = IndicatorRadius, tint = Color.Black.copy(alpha = BadgerNavIndicator.ACTIVE_FILL_ALPHA),
         underlay = underlay, backdrop = backdrop, frosted = false,
-        opacity = { optics.value }, edgeGlow = { optics.value },
-        opticalParameters = { IndicatorOptics.faded(optics.value) },
+        opacity = { optics.value },
+        opticalParameters = {
+            GlassOpticalParameters.Indicator
+                .copy(sampleShrink = indicator.contentShrink)
+                .faded(optics.value)
+        },
         bounds = { indicator.bounds(size, direction) },
     ) else Modifier
     return then(idle).then(lens)

@@ -92,7 +92,23 @@ class GlassMaterialTest {
     }
 
     @Test
-    fun disablingMaterialKeepsTheIconTargetPressScaleAndCancelRecovery() {
+    fun onlyDialogsKeepTheDeepFrostRecipe() {
+        assertThat(GlassOpticalParameters.Default.frostUnits).isEqualTo(GLASS_FROST_UNITS)
+        assertThat(GlassOpticalParameters.BottomBar.frostUnits).isEqualTo(GLASS_FROST_UNITS)
+        assertThat(GlassOpticalParameters.Indicator.frostUnits).isEqualTo(GLASS_FROST_UNITS)
+        assertThat(GlassOpticalParameters.Dialog.frostUnits).isEqualTo(DIALOG_FROST_UNITS)
+    }
+
+    @Test
+    fun fadingOpticalParametersScalesSampleShrinkWithTheLens() {
+        val params = GlassOpticalParameters.Indicator.copy(sampleShrink = 0.05f)
+        assertThat(params.faded(1f).sampleShrink).isEqualTo(0.05f)
+        assertThat(params.faded(0.5f).sampleShrink).isWithin(1e-6f).of(0.025f)
+        assertThat(params.faded(0f).sampleShrink).isEqualTo(0f)
+    }
+
+    @Test
+    fun disablingMaterialDropsPressScaleAndKeepsNativePressInstead() {
         var clicks = 0
         compose.setContent {
             MiuixTheme {
@@ -107,11 +123,13 @@ class GlassMaterialTest {
         val original = button.fetchSemanticsNode().boundsInRoot
         compose.mainClock.autoAdvance = false
         button.performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(BadgerMotion.DURATION_FAST + 48L)
+        // 2026-12-03 用户要求：材质关 = 无缩放动效（走 Miuix 原生按压遮罩），
+        // 按住期间尺寸保持不变。
+        compose.mainClock.advanceTimeBy(BadgerMotion.DURATION_TOUCH_FEEDBACK + 48L)
         assertThat(button.fetchSemanticsNode().boundsInRoot.width / original.width)
-            .isWithin(0.001f).of(BadgerTouchFeedback.PRESSED_SCALE)
+            .isWithin(0.001f).of(1f)
         button.performTouchInput { cancel() }
-        compose.mainClock.advanceTimeBy(BadgerMotion.DURATION_FAST + 64L)
+        compose.mainClock.advanceTimeBy(BadgerMotion.DURATION_TOUCH_FEEDBACK * 2L + 64L)
         compose.runOnIdle {
             assertThat(clicks).isEqualTo(0)
             assertThat(button.fetchSemanticsNode().boundsInRoot).isEqualTo(original)

@@ -1,6 +1,7 @@
-package top.mcxiafeng.badger.pages.scanner
+﻿package top.mcxiafeng.badger.pages.scanner
 
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
+import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -374,7 +375,7 @@ internal fun PhotoModeDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(BadgerShapes.rounded(8.dp))
+                        .clip(BadgerShapes.rounded(BadgerRadius.surface))
                         .clickable {
                             if (allFieldsChecked) {
                                 checkedFields.clear()

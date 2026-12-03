@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.scanner
+﻿package top.mcxiafeng.badger.pages.scanner
 
 import android.util.Log
 import androidx.compose.foundation.background
@@ -115,7 +115,7 @@ internal fun ScanMarkerPickerDialog(
                 // 「无」chip
                 Box(
                     modifier = Modifier
-                        .clip(BadgerShapes.rounded(10.dp))
+                        .clip(BadgerShapes.rounded(BadgerRadius.surface))
                         .background(
                             if (selectedId == null) MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
                             else MiuixTheme.colorScheme.surfaceContainer
@@ -142,7 +142,7 @@ internal fun ScanMarkerPickerDialog(
                     allTags.forEach { tag ->
                         Box(
                             modifier = Modifier
-                                .clip(BadgerShapes.rounded(10.dp))
+                                .clip(BadgerShapes.rounded(BadgerRadius.surface))
                                 .background(
                                     if (selectedId == tag.id) MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
                                     else MiuixTheme.colorScheme.surfaceContainer
@@ -242,8 +242,8 @@ internal fun ScanMarkerPickerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .glassPressFeedback(enabledGlass, 12.dp, feedback)
-                        .buttonGlass(12.dp)
+                        .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
+                        .buttonGlass(BadgerRadius.surface)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = if (enabledGlass) null else LocalIndication.current,

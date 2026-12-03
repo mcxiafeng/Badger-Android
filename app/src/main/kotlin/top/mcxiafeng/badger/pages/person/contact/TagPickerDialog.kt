@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.person.contact
+﻿package top.mcxiafeng.badger.pages.person.contact
 
 import android.util.Log
 import androidx.compose.foundation.background
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
+import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -126,7 +127,7 @@ internal fun TagPickerDialog(
                     val checked = checkedMap[tag.id] == true
                     Box(
                         modifier = Modifier
-                            .clip(BadgerShapes.rounded(10.dp))
+                            .clip(BadgerShapes.rounded(BadgerRadius.surface))
                             .background(
                                 if (checked) MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
                                 else MiuixTheme.colorScheme.surfaceContainer
@@ -172,8 +173,8 @@ internal fun TagPickerDialog(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .glassPressFeedback(enabledGlass, 12.dp, feedback)
-                .buttonGlass(12.dp)
+                .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
+                .buttonGlass(BadgerRadius.surface)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = if (enabledGlass) null else LocalIndication.current,
@@ -234,8 +235,8 @@ internal fun TagPickerDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .glassPressFeedback(enabledGlass, 12.dp, createFeedback)
-                    .buttonGlass(12.dp)
+                    .glassPressFeedback(enabledGlass, BadgerRadius.surface, createFeedback)
+                    .buttonGlass(BadgerRadius.surface)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = if (enabledGlass) null else LocalIndication.current,

@@ -1,6 +1,7 @@
-package top.mcxiafeng.badger.pages.person.contact
+﻿package top.mcxiafeng.badger.pages.person.contact
 
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
+import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -185,8 +186,8 @@ internal fun CollectionPickerDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .glassPressFeedback(enabledGlass, 12.dp, feedback)
-                    .buttonGlass(12.dp)
+                    .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
+                    .buttonGlass(BadgerRadius.surface)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = if (enabledGlass) null else LocalIndication.current,

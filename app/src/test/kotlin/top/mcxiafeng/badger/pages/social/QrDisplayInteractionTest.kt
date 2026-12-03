@@ -2,6 +2,7 @@ package top.mcxiafeng.badger.pages.social
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -122,8 +123,25 @@ class QrDisplayInteractionTest {
         compose.onNodeWithTag("qr_display_panel").assertDoesNotExist()
     }
 
-    @Test fun glassDirectionChangesRetainOutgoingPanelFor239ms() = verifyDirectionMotion(materialEnabled = true)
-    @Test fun opaqueDirectionChangesRetainOutgoingPanelFor239ms() = verifyDirectionMotion(materialEnabled = false)
+    @Test
+    fun initialPanelIsVisibleWithoutWaitingForAFlipSegment() {
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                MiuixTheme {
+                    QrDisplayPanel(bitmap, inverted = false, userName = "名", platformName = null,
+                        platformValue = null, avatarPath = null, onDismiss = {}, onInvert = {}, onCycleColor = {})
+                }
+            }
+            compose.onNodeWithTag("qr_display_panel").assertIsDisplayed()
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test fun glassDirectionChangesRetainOutgoingPanelUntilSequentialFlipEnds() = verifyDirectionMotion(materialEnabled = true)
+    @Test fun opaqueDirectionChangesRetainOutgoingPanelUntilSequentialFlipEnds() = verifyDirectionMotion(materialEnabled = false)
 
     private fun verifyDirectionMotion(materialEnabled: Boolean) {
         mountMotionFixture(inverted = false, materialEnabled = materialEnabled, removeCaller = false)
@@ -135,19 +153,24 @@ class QrDisplayInteractionTest {
             // two-frame Animatable setup would already consume one frame of this animation.
             compose.advancePopupFrame()
             val directionStartTime = compose.mainClock.currentTime
-            advanceMotionBy(EXIT_MIDPOINT_MS)
+            // First segment: the old panel slides out; the new one is still waiting offscreen.
+            advanceMotionBy(MOTION_DURATION_MS)
             compose.runOnIdle { assertThat(panelDisposals()).isEqualTo(disposedBefore) }
-            advanceMotionBy(MOTION_DURATION_MS - LAST_MILLISECOND - EXIT_MIDPOINT_MS)
+            // Second segment: the new panel slides in only after the old one has left.
+            advanceMotionBy(MOTION_DURATION_MS + LAST_MILLISECOND)
             compose.runOnIdle {
-                assertThat(compose.mainClock.currentTime - directionStartTime).isEqualTo(MOTION_DURATION_MS - LAST_MILLISECOND)
-                assertThat(panelDisposals()).isEqualTo(disposedBefore)
+                assertThat(compose.mainClock.currentTime - directionStartTime)
+                    .isAtLeast(MOTION_DURATION_MS * 2)
             }
-            finishMotionFrames()
+            repeat(2) { compose.advancePopupFrame() }
+            compose.waitForIdle()
             compose.runOnIdle {
                 assertThat(panelDisposals()).isEqualTo(disposedBefore + 1)
                 val preferences = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("social_prefs", 0)
                 assertThat(preferences.getBoolean("qr_inverted", false)).isEqualTo(index == 0)
             }
+            // Let the 478ms flip lock release before the next tap (lock is 478 + a frame margin).
+            advanceMotionBy(EXIT_MIDPOINT_MS)
             compose.onNodeWithTag("qr_display_name", useUnmergedTree = true).assertTextEquals("自设昵称")
             compose.onNodeWithTag("qr_display_image", useUnmergedTree = true).assertIsDisplayed()
             assertNameUsesCallerLightTheme()

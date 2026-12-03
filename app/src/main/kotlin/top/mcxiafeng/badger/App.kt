@@ -93,6 +93,7 @@ import top.mcxiafeng.badger.ui.glass.GlassStyle
 import top.mcxiafeng.badger.ui.glass.LocalAppDarkTheme
 import top.mcxiafeng.badger.ui.glass.RetainedPopupHost
 import top.mcxiafeng.badger.ui.glass.LocalGlassBackdrop
+import top.mcxiafeng.badger.ui.glass.GlassIndicationPolicy
 import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.glassEntry
@@ -169,12 +170,14 @@ fun App() {
     val glassStyle = GlassStyle(enabled = true, dark = LocalAppDarkTheme.current,
         materialEnabled = materialEnabled, floatingNavigation = floatingEnabled)
     LaunchedEffect(glassStyle) { logGlassStyle(glassStyle) }
-    CompositionLocalProvider(LocalGlassStyle provides glassStyle) {
-        RetainedPopupHost {
-            AppRoutes(navController, pagerState, scope, appViewModel, accountSync, onboardingCompleted, {
-                onboardingCompleted = true
-                Log.d("AppTester", "引导完成，显示主页面")
-            }, devMode, { devMode = it })
+    GlassIndicationPolicy(enabled = materialEnabled) {
+        CompositionLocalProvider(LocalGlassStyle provides glassStyle) {
+            RetainedPopupHost {
+                AppRoutes(navController, pagerState, scope, appViewModel, accountSync, onboardingCompleted, {
+                    onboardingCompleted = true
+                    Log.d("AppTester", "引导完成，显示主页面")
+                }, devMode, { devMode = it })
+            }
         }
     }
 }

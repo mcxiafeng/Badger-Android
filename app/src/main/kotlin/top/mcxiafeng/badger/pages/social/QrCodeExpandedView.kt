@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import top.mcxiafeng.badger.ui.glass.GlassIndicationPolicy
 import top.mcxiafeng.badger.ui.glass.LocalAppDarkTheme
 import top.mcxiafeng.badger.ui.glass.LocalGlassBackdrop
 import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
@@ -75,9 +76,11 @@ private fun QrPopupHost(visible: Boolean, onDismiss: () -> Unit, content: @Compo
     RetainedPopup(show = visible) { motion ->
         PopupWindow(motion, onDismissRequest = onDismiss) {
             MiuixTheme(colors = colors) {
-                CompositionLocalProvider(LocalGlassStyle provides style, LocalGlassBackdrop provides backdrop) {
-                    PopupDim(motion, enabled = !style.enabled)
-                    content(motion)
+                GlassIndicationPolicy(style.materialEnabled) {
+                    CompositionLocalProvider(LocalGlassStyle provides style, LocalGlassBackdrop provides backdrop) {
+                        PopupDim(motion, enabled = !style.enabled)
+                        content(motion)
+                    }
                 }
             }
         }

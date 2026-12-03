@@ -1,7 +1,9 @@
 package top.mcxiafeng.badger.ui.components
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,13 +31,15 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
+import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
+import top.mcxiafeng.badger.ui.glass.glassPressFeedback
+import top.mcxiafeng.badger.ui.glass.rememberButtonTouchFeedback
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val PlatformPageWidth = 88.dp
 private val PlatformIconSpacing = 6.dp
-private val SelectedPlatformDotSize = 6.dp
 private val AddIconSize = 22.dp
 private const val PlatformIconSize = 40f
 private const val UnselectedIconAlpha = 0.3f
@@ -70,35 +75,51 @@ internal fun PlatformIconPager(
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().padding(top = BadgerSpacing.xs), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(SelectedPlatformDotSize).background(MiuixTheme.colorScheme.primary, CircleShape))
-        }
     }
 }
 
 @Composable
 private fun PlatformPagerItem(fieldKey: String?, isCentered: Boolean, onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
+    val material = LocalGlassStyle.current.materialEnabled
+    val feedback = rememberButtonTouchFeedback(material)
+    val iconInteractions = remember { MutableInteractionSource() }
     val label = if (fieldKey == null) "添加" else FIELD_DEF_MAP[fieldKey]?.displayName ?: fieldKey
+    val iconModifier = Modifier.size(PlatformIconSize.dp).clip(CircleShape)
+        // Glass-on: halo + scale inside the circle, no native mask.
+        // Flat: no custom animation, native mask clipped to the circle.
+        .glassPressFeedback(material, (PlatformIconSize / 2f).dp, feedback,
+            motionEnabled = material, haloEnabled = material)
+        .clickable(
+            interactionSource = iconInteractions,
+            indication = if (material) null else LocalIndication.current,
+            onClick = onClick,
+        )
     Column(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).semantics { selected = isCentered },
+        modifier = Modifier.fillMaxWidth().semantics { selected = isCentered },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(PlatformIconSpacing),
     ) {
         if (fieldKey == null) {
             Box(
-                modifier = Modifier.size(PlatformIconSize.dp).clip(CircleShape)
-                    .background(if (isCentered) colors.primary else colors.surfaceContainer),
+                modifier = iconModifier.background(if (isCentered) colors.primary else colors.surfaceContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Default.Add, contentDescription = "添加平台", modifier = Modifier.size(AddIconSize),
                     tint = if (isCentered) colors.onPrimary else colors.onSurfaceVariantSummary)
             }
         } else {
-            PlatformIcon(fieldKey, sizeDp = PlatformIconSize, shape = CircleShape,
-                color = if (isCentered) colors.primary else colors.onSurfaceVariantSummary.copy(alpha = UnselectedIconAlpha))
+            Box(iconModifier) {
+                PlatformIcon(fieldKey, sizeDp = PlatformIconSize, shape = CircleShape,
+                    color = if (isCentered) colors.primary else colors.onSurfaceVariantSummary.copy(alpha = UnselectedIconAlpha))
+            }
         }
         Text(label, style = MiuixTheme.textStyles.footnote2, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = if (isCentered) colors.primary else colors.onSurfaceVariantSummary)
+            color = if (isCentered) colors.primary else colors.onSurfaceVariantSummary,
+            modifier = Modifier.clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ))
     }
 }

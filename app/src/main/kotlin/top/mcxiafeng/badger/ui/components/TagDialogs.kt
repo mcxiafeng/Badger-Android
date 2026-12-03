@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.ui.components
+﻿package top.mcxiafeng.badger.ui.components
 
 import android.util.Log
 import androidx.compose.foundation.background
@@ -302,7 +302,7 @@ fun TagMergeTargetPickerDialog(
 private fun TagCandidateChip(tag: Tag, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(BadgerShapes.rounded(20.dp))
+            .clip(BadgerShapes.rounded(BadgerRadius.surface))
             .background(MiuixTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),

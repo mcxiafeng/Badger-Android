@@ -35,13 +35,15 @@ import top.yukonga.miuix.kmp.layout.DialogDefaults
 internal data class WindowDialogSpec(
     val title: String?, val titleColor: Color, val summary: String?, val summaryColor: Color,
     val background: Color, val outside: DpSize, val inside: DpSize,
-    val defaultInsets: Boolean, val dim: Boolean, val guard: Dp,
+    val defaultInsets: Boolean, val dim: Boolean, val guard: Dp, val cornerRadius: Dp,
 )
 
-/** 手机端对话框进场只轻微上浮再淡入，替代旧的整屏高度滑入。 */
-private val DialogEnterRise = BadgerSpacing.xl
-
-/** Preserve the existing phone-bottom/tablet-centre geometry while the visible panel moves. */
+/**
+ * Dialog enter/exit motion (2026-12-03 user spec): the whole dialog slides up from the bottom
+ * of the screen and slides back down on exit — no fade, no scale, no settle bounce, just the
+ * monotonic 239ms non-linear tween. The old light rise + fade read as a mere appearance; the
+ * full slide reads as a physical sheet rising from the bottom edge.
+ */
 @Composable
 internal fun WindowDialogPlacement(
     motion: PopupMotionState, spec: WindowDialogSpec, modifier: Modifier,
@@ -65,12 +67,10 @@ internal fun WindowDialogPlacement(
         Column(modifier.widthIn(max = (DialogDefaults.MaxWidth - spec.guard * 2).coerceAtLeast(Dp.Hairline))
             .heightIn(max = if (large) size.height * BadgerSize.DIALOG_LARGE_HEIGHT_FRACTION - spec.guard * 2 else Dp.Unspecified)
             .graphicsLayer {
+                // 滑入滑出：整面板从屏幕底部升起/落回，无渐隐无缩放；239ms 非线性在
+                // popupMotionSpec 的缓动里，这里只做位移映射。
                 val progress = motion.progress.value
-                alpha = progress.coerceIn(0f, 1f)
-                if (large) {
-                    scaleX = BadgerSize.DIALOG_ENTER_SCALE + (1f - BadgerSize.DIALOG_ENTER_SCALE) * progress
-                    scaleY = scaleX
-                } else translationY = (1f - progress) * DialogEnterRise.toPx()
+                translationY = (1f - progress) * size.height.toPx()
             }
             .pointerInput(Unit) { detectTapGestures { } },
             content = { content() })

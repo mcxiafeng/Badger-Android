@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.todo
+﻿package top.mcxiafeng.badger.pages.todo
 
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
 import top.mcxiafeng.badger.ui.glass.springOverscroll
@@ -38,6 +38,7 @@ import top.mcxiafeng.badger.data.todo.LocalTodo
 import top.mcxiafeng.badger.ui.components.SkeletonBox
 import top.mcxiafeng.badger.ui.components.rememberSkeletonDelayVisible
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
+import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.glass.GlassBackButton
 import top.mcxiafeng.badger.ui.glass.GlassButtonScope
@@ -177,19 +178,19 @@ private fun TodoEditorSkeleton(modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(BadgerSpacing.lg)) {
         SkeletonBox(
             Modifier.fillMaxWidth().height(EDITOR_SKELETON_FIELD_HEIGHT)
-                .clip(RoundedCornerShape(BadgerRadius.inner))
+                .clip(BadgerShapes.rounded(BadgerRadius.surface))
         )
         SkeletonBox(
             Modifier.fillMaxWidth().height(EDITOR_SKELETON_FIELD_HEIGHT)
-                .clip(RoundedCornerShape(BadgerRadius.inner))
+                .clip(BadgerShapes.rounded(BadgerRadius.surface))
         )
         SkeletonBox(
             Modifier.fillMaxWidth().height(EDITOR_SKELETON_NOTE_HEIGHT)
-                .clip(RoundedCornerShape(BadgerRadius.inner))
+                .clip(BadgerShapes.rounded(BadgerRadius.surface))
         )
         SkeletonBox(
             Modifier.fillMaxWidth().height(EDITOR_SKELETON_FIELD_HEIGHT)
-                .clip(RoundedCornerShape(BadgerRadius.inner))
+                .clip(BadgerShapes.rounded(BadgerRadius.surface))
         )
     }
 }

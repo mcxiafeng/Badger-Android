@@ -46,9 +46,10 @@ class MenuSurfaceGeometryTest {
     }
 
     @Test
-    fun former139PixelRadiusIs123PixelsAtTheOriginalReferenceDensity() {
+    fun dialogRadiusIs60DpAndTheDockedScreenEdgeStaysSquare() {
+        // 2026-12-03: the dialog radius moved from ≈46.86dp (123px @2.625) to 60dp (157.5px @2.625).
         val radius = with(Density(2.625f)) { BadgerRadius.menu.toPx() }
-        assertThat(radius).isWithin(0.001f).of(123f)
+        assertThat(radius).isWithin(0.001f).of(157.5f)
         val bottom = qrPanelBounds(1080f, 1400f, inverted = false, radiusPx = radius)
         assertThat(bottom.topLeftCornerRadius).isEqualTo(CornerRadius(radius))
         assertThat(bottom.topRightCornerRadius).isEqualTo(CornerRadius(radius))

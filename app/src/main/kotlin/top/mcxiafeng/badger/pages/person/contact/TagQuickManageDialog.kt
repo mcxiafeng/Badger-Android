@@ -1,6 +1,7 @@
-package top.mcxiafeng.badger.pages.person.contact
+﻿package top.mcxiafeng.badger.pages.person.contact
 
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
+import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import androidx.compose.foundation.layout.PaddingValues
 
 import android.util.Log
@@ -126,7 +127,7 @@ internal fun TagQuickManageDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(BadgerShapes.rounded(12.dp))
+                    .clip(BadgerShapes.rounded(BadgerRadius.surface))
                     .clickable {
                         onDismiss()
                         onOpenFullManager()

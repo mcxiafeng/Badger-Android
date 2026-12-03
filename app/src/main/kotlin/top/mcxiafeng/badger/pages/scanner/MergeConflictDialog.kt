@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.scanner
+﻿package top.mcxiafeng.badger.pages.scanner
 
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 
@@ -310,9 +310,9 @@ private fun ActionChip(
 
     Box(
         modifier = modifier
-            .glassPressFeedback(enabledGlass, 6.dp, feedback)
-            .clip(BadgerShapes.rounded(6.dp))
-            .buttonGlassOrBackground(6.dp, bgColor)
+            .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
+            .clip(BadgerShapes.rounded(BadgerRadius.surface))
+            .buttonGlassOrBackground(BadgerRadius.surface, bgColor)
             .clickable(onClick = onClick,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = if (enabledGlass) null else LocalIndication.current)

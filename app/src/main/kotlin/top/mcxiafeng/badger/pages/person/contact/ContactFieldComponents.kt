@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.person.contact
+﻿package top.mcxiafeng.badger.pages.person.contact
 
 import android.util.Log
 import androidx.compose.foundation.Image
@@ -181,9 +181,9 @@ fun ToolbarAction(
     val feedback = rememberButtonTouchFeedback(enabledGlass)
     Column(
         modifier = Modifier
-            .glassPressFeedback(enabledGlass, 12.dp, feedback)
-            .clip(BadgerShapes.rounded(12.dp))
-            .buttonGlass(12.dp)
+            .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
+            .clip(BadgerShapes.rounded(BadgerRadius.surface))
+            .buttonGlass(BadgerRadius.surface)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = if (enabledGlass) null else LocalIndication.current,

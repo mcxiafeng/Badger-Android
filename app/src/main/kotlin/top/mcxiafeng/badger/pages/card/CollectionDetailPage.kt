@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.card
+﻿package top.mcxiafeng.badger.pages.card
 
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 
@@ -453,14 +453,14 @@ fun CollectionDetailPage(
                                         modifier = Modifier
                                             .width(HERO_NAME_SKELETON_WIDTH)
                                             .height(HERO_NAME_SKELETON_HEIGHT)
-                                            .clip(RoundedCornerShape(BadgerRadius.chip))
+                                            .clip(BadgerShapes.rounded(BadgerRadius.surface))
                                     )
                                     Spacer(modifier = Modifier.height(BadgerSpacing.xs))
                                     SkeletonBox(
                                         modifier = Modifier
                                             .width(HERO_DESC_SKELETON_WIDTH)
                                             .height(HERO_DESC_SKELETON_HEIGHT)
-                                            .clip(RoundedCornerShape(BadgerRadius.chip))
+                                            .clip(BadgerShapes.rounded(BadgerRadius.surface))
                                     )
                                 }
                             } else {

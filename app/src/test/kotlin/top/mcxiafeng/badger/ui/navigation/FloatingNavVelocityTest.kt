@@ -22,6 +22,7 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import androidx.compose.ui.graphics.Color
 import top.mcxiafeng.badger.ui.navBarTint
+import top.mcxiafeng.badger.ui.NAV_BAR_FILL_ALPHA
 import top.mcxiafeng.badger.ui.glass.GlassStyle
 import top.mcxiafeng.badger.ui.glass.GlassGlowOutset
 import kotlin.math.ceil
@@ -35,12 +36,13 @@ class FloatingNavVelocityTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun stationaryPressOnlyShrinksAndTravelNeverDeformsTheCapsule() {
+    fun stationaryPressEnlargesAndTravelDeformsWithVelocity() {
         val indicator = mountIndicator()
         compose.runOnIdle { indicator.press(0, 0, 0f) }
         compose.mainClock.advanceTimeBy(VELOCITY_SETTLE_MS)
         compose.runOnIdle {
             assertThat(indicator.velocity).isEqualTo(0f)
+            // 静止按压：纯放大无形变，宽高等比。
             assertThat(indicator.renderedScale)
                 .isEqualTo(Offset(BadgerNavIndicator.PRESSED_SCALE, BadgerNavIndicator.PRESSED_SCALE))
             indicator.releasePress(0)
@@ -48,14 +50,15 @@ class FloatingNavVelocityTest {
         }
         compose.mainClock.advanceTimeBy(80)
         compose.runOnIdle {
-            // 位移期间无速度形变：宽高等比且与真实缩放值一致
-            assertThat(indicator.renderedScale).isEqualTo(indicator.scale.value)
-            assertThat(indicator.renderedScale.x).isEqualTo(indicator.renderedScale.y)
+            // 位移带速度：速度形变生效，宽大于等比值、高小于等比值。
+            assertThat(indicator.renderedScale.x).isGreaterThan(indicator.scale.value.x)
+            assertThat(indicator.renderedScale.y).isLessThan(indicator.scale.value.y)
         }
         compose.mainClock.advanceTimeBy(VELOCITY_SETTLE_MS)
         compose.runOnIdle {
             assertThat(indicator.position).isEqualTo(3f)
             assertThat(indicator.velocity).isEqualTo(0f)
+            // 到位静止后形变随速度归零，回到等比放大。
             assertThat(indicator.renderedScale)
                 .isEqualTo(Offset(BadgerNavIndicator.PRESSED_SCALE, BadgerNavIndicator.PRESSED_SCALE))
             assertThat(indicator.opticalProgress.value).isEqualTo(1f)
@@ -67,7 +70,7 @@ class FloatingNavVelocityTest {
     }
 
     @Test
-    fun accessibilityTapTravelsWithoutDeformingAndEndsWithinTheOriginalDuration() {
+    fun accessibilityTapTravelsWithVelocityDeformationAndEndsWithinTheOriginalDuration() {
         val indicator = mountIndicator()
         var sequence = 0
         compose.runOnIdle { sequence = indicator.beginTap(3) }
@@ -75,11 +78,36 @@ class FloatingNavVelocityTest {
         compose.runOnIdle {
             assertThat(indicator.position).isGreaterThan(0f)
             assertThat(indicator.position).isLessThan(3f)
-            // 无速度形变：tap 位移期间选中框保持原始方形比例
-            assertThat(indicator.renderedScale).isEqualTo(Offset(1f, 1f))
+            // tap 位移带速度：形变生效（宽拉伸、高压缩），静止后归零。
+            assertThat(indicator.renderedScale.x).isGreaterThan(1f)
+            assertThat(indicator.renderedScale.y).isLessThan(1f)
         }
         compose.mainClock.advanceTimeBy(VELOCITY_SETTLE_MS)
         compose.runOnIdle { indicator.finishTap(sequence, 3) }
+        assertRest(indicator, 3f)
+    }
+
+    @Test
+    fun lensContentShrinkFollowsTheEnlargedCapsuleAndIgnoresPlainTravel() {
+        val indicator = mountIndicator()
+        compose.runOnIdle { indicator.press(0, 0, 0f) }
+        compose.mainClock.advanceTimeBy(VELOCITY_SETTLE_MS)
+        compose.runOnIdle {
+            assertThat(indicator.contentShrink)
+                .isWithin(0.001f).of(BadgerNavIndicator.PRESSED_SAMPLE_SHRINK)
+            indicator.releasePress(0)
+        }
+        compose.mainClock.advanceTimeBy(VELOCITY_SETTLE_MS)
+        compose.runOnIdle { assertThat(indicator.contentShrink).isEqualTo(0f) }
+        var sequence = 0
+        compose.runOnIdle { sequence = indicator.beginTap(3) }
+        compose.mainClock.advanceTimeBy(80)
+        compose.runOnIdle {
+            // 纯位移仍保持 100% 缩放，不应触发镜头缩小采样。
+            assertThat(indicator.contentShrink).isEqualTo(0f)
+            indicator.finishTap(sequence, 3)
+        }
+        compose.mainClock.advanceTimeBy(VELOCITY_SETTLE_MS)
         assertRest(indicator, 3f)
     }
 
@@ -127,12 +155,15 @@ class FloatingNavVelocityTest {
     }
 
     @Test
-    fun onlyTheLightBarBackgroundUsesNinePercentBlack() {
+    fun bothThemesDrawTheBarAtFifteenPercentOfTheirOwnNeutralTint() {
+        // Color stores alpha in 8 bits, so 15% round-trips through /255.
+        val expectedAlpha = (NAV_BAR_FILL_ALPHA * 255f).roundToInt() / 255f
         val light = navBarTint(GlassStyle(enabled = true, dark = false))
-        assertThat(light.alpha).isWithin(0.001f).of(0.09f)
+        assertThat(light.alpha).isEqualTo(expectedAlpha)
         assertThat(light.copy(alpha = 1f)).isEqualTo(Color.Black)
-        val dark = GlassStyle(enabled = true, dark = true)
-        assertThat(navBarTint(dark)).isEqualTo(dark.chromeTint)
+        val dark = navBarTint(GlassStyle(enabled = true, dark = true))
+        assertThat(dark.alpha).isEqualTo(expectedAlpha)
+        assertThat(dark.copy(alpha = 1f)).isEqualTo(Color.White)
     }
 
     private fun mountIndicator(): FloatingTabIndicator {

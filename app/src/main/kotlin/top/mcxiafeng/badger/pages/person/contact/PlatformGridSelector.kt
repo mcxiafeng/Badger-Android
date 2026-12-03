@@ -1,4 +1,4 @@
-package top.mcxiafeng.badger.pages.person.contact
+﻿package top.mcxiafeng.badger.pages.person.contact
 
 import android.util.Log
 import androidx.compose.foundation.clickable
@@ -19,6 +19,7 @@ import top.mcxiafeng.badger.ui.components.PlatformIcon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
+import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.glass.buttonGlass
 import top.mcxiafeng.badger.ui.glass.glassPressFeedback
 import top.mcxiafeng.badger.ui.glass.rememberButtonTouchFeedback
@@ -60,8 +61,8 @@ fun PlatformGridSelector(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .glassPressFeedback(enabledGlass, 12.dp, feedback)
-                    .buttonGlass(12.dp)
+                    .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
+                    .buttonGlass(BadgerRadius.surface)
                     .clickable(enabled = !isExisting,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = if (enabledGlass) null else LocalIndication.current) {
@@ -91,8 +92,8 @@ fun PlatformGridSelector(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .glassPressFeedback(enabledGlass, 12.dp, feedback)
-                .buttonGlass(12.dp)
+                .glassPressFeedback(enabledGlass, BadgerRadius.surface, feedback)
+                .buttonGlass(BadgerRadius.surface)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = if (enabledGlass) null else LocalIndication.current,
