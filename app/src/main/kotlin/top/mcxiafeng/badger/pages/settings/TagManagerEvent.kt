@@ -3,12 +3,14 @@ package top.mcxiafeng.badger.pages.settings
 /**
  * 标签管理页事件流。
  *
- * Composable 收集 [top.mcxiafeng.badger.pages.settings.TagManagerSettingsViewModel.events] 后
- * 把 Event 转发给 VM.onEvent。这里把用户意图扁平化为数据类，便于测试和复用。
+ * Composable 把用户意图传给 ViewModel.onEvent，结果通过 uiState 和 messages 返回。
  */
 sealed interface TagManagerEvent {
     /** 切换筛选模式（全部 / 手动 / AI） */
     data class ChangeFilter(val mode: TagFilterMode) : TagManagerEvent
+
+    /** 搜索文字改变时清空旧选择。 */
+    data class ChangeQuery(val query: String) : TagManagerEvent
 
     /** 切换排序模式 */
     data class ChangeSort(val mode: TagSortMode) : TagManagerEvent
@@ -44,6 +46,6 @@ sealed interface TagManagerEvent {
     data class BatchSetColor(val tagIds: List<Long>, val colorArgb: Long) : TagManagerEvent
     data class BatchDelete(val tagIds: List<Long>) : TagManagerEvent
 
-    /** 退出页面前清空状态用 */
+    /** 取消旧观察并重新订阅，供加载失败后重试。 */
     data object Refresh : TagManagerEvent
 }

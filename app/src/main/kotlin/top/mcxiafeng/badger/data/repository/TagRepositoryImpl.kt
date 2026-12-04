@@ -48,6 +48,37 @@ class TagRepositoryImpl @Inject constructor(
         tagDao.getTagById(id)
     }
 
+    override suspend fun getTagByNameIgnoreCase(name: String): Tag? = withContext(Dispatchers.IO) {
+        tagDao.getTagByNameIgnoreCase(name.trim())
+    }
+
+    override suspend fun saveTag(
+        tagId: Long?, name: String, color: Long, showDot: Boolean,
+    ): Long = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            val trimmed = name.trim()
+            require(trimmed.isNotEmpty()) { "标签名不能为空" }
+            checkDuplicateName(trimmed, tagId)
+            val initial = PinyinUtils.getContactPinyinInitial(trimmed)
+            val savedId = if (tagId == null) {
+                tagDao.insertTag(Tag(name = trimmed, color = color, pinyinInitial = initial, showDot = showDot))
+            } else {
+                check(tagDao.updateTagEditorFields(tagId, trimmed, initial, color, showDot) == 1) {
+                    "标签已不存在，请刷新后重试"
+                }
+                contactTagDao.getContactIdsByTag(tagId).forEach { contactDao.bumpContact(it) }
+                tagId
+            }
+            Log.d(TAG, "saveTag: id=$savedId created=${tagId == null}")
+            savedId
+        }
+    }
+
+    private suspend fun checkDuplicateName(name: String, tagId: Long?) {
+        val existing = tagDao.getTagByNameIgnoreCase(name)
+        require(existing == null || existing.id == tagId) { "已存在同名标签" }
+    }
+
     override suspend fun upsertTag(
         name: String,
         color: Long,
@@ -56,7 +87,7 @@ class TagRepositoryImpl @Inject constructor(
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "tag name must not be blank" }
         tagDao.getTagByName(trimmed)?.let { existing ->
-            Log.d(TAG, "upsertTag: reuse existing tag id=${existing.id} name='$trimmed'")
+            Log.d(TAG, "upsertTag: reuse existing tag id=${existing.id}")
             return@withContext existing.id
         }
         val tag = Tag(
@@ -66,18 +97,20 @@ class TagRepositoryImpl @Inject constructor(
             source = source,
         )
         val newId = tagDao.insertTag(tag)
-        Log.d(TAG, "upsertTag: created new tag id=$newId name='$trimmed' source=$source")
+        Log.d(TAG, "upsertTag: created new tag id=$newId source=$source")
         newId
     }
 
-    override suspend fun renameTag(id: Long, newName: String) = withContext(Dispatchers.IO) {
-        val trimmed = newName.trim()
-        require(trimmed.isNotEmpty()) { "tag name must not be blank" }
-        tagDao.renameTag(
-            id = id,
-            newName = trimmed,
-            newPinyinInitial = PinyinUtils.getContactPinyinInitial(trimmed),
-        )
+    override suspend fun renameTag(id: Long, newName: String): Unit = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            val trimmed = newName.trim()
+            require(trimmed.isNotEmpty()) { "标签名不能为空" }
+            checkDuplicateName(trimmed, id)
+            check(tagDao.renameTag(id, trimmed, PinyinUtils.getContactPinyinInitial(trimmed)) == 1) {
+                "标签已不存在，请刷新后重试"
+            }
+            Log.d(TAG, "renameTag: id=$id")
+        }
     }
 
     override suspend fun recomputePinyinInitial(id: Long) = withContext(Dispatchers.IO) {
@@ -85,21 +118,25 @@ class TagRepositoryImpl @Inject constructor(
         tagDao.updatePinyinInitial(id, PinyinUtils.getContactPinyinInitial(current.name))
     }
 
-    override suspend fun deleteTag(id: Long) = withContext(Dispatchers.IO) {
-        tagDao.deleteTagById(id)
+    override suspend fun deleteTag(id: Long) {
+        forceDeleteTag(id)
     }
 
-    override suspend fun setTagDotVisible(id: Long, show: Boolean) = withContext(Dispatchers.IO) {
-        tagDao.setTagDotVisible(id, show)
+    override suspend fun setTagDotVisible(id: Long, show: Boolean): Unit = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            check(tagDao.setTagDotVisible(id, show) == 1) { "标签已不存在，请刷新后重试" }
+            contactTagDao.getContactIdsByTag(id).forEach { contactDao.bumpContact(it) }
+            Log.d(TAG, "setTagDotVisible: id=$id show=$show")
+        }
     }
 
-    override suspend fun setTagColor(id: Long, color: Long) = withContext(Dispatchers.IO) {
-        val current = tagDao.getTagById(id) ?: return@withContext
-        tagDao.updateTag(current.copy(color = color))
-        // [修复防御]: 颜色变更影响列表项右侧色点展示,需要让关联此 tag 的联系人触发 PagingSource/Flow 重发。
-        val affectedContactIds = contactTagDao.getContactIdsByTag(id)
-        affectedContactIds.forEach { contactDao.bumpContact(it) }
-        Log.d(TAG, "setTagColor: tagId=$id color=0x${color.toString(16)} affected=${affectedContactIds.size}")
+    override suspend fun setTagColor(id: Long, color: Long): Unit = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            check(tagDao.setTagColor(id, color) == 1) { "标签已不存在，请刷新后重试" }
+            val affectedContactIds = contactTagDao.getContactIdsByTag(id)
+            affectedContactIds.forEach { contactDao.bumpContact(it) }
+            Log.d(TAG, "setTagColor: tagId=$id affected=${affectedContactIds.size}")
+        }
     }
 
     override suspend fun searchTagsByName(query: String): List<Tag> = withContext(Dispatchers.IO) {
@@ -130,27 +167,25 @@ class TagRepositoryImpl @Inject constructor(
 
     override suspend fun reassignTagUsage(fromTagId: Long, toTagId: Long): Unit = withContext(Dispatchers.IO) {
         require(fromTagId != toTagId) { "fromTagId and toTagId must differ" }
-        val fromContactIds = contactTagDao.getContactIdsByTag(fromTagId)
-        if (fromContactIds.isNotEmpty()) {
-            // 复用 REPLACE:忽略 conflict(联系人已经关联 toTag 的 cross-ref)
-            contactTagDao.insertCrossRefs(
-                fromContactIds.map { ContactTagCrossRef(contactId = it, tagId = toTagId) }
-            )
-            // 单独 bump 每个受影响的联系人,触发 PagingSource/Flow 重发
-            fromContactIds.forEach { contactDao.bumpContact(it) }
+        db.withTransaction {
+            checkNotNull(tagDao.getTagById(fromTagId)) { "源标签已不存在" }
+            checkNotNull(tagDao.getTagById(toTagId)) { "目标标签已不存在" }
+            val refs = contactTagDao.getCrossRefsByTag(fromTagId)
+            contactTagDao.insertMissingCrossRefs(refs.map { it.copy(tagId = toTagId) })
+            check(tagDao.deleteTagById(fromTagId) == 1) { "源标签已不存在" }
+            refs.map { it.contactId }.distinct().forEach { contactDao.bumpContact(it) }
+            Log.d(TAG, "reassignTagUsage: from=$fromTagId to=$toTagId affectedContacts=${refs.size}")
         }
-        // 删 fromTag(关联行由 CASCADE 自动清理)
-        tagDao.deleteTagById(fromTagId)
-        Log.d(TAG, "reassignTagUsage: from=$fromTagId to=$toTagId affectedContacts=${fromContactIds.size}")
     }
 
     override suspend fun forceDeleteTag(tagId: Long): List<Long> = withContext(Dispatchers.IO) {
-        val affectedContactIds = contactTagDao.getContactIdsByTag(tagId)
-        tagDao.deleteTagById(tagId)
-        // 单独 bump 每个受影响的联系人(虽然 cross_ref 被 CASCADE,但联系人自身也需要刷新)
-        affectedContactIds.forEach { contactDao.bumpContact(it) }
-        Log.d(TAG, "forceDeleteTag: tagId=$tagId affectedContacts=${affectedContactIds.size}")
-        affectedContactIds
+        db.withTransaction {
+            val affectedContactIds = contactTagDao.getContactIdsByTag(tagId).distinct()
+            check(tagDao.deleteTagById(tagId) == 1) { "标签已不存在，请刷新后重试" }
+            affectedContactIds.forEach { contactDao.bumpContact(it) }
+            Log.d(TAG, "forceDeleteTag: tagId=$tagId affectedContacts=${affectedContactIds.size}")
+            affectedContactIds
+        }
     }
 
     // ========== 联系人 ↔ 标签 关联 ==========
@@ -290,7 +325,7 @@ class TagRepositoryImpl @Inject constructor(
         require(trimmed.isNotEmpty()) { "tag name must not be blank" }
         val existing = tagDao.getTagByName(trimmed)
         return if (existing != null) {
-            Log.d(TAG, "upsertTagInternal: reuse existing tag id=${existing.id} name='$trimmed'")
+            Log.d(TAG, "upsertTagInternal: reuse existing tag id=${existing.id}")
             existing.id
         } else {
             val tag = Tag(
@@ -300,7 +335,7 @@ class TagRepositoryImpl @Inject constructor(
                 source = source,
             )
             tagDao.insertTag(tag).also { newId ->
-                Log.d(TAG, "upsertTagInternal: created id=$newId name='$trimmed' source=$source")
+                Log.d(TAG, "upsertTagInternal: created id=$newId source=$source")
             }
         }
     }
@@ -328,7 +363,7 @@ class TagRepositoryImpl @Inject constructor(
                     // color 如果不同,更新（用户期待"无损还原"）。
                     if (existing.color != te.color) {
                         try {
-                            tagDao.updateTag(existing.copy(color = te.color))
+                            tagDao.setTagColor(existing.id, te.color)
                             Log.d(TAG, "applyImportedTags: kept existing id=${existing.id}, color synced")
                         } catch (e: Exception) {
                             Log.w(TAG, "applyImportedTags: color update failed for id=${existing.id}", e)
@@ -360,6 +395,6 @@ class TagRepositoryImpl @Inject constructor(
     }
 
     private companion object {
-        const val TAG = "TagRepository"
+        const val TAG = "TagRepositoryImplTester"
     }
 }
