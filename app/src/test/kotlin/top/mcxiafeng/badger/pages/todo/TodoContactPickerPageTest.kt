@@ -70,7 +70,7 @@ class TodoContactPickerPageTest {
         mount(selected = emptyList(), rows = false)
         awaitText("还没有联系人")
         compose.onNodeWithText("还没有联系人").assertIsDisplayed()
-        // The search field is a list item, so it must survive the empty branch on its own.
+        // 搜索框固定在顶栏槽内，与空态分支无关，必须始终可见。
         compose.onNodeWithText("搜索姓名、账号或标签").assertIsDisplayed()
         compose.onAllNodesWithText("陈晨").assertCountEquals(0)
         compose.onNodeWithContentDescription("确定").assertIsDisplayed()

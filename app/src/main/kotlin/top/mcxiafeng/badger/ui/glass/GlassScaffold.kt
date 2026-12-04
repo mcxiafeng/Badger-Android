@@ -86,10 +86,14 @@ internal fun Scaffold(
     val density = LocalDensity.current
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     val topEffectRegion = remember { mutableStateOf<TopEffectRegion?>(null) }
+    // Pinned chrome in the top-bar slot may publish its own bottom edge as the shared effect bottom.
+    val topEffectBottomAnchor = remember { mutableStateOf<Float?>(null) }
     MiuixScaffold(
         modifier = modifier,
         topBar = { GlassChrome(backdrop, transparentTopBar = progressiveTopBlur) {
-            Box(Modifier.onSizeChanged { topBarHeightPx = it.height }) { topBar() }
+            CompositionLocalProvider(LocalTopEffectBottomAnchor provides topEffectBottomAnchor) {
+                Box(Modifier.onSizeChanged { topBarHeightPx = it.height }) { topBar() }
+            }
         } },
         bottomBar = bottomBar,
         floatingActionButton = { GlassChrome(backdrop, content = floatingActionButton) },
@@ -107,6 +111,7 @@ internal fun Scaffold(
             LocalGlassUnderlay provides containerColor,
             // A nested page owns its own region; it must never inherit the host's fade.
             LocalTopEffectRegion provides if (progressiveTopBlur && topBarHeightPx > 0) topEffectRegion else null,
+            LocalTopEffectBottomAnchor provides topEffectBottomAnchor,
             // The spring below owns edge feedback; the platform stretch/glow would double it.
             LocalOverscrollFactory provides null,
         ) {
@@ -116,11 +121,13 @@ internal fun Scaffold(
                     GlassBackdropContent(backdrop) { content(padding) }
                 }
                 if (progressiveTopBlur && topBarHeightPx > 0) {
+                    val effectBottomPx = topEffectBottomAnchor.value
+                        ?: with(density) { BadgerSize.topEffectBottom.toPx() }
                     CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
                         Box(Modifier.fillMaxWidth()
-                            .height(BadgerSize.topEffectBottom)
+                            .height(with(density) { effectBottomPx.toDp() })
                             .onGloballyPositioned {
-                                topEffectRegion.value = TopEffectRegion(with(density) { BadgerSize.topEffectBottom.toPx() })
+                                topEffectRegion.value = TopEffectRegion(effectBottomPx)
                             }
                             .progressiveTopBlur(topEffectRegion))
                     }

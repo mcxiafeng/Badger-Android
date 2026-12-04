@@ -8,6 +8,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Shader
 import android.util.Log
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -26,6 +27,26 @@ internal data class TopEffectRegion(val bottomScreenY: Float) {
 }
 
 internal val LocalTopEffectRegion = staticCompositionLocalOf<State<TopEffectRegion?>?> { null }
+
+/**
+ * 页面固定 chrome 可把自身底缘（物理屏幕 y，px）发布为共享效果下缘。
+ * 未设置时沿用 [top.mcxiafeng.badger.ui.designsystem.BadgerSize.topEffectBottom]。
+ */
+internal val LocalTopEffectBottomAnchor = staticCompositionLocalOf<MutableState<Float?>?> { null }
+
+/** 挂在固定 chrome（通常放在 topBar 槽）上，让渐隐/渐进模糊的下缘与它的底部对齐。 */
+@Composable
+internal fun Modifier.topEffectBottomAnchor(): Modifier {
+    val anchor = LocalTopEffectBottomAnchor.current ?: return this
+    return onGloballyPositioned { coordinates ->
+        val origin = coordinates.glassOrigin()
+        val bottom = origin.y + coordinates.size.height
+        if (origin != Offset.Unspecified && bottom.isFinite() && anchor.value != bottom) {
+            anchor.value = bottom
+            Log.d("TopEffectAnchorTester", "Pinned chrome bottom=$bottom px; shared effect bottom follows")
+        }
+    }
+}
 
 /** Attached to a scroll viewport, before its translation/scroll modifiers; never to page chrome. */
 @Composable

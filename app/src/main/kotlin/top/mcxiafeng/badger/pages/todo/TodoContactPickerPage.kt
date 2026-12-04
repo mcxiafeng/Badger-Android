@@ -24,7 +24,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -53,9 +53,9 @@ import top.mcxiafeng.badger.ui.glass.GlassButtonScope
 import top.mcxiafeng.badger.ui.glass.SaveIconButton
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.TopAppBar
-import top.mcxiafeng.badger.ui.glass.mergePagePadding
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
 import top.mcxiafeng.badger.ui.glass.springOverscroll
+import top.mcxiafeng.badger.ui.glass.topEffectBottomAnchor
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -75,24 +75,38 @@ fun TodoContactPickerPage(
     ) { mutableStateOf(selected.distinct().filter { it > 0 }) }
     var query by rememberSaveable { mutableStateOf("") }
     val session by viewModel.pagingSession.collectAsStateWithLifecycle()
+    val trimmed = query.trim()
+    val searching = trimmed.isNotEmpty() && trimmed == session.query
+    val gutter = if (searching) BadgerSpacing.xs else BadgerSize.indexRailWidth
     LaunchedEffect(viewModel, query) { viewModel.updateSearchQuery(query) }
     Scaffold(progressiveTopBlur = true, modifier = Modifier.imePadding(), topBar = {
         // Same glass scope as the editor's top bar, so cancel and confirm read as one pair.
         GlassButtonScope {
-            TopAppBar(title = "选择联系人", navigationIcon = {
-                TodoCancelButton(onCancel = {
-                    Log.d(TAG, "Cancelled contact picking; kept=${picked.size}")
-                    onCancel()
-                }, enabled = true)
-            }, actions = {
-                SaveIconButton(ready = true, enabled = true, onClick = {
-                    Log.d(TAG, "Confirmed contact picks; count=${picked.size}")
-                    onConfirm(picked)
-                }, contentDescription = "确定")
-            })
+            Column {
+                TopAppBar(title = "选择联系人", navigationIcon = {
+                    TodoCancelButton(onCancel = {
+                        Log.d(TAG, "Cancelled contact picking; kept=${picked.size}")
+                        onCancel()
+                    }, enabled = true)
+                }, actions = {
+                    SaveIconButton(ready = true, enabled = true, onClick = {
+                        Log.d(TAG, "Confirmed contact picks; count=${picked.size}")
+                        onConfirm(picked)
+                    }, contentDescription = "确定")
+                })
+                // 搜索框与顶栏同为固定 chrome：列表在它背后滚动并渐隐，
+                // 共享效果下缘（渐隐 + 渐进模糊）通过锚点对齐到搜索框底部。
+                Box(Modifier.fillMaxWidth()
+                    .padding(start = BadgerSpacing.xl, end = BadgerSpacing.xl + gutter, top = BadgerSpacing.sm)
+                    .topEffectBottomAnchor()) {
+                    TextField(cornerRadius = BadgerRadius.surface, value = query, onValueChange = { query = it },
+                        label = "搜索姓名、账号或标签", singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                }
+            }
         }
     }) { padding ->
-        TodoPickerContent(viewModel, session, query, { query = it }, picked.toSet(), padding) { id ->
+        TodoPickerContent(viewModel, session, picked.toSet(), padding, searching, gutter) { id ->
             picked = if (id in picked) picked - id else picked + id
             Log.d(TAG, "Toggled picked contact; count=${picked.size}")
         }
@@ -101,21 +115,18 @@ fun TodoContactPickerPage(
 
 @Composable
 private fun TodoPickerContent(
-    viewModel: PersonViewModel, session: PersonPagingSession, query: String, onQuery: (String) -> Unit,
-    picked: Set<Long>, padding: PaddingValues, onToggle: (Long) -> Unit,
+    viewModel: PersonViewModel, session: PersonPagingSession, picked: Set<Long>, padding: PaddingValues,
+    searching: Boolean, gutter: Dp, onToggle: (Long) -> Unit,
 ) {
     val rows = session.rows.collectAsLazyPagingItems()
-    val trimmed = query.trim()
-    val searching = trimmed.isNotEmpty() && trimmed == session.query
     val listState = rememberLazyListState()
     val letters = if (searching) emptyList() else viewModel.letterCounts.collectAsStateWithLifecycle(emptyList()).value
-    val sections = if (searching) session.sections.collectAsStateWithLifecycle(emptyList()).value else emptyList()
+    val sections = if (searching) emptyList() else session.sections.collectAsStateWithLifecycle(emptyList()).value
     val tags by viewModel.contactTagsMap.collectAsStateWithLifecycle()
     // The contacts tab's selection look (checked circle, no share menu) without its ViewModel state.
     val selection = remember(picked) { PersonSelectionState(enabled = true, ids = picked) }
     val letterStarts = remember(letters) { letterStarts(letters) }
     val sectionStarts = remember(sections) { sectionStarts(sections) }
-    val gutter = if (searching) BadgerSpacing.xs else BadgerSize.indexRailWidth
     val empty = rows.itemCount == 0
     // Tag dots and the row's checked mark both read the same bounded loaded-id window.
     LaunchedEffect(rows, viewModel) {
@@ -123,25 +134,22 @@ private fun TodoPickerContent(
             .distinctUntilChanged().collect(viewModel::updateLoadedContactIds)
     }
     LaunchedEffect(empty, searching) {
-        Log.d(TAG, "Picker list empty=$empty searching=$searching; search field scrolls with rows")
+        Log.d(TAG, "Picker list empty=$empty searching=$searching; search field pinned below the top bar")
     }
-    Box(Modifier.fillMaxSize().consumeWindowInsets(padding)
-        .padding(mergePagePadding(padding, PaddingValues(horizontal = BadgerSpacing.xl)))) {
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().scrollTopFade().springOverscroll(),
-            contentPadding = PaddingValues(bottom = if (empty) 0.dp else BadgerSpacing.xl)) {
-            item(key = "picker_search", contentType = "search") {
-                // The field is the list's first item, so it scrolls away together with the
-                // contacts. When there is nothing to show it also hosts the status copy in the
-                // remaining viewport height, keeping the empty list non-scrollable.
-                Column(if (empty) Modifier.fillParentMaxHeight() else Modifier) {
-                    TextField(cornerRadius = BadgerRadius.surface, value = query, onValueChange = onQuery,
-                        label = "搜索姓名、账号或标签", singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(top = BadgerSpacing.sm, end = gutter, bottom = BadgerSpacing.sm))
-                    if (empty) TodoPickerState(rows, searching, Modifier.weight(1f))
-                }
+    // 搜索框固定在 topBar 槽内；列表视口全屏，内容从搜索框下方开始、向上穿过渐隐与模糊区。
+    Box(Modifier.fillMaxSize().consumeWindowInsets(padding)) {
+        if (empty) {
+            // 空态不可滚动：状态体占住搜索框以下的剩余高度。
+            Box(Modifier.fillMaxSize()
+                .padding(start = BadgerSpacing.xl, end = BadgerSpacing.xl,
+                    top = padding.calculateTopPadding() + BadgerSpacing.sm)) {
+                TodoPickerState(rows, searching, Modifier.fillMaxSize())
             }
-            if (!empty) {
+        } else {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize().scrollTopFade().springOverscroll(),
+                contentPadding = PaddingValues(start = BadgerSpacing.xl, end = BadgerSpacing.xl,
+                    top = padding.calculateTopPadding() + BadgerSpacing.sm,
+                    bottom = padding.calculateBottomPadding() + BadgerSpacing.xl)) {
                 items(count = rows.itemCount, key = rows.itemKey { it.key }, contentType = { "contact" }) { index ->
                     val row = rows[index]
                     Column(Modifier.padding(end = gutter)) {
@@ -154,7 +162,7 @@ private fun TodoPickerContent(
                 }
             }
         }
-        if (!searching) ContactLetterIndex(letters, listState, fixedItemCount = SEARCH_HEADER_ITEMS, profileIndex = -1,
+        if (!searching) ContactLetterIndex(letters, listState, fixedItemCount = 0, profileIndex = -1,
             showProfile = false, modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight())
     }
 }
@@ -189,6 +197,3 @@ private fun sectionStarts(sections: List<PersonContactSection>): Map<Int, Person
 }
 
 private const val TAG = "TodoContactPickerPageTester"
-
-/** The search field is the single list item before the first contact row. */
-private const val SEARCH_HEADER_ITEMS = 1
