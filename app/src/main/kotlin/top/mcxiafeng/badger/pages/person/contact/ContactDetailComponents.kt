@@ -52,7 +52,6 @@ import top.mcxiafeng.badger.ui.components.SkeletonListPlaceholder
 import top.mcxiafeng.badger.ui.components.rememberSkeletonDelayVisible
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
-import top.mcxiafeng.badger.ui.glass.IconButton
 import top.yukonga.miuix.kmp.basic.HorizontalDivider as Divider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -543,8 +542,8 @@ internal fun ContactTagsCard(
     onAiTagsClick: () -> Unit,
     editMode: Boolean = false,
 ) {
-    // [修复防御]: SectionCard 不渲染 title,所以这里自绘 header 行(标题左 + ✨ IconButton 右),
-    // ✨ 用 IconButton 自带 48dp 触控区,避免与下面 FlowRow 的点击区重叠。
+    // [修复防御]: SectionCard 不渲染 title,所以这里自绘 header 行(标题左 + ✨ AI 图标右)。
+    // AI 按钮只保留图标（无按钮背景），用一个独立可点 Box 维持触控区。
     SectionCard(title = "") {
         Row(
             modifier = Modifier
@@ -567,9 +566,11 @@ internal fun ContactTagsCard(
                         color = MiuixTheme.colorScheme.primary,
                     )
                 }
-                IconButton(
-                    onClick = onAiTagsClick,
-                    modifier = Modifier.size(36.dp),
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clickable { onAiTagsClick() },
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Default.AutoAwesome,

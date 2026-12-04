@@ -297,7 +297,7 @@ class ContactDetailInteractionTest {
         composeRule.onNodeWithContentDescription("更换头像").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("编辑姓名").assertDoesNotExist()
         composeRule.onNodeWithText("添加社交平台").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("编辑名片").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("编辑信息").assertIsDisplayed()
         // 阅览态无编辑顶栏元素
         composeRule.onNodeWithText("编辑信息").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("取消编辑").assertDoesNotExist()
@@ -326,7 +326,7 @@ class ContactDetailInteractionTest {
         composeRule.waitForIdle()
         assertThat(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity).isNull()
         composeRule.onNodeWithText("编辑信息").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("编辑名片").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("编辑信息").assertIsDisplayed()
     }
 
     @Test
@@ -350,7 +350,7 @@ class ContactDetailInteractionTest {
         // 取消只退出编辑态，不离开详情页
         assertThat(backCalls).isEqualTo(0)
         composeRule.onAllNodesWithText(EDIT_MODE_HINT).assertCountEquals(0)
-        composeRule.onNodeWithContentDescription("编辑名片").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("编辑信息").assertIsDisplayed()
     }
 
     @Test
@@ -365,7 +365,7 @@ class ContactDetailInteractionTest {
     }
 
     private fun enterEditMode() {
-        composeRule.onNodeWithContentDescription("编辑名片").performClick()
+        composeRule.onNodeWithContentDescription("编辑信息").performClick()
         composeRule.waitForIdle()
     }
 

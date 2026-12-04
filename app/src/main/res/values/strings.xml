@@ -10,7 +10,7 @@
     <string name="msg_no_platforms_found">未识别到可导入的平台</string>
 
     <!-- SocialPage -->
-    <string name="btn_edit_card">编辑名片</string>
+    <string name="btn_edit_card">编辑信息</string>
     <string name="btn_add_platform">添加平台</string>
     <string name="btn_write_nfc">写入 NFC</string>
     <string name="title_nfc_write">NFC 写入</string>

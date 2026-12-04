@@ -223,7 +223,7 @@ fun CreateContactPage(
 
 @Composable
 private fun ContactDraftTopBar(state: ContactDraftUiState, isEditing: Boolean, onBack: () -> Unit, onSave: () -> Unit) {
-    TopAppBar(title = if (isEditing) "编辑名片" else "新建联系人", navigationIcon = {
+    TopAppBar(title = if (isEditing) "编辑信息" else "新建联系人", navigationIcon = {
         IconButton(onClick = onBack, enabled = !state.isSaving) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
         }

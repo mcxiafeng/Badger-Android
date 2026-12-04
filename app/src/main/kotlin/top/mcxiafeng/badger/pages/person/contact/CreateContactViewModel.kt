@@ -320,7 +320,7 @@ class CreateContactViewModel @Inject constructor(
 
     private fun invalidateAccount() {
         if (_uiState.value.accountChanged) return
-        _uiState.update { it.copy(accountChanged = true, error = "账号已切换，请返回后在当前账号重新编辑名片") }
+        _uiState.update { it.copy(accountChanged = true, error = "账号已切换，请返回后在当前账号重新编辑信息") }
         Log.d(TAG, "账号切换，已锁定旧账号草稿")
     }
 

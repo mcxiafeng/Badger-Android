@@ -407,7 +407,7 @@ private fun AppRoutes(
                 onNavigateToContactDetail = { contactId ->
                     if (currentRoute.contactId != null) {
                         // 编辑模式：详情页已在栈中，保存后直接返回它（onResume 会重新加载）。
-                        Log.d("AppTester", "编辑名片已保存，返回详情页")
+                        Log.d("AppTester", "编辑信息已保存，返回详情页")
                         navController.pop()
                     } else {
                         Log.d("AppTester", "草稿已保存，进入名片详情")

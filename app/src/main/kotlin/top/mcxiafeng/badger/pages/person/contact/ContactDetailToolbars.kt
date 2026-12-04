@@ -258,7 +258,7 @@ private fun ContactDetailReadTopBar(
                 }) {
                     Icon(
                         imageVector = Icons.Default.Edit,
-                        contentDescription = "编辑名片",
+                        contentDescription = "编辑信息",
                         tint = MiuixTheme.colorScheme.onSurface,
                     )
                 }
