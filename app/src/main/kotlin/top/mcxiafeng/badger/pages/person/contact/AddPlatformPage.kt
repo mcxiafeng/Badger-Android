@@ -45,7 +45,13 @@ import top.yukonga.miuix.kmp.basic.Text
 private const val ADD_PLATFORM_SKELETON_ROW_COUNT = 6
 
 @Composable
-fun AddPlatformPage(contactId: Long, onBack: () -> Unit, onSaved: () -> Unit = onBack) {
+fun AddPlatformPage(
+    contactId: Long?,
+    onBack: () -> Unit,
+    onSaved: () -> Unit = onBack,
+    /** 名片编辑器内使用：不落库，所选平台经该 token 交回草稿。 */
+    draftResultToken: String? = null,
+) {
     val viewModel: AddPlatformViewModel = hiltViewModel()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -56,7 +62,10 @@ fun AddPlatformPage(contactId: Long, onBack: () -> Unit, onSaved: () -> Unit = o
         }
     }
     BackHandler(onBack = requestBack)
-    LaunchedEffect(contactId) { viewModel.load(contactId) }
+    LaunchedEffect(contactId, draftResultToken) {
+        if (draftResultToken != null) viewModel.beginDraftMode()
+        else contactId?.let(viewModel::load)
+    }
     LaunchedEffect(state.isSaved) {
         if (state.isSaved) {
             Toast.makeText(context, "已存本机 ${state.additions.size} 个平台", Toast.LENGTH_SHORT).show()
@@ -67,8 +76,16 @@ fun AddPlatformPage(contactId: Long, onBack: () -> Unit, onSaved: () -> Unit = o
         viewModel::updateQuery, viewModel::selectPlatform, viewModel::removePending,
         viewModel::updateAccount, viewModel::updateAuxiliary, viewModel::updateDisplayName,
         viewModel::updateCustomName, onSubmit = {
-            if (state.step == AddPlatformStep.FORM) viewModel.addManualEntry()
-            else viewModel.save()
+            when {
+                state.step == AddPlatformStep.FORM -> viewModel.addManualEntry()
+                draftResultToken != null -> viewModel.completeDraft()?.let { additions ->
+                    ContactDraftPlatformResults.publish(draftResultToken, additions)
+                    Toast.makeText(context, "已添加 ${additions.size} 个平台，保存名片后写入",
+                        Toast.LENGTH_SHORT).show()
+                    onSaved()
+                }
+                else -> viewModel.save()
+            }
         })
     if (showDiscard) {
         WindowDialog(show = true, title = "放弃添加？", summary = "当前输入尚未保存",

@@ -296,6 +296,14 @@ private fun AppRoutes(
                 })
         }
 
+        // 名片编辑器内的平台选择页：所选平台交回草稿，保存名片时统一落库。
+        glassEntry<Route.AddPlatformDraft> { currentRoute ->
+            AddPlatformPage(contactId = null,
+                draftResultToken = currentRoute.token,
+                onBack = { navController.pop() },
+                onSaved = { navController.pop() })
+        }
+
         glassEntry<Route.ContactSearch> {
             ContactSearchRoute(
                 onBack = { if (navController.backStack.lastOrNull() == Route.ContactSearch) navController.pop() },
@@ -393,6 +401,9 @@ private fun AppRoutes(
                 contactId = currentRoute.contactId,
                 targetCollectionId = currentRoute.targetCollectionId,
                 onBack = { navController.pop() },
+                onNavigateToAddPlatform = { token ->
+                    navController.pushUnique(Route.AddPlatformDraft(token))
+                },
                 onNavigateToContactDetail = { contactId ->
                     if (currentRoute.contactId != null) {
                         // 编辑模式：详情页已在栈中，保存后直接返回它（onResume 会重新加载）。

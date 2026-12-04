@@ -13,6 +13,9 @@ sealed class Route : NavKey {
     @Serializable data class ContactDetail(val contactId: Long) : Route()
     @Serializable data class ContactAvatar(val contactId: Long) : Route()
     @Serializable data class AddPlatform(val contactId: Long) : Route()
+
+    /** 名片编辑器内的平台选择页：结果经 token 交回草稿，不直接落库。 */
+    @Serializable data class AddPlatformDraft(val token: String) : Route()
     @Serializable data object Collections : Route()
     @Serializable data class CollectionDetail(val collectionId: Long) : Route()
     @Serializable data class CreateContact(val contactId: Long? = null, val targetCollectionId: Long? = null) : Route()

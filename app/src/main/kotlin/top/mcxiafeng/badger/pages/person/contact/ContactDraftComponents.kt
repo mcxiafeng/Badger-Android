@@ -79,11 +79,12 @@ internal fun ContactDraftBody(
             name = state.draft.name, avatarBitmap = avatarBitmap,
             editable = state.editable, onAvatarClick = onAvatarClick,
         )
-        // 基础信息 2x2：与详情页同一组件、同一 fieldKey，草稿值直接映射为字段展示行
+        // 基础信息 2x2：与详情页同一组件、同一 fieldKey，草稿值直接映射为字段展示行。
+        // 名片编辑器本身就是编辑场景：格子显示右侧"点击编辑"，按压只保留遮罩、不缩放。
         BasicInfoCard(
             fields = draftBasicInfoFields(state.draft),
             enabled = state.editable,
-            editMode = false,
+            editMode = true,
             onCellClick = onBasicInfoCellClick,
         )
         SectionCard(title = "") {

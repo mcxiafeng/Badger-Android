@@ -56,6 +56,28 @@ internal class AddPlatformViewModel @Inject constructor(
         }
     }
 
+    /** 名片编辑器模式：不查库、不落库，平台选择结果交回草稿。 */
+    fun beginDraftMode() {
+        targetId = null
+        existingKeys = emptySet()
+        _uiState.update { it.copy(isLoading = false, error = null) }
+        Log.d(TAG, "进入草稿模式：平台选择结果交回名片编辑器")
+    }
+
+    /** 草稿模式提交：校验通过后返回待添加列表；校验失败时写入 error 并返回 null。 */
+    fun completeDraft(): Map<String, PlatformEntry>? {
+        if (_uiState.value.isSaving || _uiState.value.isLoading) return null
+        _uiState.update { it.copy(error = null) }
+        refreshCandidates()
+        val state = _uiState.value
+        if (state.error != null || state.candidates.any { it.message != null } || state.additions.isEmpty()) {
+            Log.d(TAG, "草稿平台提交被校验拦截")
+            return null
+        }
+        Log.d(TAG, "草稿平台已收集: count=${state.additions.size}")
+        return state.additions
+    }
+
     fun updateInput(input: String) {
         if (_uiState.value.isSaving) return
         _uiState.update { it.copy(input = input, error = null) }

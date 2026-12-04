@@ -259,7 +259,7 @@ internal fun SectionCard(
  * - Row 内每个 Cell 用 `Modifier.weight(1f)` 平分宽度,中间留 8dp 间距
  *
  * 每个 Cell 整体可点击 → 弹出对应编辑 Dialog(性别=滚轮,生日=日期,国家/地区=选择器)。
- * [editMode] 为 true 时每个 Cell 值下方追加"点击编辑"小字，仅详情页编辑状态打开。
+ * [editMode] 为 true 时标题行右侧追加"点击编辑"小字，仅详情页编辑状态打开。
  */
 @Composable
 internal fun BasicInfoCard(
@@ -324,7 +324,7 @@ private fun BasicInfoRow(
  *
  * 设计:左 icon + 上下两行文字(label + value),紧凑、纯净。
  * 取消 arrow(图标已经在左),让两格并排不拥挤。
- * [editMode] 为 true 时在值下方追加"点击编辑"提示，让可点语义可见。
+ * [editMode] 为 true 时仅保留按压遮罩（无缩放反馈动效），并在标题行右侧追加"点击编辑"提示。
  */
 @Composable
 private fun BasicInfoSmallCard(
@@ -336,7 +336,8 @@ private fun BasicInfoSmallCard(
     modifier: Modifier = Modifier,
 ) {
     Card(
-        modifier = modifier.itemPressFeedback(enabled, BadgerRadius.surface),
+        // 详情页编辑态：只保留按压遮罩，去掉缩放/位移反馈动效（motionEnabled=false）。
+        modifier = modifier.itemPressFeedback(enabled, BadgerRadius.surface, motionEnabled = !editMode),
         onClick = if (enabled) { {
             Log.d("ContactFieldComponentsTester", "Basic info edit requested; field=${cell.key}")
             onClick()
@@ -364,6 +365,15 @@ private fun BasicInfoSmallCard(
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
+                if (editMode && enabled) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = EDIT_MODE_HINT,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -374,14 +384,6 @@ private fun BasicInfoSmallCard(
                 else MiuixTheme.colorScheme.onBackground,
                 maxLines = 1,
             )
-            if (editMode && enabled) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = EDIT_MODE_HINT,
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.primary,
-                )
-            }
         }
     }
 }

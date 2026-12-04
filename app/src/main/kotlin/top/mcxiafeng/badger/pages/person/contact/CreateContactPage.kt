@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,6 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,6 +54,8 @@ fun CreateContactPage(
     targetCollectionId: Long? = null,
     onBack: () -> Unit = {},
     onNavigateToContactDetail: (Long) -> Unit = {},
+    /** 携带结果 token 打开平台选择页（与联系人详情页同一条页面流程，不弹窗）。 */
+    onNavigateToAddPlatform: (token: String) -> Unit = {},
     viewModel: CreateContactViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -64,9 +70,20 @@ fun CreateContactPage(
     var basicInfoEditCurrent by remember { mutableStateOf<String?>(null) }
     var showTagPicker by remember { mutableStateOf(false) }
     var showDiscard by rememberSaveable { mutableStateOf(false) }
-    // 平台位：null=关闭；"add"=新增；否则为该 fieldKey 的编辑
+    // 平台位：null=关闭；否则为该 fieldKey 的行内编辑
     var editingPlatformKey by remember { mutableStateOf<String?>(null) }
     var showPlatformDialog by remember { mutableStateOf(false) }
+    // 平台选择页结果通道：页面本身没有路由结果，用 token 取回所选平台并并入草稿。
+    val platformResultToken = rememberSaveable { UUID.randomUUID().toString() }
+    DisposableEffect(platformResultToken) {
+        onDispose { ContactDraftPlatformResults.discard(platformResultToken) }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        ContactDraftPlatformResults.consume(platformResultToken)?.let { additions ->
+            additions.forEach { (key, entry) -> viewModel.upsertPlatform(key, entry) }
+            Log.d("CreateContactPageTester", "平台选择结果并入草稿: count=${additions.size}")
+        }
+    }
 
     val pickAvatarLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -117,9 +134,8 @@ fun CreateContactPage(
                 basicInfoEditCurrent = currentValue
             },
             onAddPlatformClick = {
-                Log.d("CreateContactPageTester", "打开添加社交平台弹窗")
-                editingPlatformKey = null
-                showPlatformDialog = true
+                Log.d("CreateContactPageTester", "跳转平台选择页")
+                onNavigateToAddPlatform(platformResultToken)
             },
             onPlatformClick = { fieldKey, _ ->
                 Log.d("CreateContactPageTester", "编辑社交平台: $fieldKey")

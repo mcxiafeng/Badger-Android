@@ -21,9 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,13 +45,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.mcxiafeng.badger.ui.components.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
-import top.mcxiafeng.badger.ui.glass.buttonGlass
-import top.mcxiafeng.badger.ui.glass.glassPressFeedback
-import top.mcxiafeng.badger.ui.glass.rememberButtonTouchFeedback
-import top.mcxiafeng.badger.ui.glass.buttonPressContentAlpha
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 
 /**
  * 标签多选 Dialog
@@ -166,29 +157,14 @@ internal fun TagPickerDialog(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // 管理标签按钮(点击展开"管理全部 Tag" Dialog)
-        val enabledGlass = LocalGlassStyle.current.buttonsEnabled
-        val feedback = rememberButtonTouchFeedback(enabledGlass)
+        // 管理标签：纯文本入口（无按钮背景、无图标）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .glassPressFeedback(enabledGlass, 12.dp, feedback)
-                .buttonGlass(12.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = if (enabledGlass) null else LocalIndication.current,
-                ) { onManageTags() }
-                .buttonPressContentAlpha(feedback)
+                .clickable { onManageTags() }
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Default.Tune,
-                contentDescription = "管理标签",
-                tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "管理标签",
                 color = MiuixTheme.colorScheme.primary,
@@ -230,27 +206,14 @@ internal fun TagPickerDialog(
                 )
             }
         } else {
-            val createFeedback = rememberButtonTouchFeedback(enabledGlass)
+            // 新建标签：纯文本入口（无按钮背景、无图标）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .glassPressFeedback(enabledGlass, 12.dp, createFeedback)
-                    .buttonGlass(12.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = if (enabledGlass) null else LocalIndication.current,
-                    ) { showCreateField = true }
-                    .buttonPressContentAlpha(createFeedback)
+                    .clickable { showCreateField = true }
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "新建标签",
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "新建标签",
                     color = MiuixTheme.colorScheme.primary,
