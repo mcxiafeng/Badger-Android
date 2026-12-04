@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Prepare and publish immutable master releases using Python stdlib, git and gh.
+"""Prepare and publish master releases using Python stdlib, git and gh.
 
+Foxfire is a single rolling prerelease under the fixed "foxfire" tag that is
+updated in place every day; Trail and Hearth remain immutable per-version releases.
 Run from the repository root with complete history and freshly fetched origin/master.
 Workflows must serialize prepare/build/publish across all distribution channels.
 Persist preparation plans per workflow run: resume preserves their source snapshot
@@ -39,11 +41,13 @@ CHANNELS = {
     "trail": (2, "assembleTrail", "trail"),
     "hearth": (3, "assembleHearth", "hearth"),
 }
+FOXFIRE_TAG = "foxfire"
+FOXFIRE_TITLE = "Badger Foxfire"
 METADATA = ("channel", "sha", "tag", "version_name", "version_code", "date",
             "source_tag", "gradle_task", "variant")
 VERSION_RE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
-TAG_RE = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:foxfire|trail)\.[0-9]{8})?")
+TAG_RE = re.compile(r"foxfire|v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-trail\.[0-9]{8})?")
 
 
 class ReleaseError(RuntimeError):
@@ -264,8 +268,9 @@ class GitHub:
 def build_plan(channel, day, sha=None, base=None, floor=MIN_CODE, source_tag=None):
     task, variant = CHANNELS[channel][1:]
     name = None if base is None else base if channel == "hearth" else f"{base}-{channel}.{day:%Y%m%d}"
+    tag = None if name is None else FOXFIRE_TAG if channel == "foxfire" else f"v{name}"
     plan = dict(publish=sha is not None, channel=channel, sha=sha,
-                tag=f"v{name}" if name else None, version_name=name,
+                tag=tag, version_name=name,
                 version_code=distribution_code(day, channel, floor), date=day.isoformat(),
                 gradle_task=task, variant=variant)
     if source_tag is not None:
@@ -292,8 +297,7 @@ def validate_metadata(data, git, today=None):
     base, floor = git.properties(sha)
     source_tag = data.get("source_tag")
     if channel == "trail":
-        require(isinstance(source_tag, str) and TAG_RE.fullmatch(source_tag)
-                and "-foxfire." in source_tag, "Trail requires a foxfire source_tag")
+        require(source_tag == FOXFIRE_TAG, "Trail requires the rolling foxfire source_tag")
     else:
         require(source_tag is None, "Unexpected source_tag")
     expected = build_plan(channel, day, sha, base, floor, source_tag)
@@ -371,8 +375,16 @@ def validate_public_assets(manifest, release, plan):
             "Published file asset size does not match its manifest")
 
 
+def metadata_matches(manifest, plan):
+    """True when every plan metadata key equals the rolling manifest exactly."""
+    return isinstance(manifest, dict) and type(manifest.get("version_code")) is int \
+        and all(manifest.get(key) == plan.get(key) for key in METADATA)
+
+
 def verify_release(plan, release, git, gh):
     resolved = git.tag_sha(plan["tag"])
+    if plan["channel"] == "foxfire":
+        return verify_rolling_release(plan, release, resolved, gh)
     if resolved is not None:
         require(resolved == plan["sha"], f"Tag SHA conflict for {plan['tag']}")
     if release is None:
@@ -396,10 +408,40 @@ def verify_release(plan, release, git, gh):
     return True
 
 
+def verify_rolling_release(plan, release, resolved, gh):
+    """The rolling release only skips publication when it is fully current."""
+    if release is None:
+        require(resolved is None or resolved == plan["sha"], f"Tag SHA conflict for {plan['tag']}")
+        return False
+    if release.get("draft"):
+        # A hidden draft keeps stale assets and manifests from an interrupted
+        # update; the update flow replaces them and force-moves the tag.
+        require(resolved == plan["sha"] or release.get("target_commitish") == plan["sha"],
+                "Draft without matching tag must target the exact source SHA")
+        debug(f"Matching rolling draft can be retried: {plan['tag']}")
+        return False
+    manifest = gh.manifest(release)
+    require(manifest is not None, "Published rolling release has no manifest")
+    if not metadata_matches(manifest, plan):
+        debug(f"Rolling release differs from the plan and will be updated: {plan['tag']}")
+        return False
+    require(release.get("prerelease") is True, "Release prerelease flag conflict")
+    require(resolved == plan["sha"], f"Tag SHA conflict for {plan['tag']}")
+    try:
+        validate_public_assets(manifest, release, plan)
+    except ReleaseError as exc:
+        debug(f"Rolling release assets are not fully current: {plan['tag']}: {exc}")
+        return False
+    debug(f"Rolling release is already current: {plan['tag']}")
+    return True
+
+
 def tag_channel(tag):
     if not isinstance(tag, str) or not TAG_RE.fullmatch(tag):
         return None
-    return tag.split("-", 1)[1].split(".", 1)[0] if "-" in tag else "hearth"
+    if "-" not in tag:
+        return FOXFIRE_TAG if tag == FOXFIRE_TAG else "hearth"
+    return tag.split("-", 1)[1].split(".", 1)[0]
 
 
 def published_manifests(releases, gh, channel):
@@ -438,31 +480,32 @@ def monotonic(plan, releases, gh):
                 f"Semantic version rollback rejected: {plan['version_name']} follows {manifest.get('version_name')}")
 
 
-def trail_source(day, releases, git, gh, today=None):
-    first_day = day - timedelta(days=6)
-    candidates = []
-    for release in releases:
-        tag = release.get("tag_name", "")
-        if release.get("draft") or not release.get("prerelease") or tag_channel(tag) != "foxfire":
-            continue
-        stamp = tag.rsplit(".", 1)[1]
-        if not f"{first_day:%Y%m%d}" <= stamp <= f"{day:%Y%m%d}":
-            continue
-        manifest = gh.manifest(release)
-        require(manifest is not None, f"Published Foxfire {tag} has no manifest; cannot select a weekly source")
-        source_day = parse_date(manifest.get("date"))
-        require(f"{source_day:%Y%m%d}" == stamp, "Foxfire manifest date conflicts with its tag")
-        require(manifest.get("channel") == "foxfire", "Foxfire tag has a different manifest channel")
-        candidate = validate_metadata(manifest, git, today)
-        require(tag == candidate["tag"], "Source release tag does not match its manifest")
-        verify_release(candidate, release, git, gh)
-        candidates.append(candidate)
-    if not candidates:
+def published_foxfire(releases):
+    """The published rolling Foxfire release; hidden drafts and absent releases yield None."""
+    release = exact_release(releases, FOXFIRE_TAG)
+    if release is None or release.get("draft") or not release.get("prerelease"):
         return None
-    candidates.sort(key=lambda item: item["date"], reverse=True)
-    require(len(candidates) == 1 or candidates[0]["date"] != candidates[1]["date"],
-            "Multiple foxfire sources have the same latest date")
-    return candidates[0]
+    return release
+
+
+def trail_source(day, releases, git, gh, today=None):
+    """Select the rolling Foxfire release as the weekly Trail source by manifest date."""
+    release = published_foxfire(releases)
+    if release is None:
+        return None
+    manifest = gh.manifest(release)
+    require(manifest is not None,
+            "Published foxfire release has no manifest; cannot select a weekly source")
+    require(manifest.get("channel") == "foxfire", "Foxfire tag has a different manifest channel")
+    source_day = parse_date(manifest.get("date"))
+    if source_day > day:
+        raise ReleaseError(f"Rolling foxfire source {source_day} is newer than the trail day {day}")
+    if source_day < day - timedelta(days=6):
+        debug(f"Rolling foxfire source {source_day} is older than the trail week {day}")
+        return None
+    candidate = validate_metadata(manifest, git, today)
+    require(verify_release(candidate, release, git, gh), "Rolling foxfire source release is incomplete")
+    return candidate
 
 
 def verify_trail_lineage(plan, releases, git, gh, today=None):
@@ -477,7 +520,7 @@ def verify_trail_lineage(plan, releases, git, gh, today=None):
     day = parse_date(plan["date"])
     require(day - timedelta(days=6) <= parse_date(source["date"]) <= day,
             "Trail source date is outside the completed week")
-    verify_release(source, release, git, gh)
+    require(verify_release(source, release, git, gh), "Trail source release is incomplete")
 
 
 def prepare(channel, supplied_date, requested_version, git, gh, today=None):
@@ -588,6 +631,31 @@ def verify_uploaded_draft(plan, manifest, paths, git, gh):
     debug(f"Verified all six uploaded draft assets for {plan['tag']}")
 
 
+def release_title(plan):
+    return FOXFIRE_TITLE if plan["channel"] == "foxfire" else f"Badger {plan['version_name']}"
+
+
+def move_rolling_tag(plan, resolved, gh):
+    """Force-move the rolling tag ref to the planned SHA; create the ref when missing."""
+    if resolved is None:
+        gh.call("api", "-X", "POST", f"repos/{gh.repo}/git/refs",
+                "-f", "ref", f"refs/tags/{plan['tag']}", "-f", "sha", plan["sha"])
+        return
+    gh.call("api", "-X", "PATCH", f"repos/{gh.repo}/git/refs/tags/{plan['tag']}",
+            "-f", "sha", plan["sha"], "-f", "force", "true")
+
+
+def stage_rolling_update(plan, release, git, gh, common):
+    """Hide the rolling release, move its tag, retitle it and drop superseded assets."""
+    gh.release_call("edit", plan["tag"], "--draft=true")
+    move_rolling_tag(plan, git.tag_sha(plan["tag"]), gh)
+    gh.release_call("edit", plan["tag"], *common)
+    expected = expected_asset_names(plan)
+    for asset in release_assets(release):
+        if asset["name"] not in expected:
+            gh.release_call("delete-asset", plan["tag"], asset["name"])
+
+
 def upload_draft(plan, paths, records, mapping, notes, release, git, gh):
     with tempfile.TemporaryDirectory(prefix="badger-publish-") as directory:
         root = Path(directory)
@@ -598,12 +666,14 @@ def upload_draft(plan, paths, records, mapping, notes, release, git, gh):
         (root / CHECKSUMS).write_text(sums, encoding="utf-8")
         notes_path = root / "notes.md"
         notes_path.write_text(notes, encoding="utf-8")
-        common = ["--title", f"Badger {plan['version_name']}", "--notes-file", str(notes_path)]
+        uploads = [*paths, mapping, root / MANIFEST, root / CHECKSUMS]
+        common = ["--title", release_title(plan), "--notes-file", str(notes_path)]
         if release is None:
             gh.release_call("create", plan["tag"], "--draft", "--target", plan["sha"], *common)
+        elif plan["channel"] == "foxfire":
+            stage_rolling_update(plan, release, git, gh, common)
         else:
             gh.release_call("edit", plan["tag"], *common)
-        uploads = [*paths, mapping, root / MANIFEST, root / CHECKSUMS]
         gh.release_call("upload", plan["tag"], *[str(path.resolve()) for path in uploads], "--clobber")
         verify_uploaded_draft(plan, manifest, uploads, git, gh)
         gh.release_call("edit", plan["tag"], "--draft=false",

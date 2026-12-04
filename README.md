@@ -41,11 +41,13 @@ Den → Foxfire → Trail → Hearth 分别用于开发验证、每日 Edge、�
 | 渠道 | 来源与用途 | 获取方式 |
 | --- | --- | --- |
 | Den | PR 构建验证；master 推送或手动构建提供开发 APK | Actions artifact，按 ABI 分开，保留 3 天；PR 不上传产物 |
-| Foxfire | 每日 UTC+8 01:17 选前一完整日的最后一个 master first-parent 提交，无提交则跳过 | GitHub prerelease；分发 artifact 保留 30 天 |
-| Trail | 周一等待同次 Foxfire 结束，即使其失败仍选上一完整自然周内最后成功发布的 Foxfire（按来源日期），以同一 SHA 重建；取消运行则跳过 | GitHub prerelease；分发 artifact 保留 30 天 |
+| Foxfire | 每日 UTC+8 01:17 选前一完整日的最后一个 master first-parent 提交，无提交则跳过；发布到固定 Tag `foxfire` 的单一滚动 Release，每日整体替换附件 | GitHub 滚动 prerelease，全程仅一个条目；分发 artifact 保留 30 天 |
+| Trail | 周一等待同次 Foxfire 结束，读取滚动 Foxfire Release 当前清单（即目标周内最后一次成功日更）的同一 SHA 重建；整周没有 Foxfire 更新或取消运行则跳过 | GitHub prerelease，逐周不可变；分发 artifact 保留 30 天 |
 | Hearth | 手动授权，在准备时冻结当前 origin/master SHA；构建与重跑使用该 SHA，输入版本必须匹配其 VERSION_NAME | 正式 GitHub Release，唯一可标为 Latest 的渠道；artifact 保留 30 天 |
 
 上述 artifact 天数是工作流请求的保留上限，实际可能因仓库或组织策略缩短；原运行 Re-run 另受原始运行起 30 天的窗口限制。具体恢复方式见 [发布操作手册](./docs/RELEASING.md#9-失败重跑草稿修复与补发)。
+
+Releases 页面预期形态：Foxfire 全程只有一个固定 Tag `foxfire` 上的滚动条目（每日更新；APK 内版本名仍为 `1.0.0-foxfire.YYYYMMDD`，升级不受影响）；Trail 每周一条、Hearth 每版本一条，均不可变。滚动覆盖会丢失更早日期日更的 `mapping.txt` 与 `SHA256SUMS`，仅保留当日构建的映射。
 
 四包可共存。Den 使用新的 `.den` 包名、固定版本号 3 和首次自动生成的独立开发密钥，作为独立应用安装，不覆盖旧 Debug，也不自动迁移其数据。Hearth 沿用原正式包名和签名身份，签名配置名称为 `hearth`。Foxfire / Trail 使用 `.foxfire` / `.trail`，不会覆盖旧 `.alpha` / `.beta`，也不会静默迁移旧包数据。覆盖升级须满足相同包名、相同签名及版本检查，单凭更大版本号不能覆盖旧 `.beta`；Trail 不改回旧包名。渠道变更不要求卸载旧应用或删除其数据，历史已分发 Beta 的数据库兼容责任继续保留。
 

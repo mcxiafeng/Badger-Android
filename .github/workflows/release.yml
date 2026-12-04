@@ -12,7 +12,7 @@ on:
         required: true
         options: [foxfire, trail, hearth]
       date:
-        description: '留空自动选期；补发时 Foxfire 填已结束日期、Trail 填已结束周日（YYYY-MM-DD），Hearth 正常留空'
+        description: '留空自动选期；Trail 补发填已结束周日（YYYY-MM-DD）；Foxfire 滚动条目已存在时旧日期回填会被拒绝，仅在无滚动条目时可指定起点日期；Hearth 正常留空'
         type: string
         required: false
       version:

@@ -1,6 +1,6 @@
 # Badger 发布操作手册
 
-本手册供维护者配置签名、下载构建、发布和处理失败。正常发布统一使用 GitHub Actions；技术契约见 [VERSIONING.md](VERSIONING.md)。编写时未检查实际远端 secrets、审批、保留期或不可变发布配置，需维护者逐项确认。步骤说明不代表远端流水线已经验收，必须以具体运行、来源 SHA 和 Release 附件为准。
+本手册供维护者配置签名、下载构建、发布和处理失败。正常发布统一使用 GitHub Actions；技术契约见 [VERSIONING.md](VERSIONING.md)。编写时未检查实际远端 secrets、审批与保留期配置，需维护者逐项确认。步骤说明不代表远端流水线已经验收，必须以具体运行、来源 SHA 和 Release 附件为准。
 
 ## 1. 首次接入：先配置，再合入 master
 
@@ -128,23 +128,34 @@ Den artifact 请求最多保留 3 天。PR 页面没有 artifact 是正常行为
 
 1. 确认第 1 节的合入日期已完整结束，且该日期最后一个合格 master 提交包含新版本字段和渠道配置。
 2. 打开 **Actions → Release channels → Run workflow**：分支 `master`，`channel=foxfire`，`date` 填目标日（例如 `2026-12-02`），`version` 留空。
-3. 点击运行；若等待 Environment 审批，按第 4 节处理。查看 **发布选择** 摘要和 `release-plan-foxfire`：确认目标日、完整 SHA、版本和 Tag。
-4. 预期得到三个已签名 APK，以及 `v<基础版本>-foxfire.YYYYMMDD` 预发布；按第 8 节验收附件。没有当日来源会正常跳过，不回退前一天；构建失败也不换源码。
+3. 点击运行；若等待 Environment 审批，按第 4 节处理。查看 **发布选择** 摘要和 `release-plan-foxfire`：确认目标日、完整 SHA 和版本。
+4. 预期得到三个已签名 APK，发布到固定 Tag `foxfire` 上的单一滚动预发布；按第 8 节验收附件，Releases 页面应只有这一个 Foxfire 条目。没有当日来源会正常跳过，不回退前一天；构建失败也不换源码。
 
 ### 6.2 首次 Trail
 
-1. 等待一个完整的周一至周日结束，且该周至少有一份成功公开发布的 Foxfire。
+1. 等待一个完整的周一至周日结束，且该周至少有一次成功的 Foxfire 日更（滚动 Release 清单日期落在该周内）。
 2. 同一入口选择 `channel=trail`，`date` 填该周周日（例如 `2026-12-06`），`version` 留空。
-3. 查看计划的 `source_tag` 和 SHA，应指向该周来源日期最新的成功 Foxfire；按同一 SHA 重建 `.trail` 包，不复制 Foxfire APK。
+3. 查看计划的 `source_tag`（固定 Tag `foxfire`）和 SHA，应指向滚动 Foxfire Release 的当前清单，即目标周内最后一次成功日更；按同一 SHA 重建 `.trail` 包，不复制 Foxfire APK。
 4. 预期得到 `v<基础版本>-trail.YYYYMMDD` 预发布，日期为周日；整周没有合格 Foxfire 则正常跳过。
 
 ### 6.3 自动运行
 
-每天 UTC+8 01:17 计划处理前一完整日；周一等待当次 Foxfire 结束后处理前一完整周。Foxfire 失败不阻止 Trail 选择周内已成功发布版本，取消运行则跳过 Trail。
+每天 UTC+8 01:17 计划处理前一完整日，整体更新固定 Tag `foxfire` 的滚动 Release；周一等待当次 Foxfire 结束后处理前一完整周，取消运行则跳过 Trail。Foxfire 日更中断会把滚动 Release 留在草稿态，先按第 9 节同日重跑修复，期间不要手工公开。
 
 日期默认值和周一判断以原始运行 `created_at` 的 UTC+8 日期为准；GitHub 可能延迟、漏跑，公共仓库长期无活动还可能停用 schedule。检查 Actions 状态并按需重新启用工作流；补发用新的 **Run workflow** 显式填写目标日期，不能假定下一次计划会自动补齐。
 
 不要连续提交多个发布请求。并发组只有一个运行中和一个 pending 槽，`cancel-in-progress: false` 不阻止后来的请求替换 pending 运行。先检查 Actions 中等待、成功或取消状态；确实遗漏的期次再用明确日期补发。
+
+### 6.4 一次性迁移：删除旧的按日期 Foxfire Release 与 Tag
+
+滚动改造前曾按日期发布 `v1.0.0-foxfire.20261203`。新流程只读取固定 Tag `foxfire`，旧的按日期 Foxfire 条目不参与任何检查，保留或删除均不影响发布；但它会留在 Releases 页面，与「Foxfire 仅一个条目」的预期不符。用户已批准删除，需要仓库写入权限：
+
+1. 打开仓库主页，文件列表右侧点击 **Releases**。
+2. 找到 `v1.0.0-foxfire.20261203`，点击条目右侧的垃圾桶图标，再点 **Delete this release** 确认。删除 Release 不会删除 Git Tag 本身。
+3. 删除残留 Tag：GitHub 网页端没有公开的 Tag 删除入口，在任一已克隆本仓库的位置执行 `git push origin :refs/tags/v1.0.0-foxfire.20261203`，再执行 `git fetch --prune --prune-tags` 清理本地引用。也可以改用一条命令同时删除 Release 与 Tag：`gh release delete v1.0.0-foxfire.20261203 --cleanup-tag -y`。
+4. 回到 **Releases** 页面顶部切换到 **Tags** 标签，确认 `v1.0.0-foxfire.20261203` 已消失。
+
+删除后无需任何数据修复：滚动 Release 由固定 Tag `foxfire` 的首次日更自行创建，Trail / Hearth 发布不受影响。
 
 ## 7. 发布 Hearth 稳定版
 
@@ -169,7 +180,7 @@ Den artifact 请求最多保留 3 天。PR 页面没有 artifact 是正常行为
 - `release-manifest.json`：来源 SHA、渠道、选期、版本及产物记录，Trail 另含 `source_tag`。
 - `SHA256SUMS`：三个 APK 与 `mapping.txt` 的文件 SHA-256。
 
-核对 Tag/SHA 与原计划一致，APK 包名属于正确渠道；Foxfire/Trail 为 prerelease，只有 Hearth 为 Latest。APK 的 `BUILD_DATE` 是实际构建日，可能不同于 Foxfire 源码日或 Trail 周日，这是正常的。
+核对 Tag/SHA 与原计划一致（Foxfire 的 Tag 固定为 `foxfire`，指向当日源码 SHA），APK 包名属于正确渠道；Foxfire/Trail 为 prerelease，只有 Hearth 为 Latest。APK 的 `BUILD_DATE` 是实际构建日，可能不同于 Foxfire 源码日或 Trail 周日，这是正常的。
 
 下载适合设备的 APK，并下载同一 Release 的 `SHA256SUMS`。在 PowerShell 检查文件哈希：
 
@@ -179,11 +190,11 @@ Get-FileHash -Algorithm SHA256 -LiteralPath '<下载的APK路径>'
 
 将 `Hash` 与 `SHA256SUMS` 中该文件名一行比较，大小写可忽略；这是文件完整性检查，不是证书指纹校验。
 
-Foxfire、Trail、Hearth 均混淆。处理混淆崩溃时，先确认用户的完整版本和渠道，再下载**该 Release** 的 `mapping.txt`，核对其清单记录及校验和后用于还原堆栈；不能借用相同源码或相邻版本的映射。
+Foxfire、Trail、Hearth 均混淆。处理混淆崩溃时，先确认用户的完整版本和渠道，再下载**该 Release** 的 `mapping.txt`，核对其清单记录及校验和后用于还原堆栈；不能借用相同源码或相邻版本的映射。滚动 Foxfire 只保留当日构建的映射，更早日期日更的映射已随每日覆盖丢失；先让用户更新到最新日更再收集崩溃。
 
-Release 的 `mapping.txt` 与其他附件须永久保留，不随 Actions artifact 清理。发布计划和分发 APK artifact 请求最多保留 30 天，Den 最多 3 天，实际可能受仓库或组织策略缩短；不要只在会过期的 artifact 中保存崩溃映射。
+Trail / Hearth Release 的 `mapping.txt` 与其他附件须永久保留，不随 Actions artifact 清理；Foxfire 滚动 Release 仅保留当日构建的映射（取舍见 [VERSIONING 第 6 节](VERSIONING.md#6-中文更新日志与来源清单)）。发布计划和分发 APK artifact 请求最多保留 30 天，Den 最多 3 天，实际可能受仓库或组织策略缩短；不要只在会过期的 artifact 中保存崩溃映射。
 
-如仓库支持，建议维护者在 **Settings → General → Releases → Enable release immutability** 启用 GitHub 原生不可变发布，具体见 [Immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)。它保护启用后新公开 Release 的 Tag 和附件，不追溯锁定旧版本；不需要为发布 PAT 增加管理员权限。
+不要在 **Settings → General → Releases** 启用 **Enable release immutability**（GitHub 原生不可变发布）：滚动 Foxfire 需要每日移动 Tag 并整体替换附件，启用后日更会被 GitHub 拒绝。Trail / Hearth 的不可变由发布脚本的公开产物校验保证，不依赖该开关。
 
 ## 9. 失败重跑、草稿修复与补发
 
@@ -200,7 +211,7 @@ Release 的 `mapping.txt` 与其他附件须永久保留，不随 Actions artifa
 
 上传中断留下的草稿可由匹配原 SHA 和元数据的运行补齐。若发现意外附件或来源冲突，先人工核对草稿 Tag、目标 SHA、计划和附件用途；不要为通过检查盲删附件或提前发布。确认仅为错误草稿附件后，再在该草稿编辑页删除经确认的附件并重跑。
 
-已公开版本不可覆盖或改写附件；精确重试只校验一致后结束。出现错误产物须按新版本发布纠正，不能删除旧公开记录来绕过单调检查。若旧公开清单缺失、损坏或附件不完整，先由维护者依据可信原计划和原产物调查；提高版本并不保证绕过损坏元数据的校验。较旧日期补发被同渠道新版本阻断时，接受该限制，不伪造日期。
+Trail / Hearth 公开后不可覆盖或改写附件，精确重试只校验一致后结束。Foxfire 滚动 Release 是唯一例外：仅由日更按 6.3 的固定顺序整体替换；日更中断会把滚动 Release 留在草稿态（当日构建部分上传），用原运行**同日 Re-run** 恢复保存的计划并修复，期间不要手工公开。更早日期补发不可能：其 versionCode 低于滚动 Release 当前编号会被拒绝，需要旧构建就从 Git 历史自行构建，或先更新到最新日更。出现错误产物须按新版本发布纠正，不能删除旧公开记录来绕过单调检查。若旧公开清单缺失、损坏或附件不完整，先由维护者依据可信原计划和原产物调查；提高版本并不保证绕过损坏元数据的校验。较旧日期补发被同渠道新版本阻断时，接受该限制，不伪造日期。
 
 ## 10. 排障速查
 
@@ -213,7 +224,11 @@ Release 的 `mapping.txt` 与其他附件须永久保留，不随 Actions artifa
 | SDK 安装或验证失败 | 检查 JDK 21、Platform 37、Build Tools 36.0.0 及 SDK channel 3 安装日志；不要忽略安装错误 |
 | keystore 密码/别名错误 | 用第 3 节 `keytool` 在本机验证实际文件与别名；更新对应密码，不在聊天中提供密码 |
 | 签名证书不匹配 | 对照实际 keystore 和可信历史 APK；确认上传了正确密钥，禁止直接把预期指纹改为失败 APK 的值 |
-| 当日/整周没有来源 | 正常跳过；确认目标期与合格已发布 Foxfire，不能用前一天源码冒充 |
+| 当日/整周没有来源 | 正常跳过；确认目标期与滚动 Foxfire Release 当前清单是否属于目标周，不能用前一天源码冒充 |
+| 滚动 Foxfire 停在草稿 / 附件不全 | 日更中断：原运行同日 Re-run 修复并完成发布，期间不要手工编辑或公开草稿 |
+| 更早日期 Foxfire 补发被拒 | 预期行为：旧日期 versionCode 低于滚动 Release 当前编号；改为发布更新的日期，需要旧构建从 Git 历史自行构建 |
+| 日更无法移动 Tag / 替换附件 | 检查 Settings → General → Releases 是否误启用 Enable release immutability；与滚动 Foxfire 互斥，关闭后重试 |
+| Releases 页面残留按日期 Foxfire 条目 | 按 6.4 一次性删除旧 Release 与 Tag；无论是否删除，新检查只读取固定 Tag `foxfire` |
 | 来源仍是旧版本 schema | 选择包含新 `VERSION_CODE_FLOOR` 和四渠道配置、且已结束的日期；首次合入当日尚未结束则等待 |
 | 旧日期或语义化版本回退被拒 | 检查同渠道已发布清单；改用符合真实选期与版本规则的新发布，不修改历史编号 |
 | 首次失败没有计划 / 计划过期 | 原运行不能重选；新建运行并显式填目标日期，核对其重新选择的 SHA |

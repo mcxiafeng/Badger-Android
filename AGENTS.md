@@ -230,15 +230,15 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 
 - **基础版本唯一来源为 `version.properties`**：`VERSION_NAME` 是产品语义版本，`VERSION_CODE_FLOOR` 是历史下限，不是实际 APK 版本号；不接受旧 VERSION_CODE 字段或 Alpha/Beta 序号。Gradle 与 `tools/release_channels.py` 使用相同日期规则生成分发版本。
 - **历史基准**：以用户指定的 `Badger-1.0.0-beta-3-arm64-v8a-20260612-1203.apk` 为上一版，基础版本沿用 `1.0.0`。历史源码记录 versionCode=3、包名 `top.mcxiafeng.badger.beta`；尚未取得该 APK 二进制，不得将源码配置当作签名或覆盖升级验证。旧 Beta 属于真实历史分发；基础版本 1.0.0 不代表已批准或发布 Hearth 稳定版。
-- **四渠道 DEN → FOXFIRE → TRAIL → HEARTH**：实际构建变体、任务和产物目录统一为 den/foxfire/trail/hearth。Den 为日常开发（.den、固定 code 3），独立于旧 Debug 安装，不自动跨包迁移数据；Foxfire 为每日前沿预览（.foxfire）；Trail 为每周测试版（.trail）；Hearth 为手动正式发布（无包名后缀）。
-- **主分支是唯一发布来源**：北京时间每日结束后选择当天 master first-parent 最后一个提交；无提交则跳过 Foxfire。每周一从上一个自然周最后一个成功发布的 Foxfire 选择原 SHA 构建 Trail，不使用当时最新 master 替代。
+- **四渠道 DEN → FOXFIRE → TRAIL → HEARTH**：实际构建变体、任务和产物目录统一为 den/foxfire/trail/hearth。Den 为日常开发（.den、固定 code 3），独立于旧 Debug 安装，不自动跨包迁移数据；Foxfire 为每日前沿预览（.foxfire，固定 Tag `foxfire` 单条滚动更新，不按日累加）；Trail 为每周测试版（.trail）；Hearth 为手动正式发布（无包名后缀）。
+- **主分支是唯一发布来源**：北京时间每日结束后选择当天 master first-parent 最后一个提交；无提交则跳过 Foxfire（滚动条目保持原状）。每周一读取滚动 Foxfire 当前清单（即上周最后成功日更）选择原 SHA 构建 Trail，不使用当时最新 master 替代。
 - **分发 versionCode = YYYYMMDD × 10 + 渠道位**：Foxfire=1、Trail=2、Hearth=3；日期分别为选期日、周日、正式发布日期。按渠道/applicationId 单调递增，不同包名不互相阻断。同一期重跑必须校验既有清单，不覆盖公开版本；三个 ABI 共用版本。普通提交不自动改基础版本。
 - **Hearth 必须手动明确发布**：Actions 输入版本必须与 master 的 VERSION_NAME 一致，`1.0.0` 仍必须用户明确批准。推送 Tag 不再直接触发发布。
-- **预发布保护**：Foxfire/Trail 仅创建 prerelease，不占 Latest；只有 Hearth 可成为正式 Latest。发布前验证主分支来源、版本、三个 ABI、固定的签名证书 SHA-256 和 APK 内嵌信息；APK、来源清单、校验和、mapping.txt 上传并核对完整后才公开草稿。
+- **预发布保护**：Foxfire/Trail 仅创建 prerelease，不占 Latest；只有 Hearth 可成为正式 Latest。发布前验证主分支来源、版本、三个 ABI、固定的签名证书 SHA-256 和 APK 内嵌信息；APK、来源清单、校验和、mapping.txt 上传并核对完整后才公开。Trail/Hearth 发布后不可覆盖；Foxfire 滚动条目每日覆盖更新（mapping 与校验和随之替换，旧日更映射不保留）属设计内行为，同日重跑幂等跳过，更早日期回填被拒绝。
 - **变更说明**：合并实际功能变更时维护中文 [CHANGELOG.md](CHANGELOG.md)，工作流将所选提交中的记录写入发布说明，并附源 SHA、Foxfire 来源、release-manifest.json 和 SHA256SUMS；不得由定时任务伪造更新日志或自动提交版本号。
-- **执行发布前**：核对版本文件、远程发布清单与 Tag；已发布渠道不得降级或重用不同产物。未执行的远程构建/发布不得声称完成。QQ 推送工作流已取消。
+- **执行发布前**：核对版本文件、远程发布清单与 Tag；各渠道版本号不得回退或重用不同产物（Foxfire 按滚动单调校验）。未执行的远程构建/发布不得声称完成。QQ 推送工作流已取消。
 - **人工配置**：Den CI 使用仓库 secret `DEN_KEYSTORE_BASE64` 固定开发签名；分发使用 `Action Key` 的签名 secrets、发布 token 和 `SIGNING_CERT_SHA256` 变量。默认 GITHUB_TOKEN 只读，RELEASE_TOKEN 仅用于发布步骤；Environment 审批发生在选源和构建前，配置审批后定时发布也会等待。
-- APK 命名 `Badger-<版本名>-<code>-<渠道>-<abi>.apk`，artifact 按 ABI 分割；Den 保留 3 天，分发构建保留 30 天；mapping.txt 随 Release 长期保留。产品版本与 Room version 独立，历史数据迁移继续保留。
+- APK 命名 `Badger-<版本名>-<code>-<渠道>-<abi>.apk`，artifact 按 ABI 分割；Den 保留 3 天，分发构建保留 30 天；mapping.txt 随 Release 保留（Foxfire 滚动覆盖，仅保留最新一份）。产品版本与 Room version 独立，历史数据迁移继续保留。
 
 ### 数据库版本合并（Room 版本 ≠ 产品版本）
 

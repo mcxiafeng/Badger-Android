@@ -49,7 +49,10 @@ class PublishTests(unittest.TestCase):
             self.captured["sums"] = next(path for path in files if path.name == rc.CHECKSUMS).read_text()
             assets = [dict(name=path.name, size=path.stat().st_size, state="uploaded") for path in files]
             self.gh.releases.return_value = [release(manifest, draft=True, assets=assets)]
+        if "--draft=true" in args and self.gh.releases.return_value:
+            self.gh.releases.return_value[0]["draft"] = True
         if "--draft=false" in args:
+            self.gh.releases.return_value[0]["draft"] = False
             self.git.tag_sha.side_effect = None
             self.git.tag_sha.return_value = self.captured["manifest"]["sha"]
 
@@ -60,9 +63,12 @@ class PublishTests(unittest.TestCase):
     def assert_not_promoted(self):
         self.assertFalse(any("--draft=false" in call.args for call in self.gh.release_call.call_args_list))
 
-    def manifest_adapter(self, text):
+    def manifest_adapter(self, texts):
+        pages = texts if isinstance(texts, dict) else {"foxfire": texts}
+
         def download(args):
-            (Path(args[args.index("--dir") + 1]) / rc.MANIFEST).write_text(text, encoding="utf-8")
+            directory = Path(args[args.index("--dir") + 1])
+            (directory / rc.MANIFEST).write_text(pages.get(args[3], ""), encoding="utf-8")
             return ""
         with patch.dict(os.environ, {"GH_TOKEN": "fixture", "GH_REPO": "owner/repo",
                                      "GITHUB_REPOSITORY": "owner/repo"}):
@@ -137,44 +143,57 @@ class PublishTests(unittest.TestCase):
         self.gh.manifest.return_value = dict(self.item)
         self.publish()
         self.assertEqual([call.args[0] for call in self.gh.release_call.call_args_list],
-                         ["edit", "upload", "edit"])
+                         ["edit", "edit", "upload", "edit"])
+        self.assertFalse(self.gh.releases.return_value[0]["draft"])
 
-    def test_incomplete_draft_manifest_retries_through_actual_adapter(self):
+    def test_incomplete_trail_draft_manifest_retries_through_actual_adapter(self):
+        source = plan()
+        item = plan(channel="trail", source_tag="foxfire")
+        for path in self.root.glob("*.apk"):
+            path.unlink()
+        for abi in rc.ABIS:
+            (self.root / rc.apk_name(item, abi)).write_bytes(b"APK fixture " + abi.encode())
         for state, size, text in (("starter", 0, ""), ("uploaded", 0, ""),
                                   ("uploaded", 10, '{"sha":')):
             with self.subTest(state=state, size=size):
                 self.gh.release_call.reset_mock()
-                self.git.tag_sha.side_effect = None
-                self.git.tag_sha.return_value = None
-                adapter = self.manifest_adapter(text)
+                self.git.tag_sha.side_effect = lambda tag: {source["tag"]: SHA}.get(tag)
+                adapter = self.manifest_adapter({source["tag"]: json.dumps(public_manifest(source)),
+                                                 item["tag"]: text})
                 self.gh.manifest.side_effect = adapter.manifest
                 assets = [dict(name=rc.MANIFEST, size=size, state=state)]
-                self.gh.releases.return_value = [release(self.item, draft=True, assets=assets)]
-                restored = rc.resume(self.item, self.git, self.gh, TODAY)
+                self.gh.releases.return_value = [release(source), release(item, draft=True, assets=assets)]
+                restored = rc.resume(item, self.git, self.gh, TODAY)
                 self.publish(restored)
                 self.assertEqual([call.args[0] for call in self.gh.release_call.call_args_list],
                                  ["edit", "upload", "edit"])
                 self.assertEqual(len(self.gh.releases.return_value[0]["assets"]), 6)
                 if state == "starter" or size == 0:
-                    adapter.runner.assert_not_called()
+                    adapter.runner.assert_called_once()
 
-    def test_valid_incompatible_draft_manifest_is_not_discarded(self):
-        adapter = self.manifest_adapter(json.dumps(dict(self.item, sha=OTHER_SHA)))
+    def test_rolling_draft_with_stale_manifest_is_replaced_without_fetching_it(self):
+        old = plan(day=SATURDAY, sha=OTHER_SHA)
+        adapter = self.manifest_adapter({rc.FOXFIRE_TAG: json.dumps(public_manifest(old))})
         self.gh.manifest.side_effect = adapter.manifest
-        self.gh.releases.return_value = [release(self.item, draft=True)]
-        with self.assertRaisesRegex(rc.ReleaseError, "metadata conflict"):
-            self.publish()
-        self.gh.release_call.assert_not_called()
+        self.gh.releases.return_value = [release(old, draft=True)]
+        self.git.tag_sha.side_effect = None
+        self.git.tag_sha.return_value = SHA
+        self.publish()
+        adapter.runner.assert_not_called()
+        self.assertEqual([call.args[0] for call in self.gh.release_call.call_args_list],
+                         ["edit", "edit", "delete-asset", "delete-asset", "delete-asset", "upload", "edit"])
+        self.assertEqual(len(self.gh.releases.return_value[0]["assets"]), 6)
+        self.assertEqual(self.captured["manifest"]["sha"], SHA)
 
-    def test_draft_with_extra_or_duplicate_asset_rejected_before_mutation(self):
-        for name in ("unverified.apk", rc.MAPPING):
-            entry = release(self.item, draft=True)
-            entry["assets"].append(dict(name=name, size=10, state="uploaded"))
-            self.gh.releases.return_value = [entry]
-            with self.subTest(name=name), self.assertRaisesRegex(rc.ReleaseError, "unexpected assets"):
-                self.publish()
-            self.gh.release_call.assert_not_called()
-        self.verifier.assert_not_called()
+    def test_rolling_draft_stale_assets_are_deleted_before_upload(self):
+        entry = release(self.item, draft=True)
+        entry["assets"].append(dict(name="unverified.apk", size=10, state="uploaded"))
+        self.gh.releases.return_value = [entry]
+        self.publish()
+        deletes = [call.args for call in self.gh.release_call.call_args_list
+                   if call.args[0] == "delete-asset"]
+        self.assertEqual(deletes, [("delete-asset", "foxfire", "unverified.apk")])
+        self.assertEqual(len(self.gh.releases.return_value[0]["assets"]), 6)
 
     def test_post_upload_incomplete_or_changed_remote_state_is_not_published(self):
         mutations = {
@@ -216,6 +235,8 @@ class PublishTests(unittest.TestCase):
         for abi in rc.ABIS:
             (self.root / rc.apk_name(item, abi)).write_bytes(b"APK")
         self.publish(item)
+        calls = [call.args for call in self.gh.release_call.call_args_list]
+        self.assertEqual(calls[0][calls[0].index("--title") + 1], "Badger 0.1.0")
         self.assertIn("--prerelease=false", self.gh.release_call.call_args.args)
         self.assertIn("--latest=true", self.gh.release_call.call_args.args)
 
@@ -310,16 +331,19 @@ class HistoryIntegrityTests(unittest.TestCase):
         git, gh = fake_services([plan()])
         gh.manifest.side_effect = None
         gh.manifest.return_value = dict(public_manifest(plan()), version_code=float(plan()["version_code"]))
-        with self.assertRaisesRegex(rc.ReleaseError, "integer"):
+        with self.assertRaisesRegex(rc.ReleaseError, "version_code"):
             rc.prepare("foxfire", None, None, git, gh, TODAY)
 
-    def test_trail_filters_historical_tags_before_download(self):
-        source = plan()
-        entries = [plan(day=date(2026, 11, 1) + timedelta(days=n)) for n in range(29)]
-        git, gh = fake_services([*entries, source, plan("hearth", TODAY)])
+    def test_trail_downloads_only_the_published_rolling_manifest(self):
+        source = plan(day=SATURDAY, sha=OTHER_SHA)
+        others = [plan("trail", day=date(2026, 11, 22)), plan("hearth", TODAY)]
+        git, gh = fake_services([*others, source])
+        git.daily_source.side_effect = lambda day: OTHER_SHA if day == SATURDAY else SHA
         selected = rc.trail_source(SUNDAY, gh.releases(), git, gh, TODAY)
-        self.assertEqual(selected["sha"], source["sha"])
-        self.assertEqual({call.args[0]["tag_name"] for call in gh.manifest.call_args_list}, {source["tag"]})
+        self.assertEqual(selected["sha"], OTHER_SHA)
+        self.assertEqual(selected["tag"], "foxfire")
+        self.assertEqual({call.args[0]["tag_name"] for call in gh.manifest.call_args_list},
+                         {source["tag"]})
 
     def test_monotonic_downloads_only_same_channel_manifests(self):
         entries = [plan(day=SATURDAY), plan("hearth", TODAY), plan("trail", SUNDAY)]
@@ -348,6 +372,173 @@ class HistoryIntegrityTests(unittest.TestCase):
             run.side_effect = subprocess.TimeoutExpired("gh", rc.UPLOAD_TIMEOUT)
             with self.assertRaisesRegex(rc.ReleaseError, "could not complete"):
                 rc.run_command(["gh", "release", "upload", "v0.1.0", "mapping.txt"])
+
+
+class RollingUpdateTests(unittest.TestCase):
+    """Stateful fixtures: the single rolling Foxfire release updated in place."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.item = plan()
+        self.git = Mock(spec=rc.Git)
+        self.git.properties.return_value = (BASE, 3)
+        self.git.show.return_value = "## 修复\n- 已修复的问题"
+        self.git.daily_source.return_value = SHA
+        self.tags = {}
+        self.git.tag_sha.side_effect = lambda tag: self.tags.get(tag)
+        self.manifests = {}
+        self.rolling = None
+        self.captured = {}
+        self.gh = Mock(spec=rc.GitHub)
+        self.gh.repo = "owner/repo"
+        self.gh.releases.side_effect = self.fetch_releases
+        self.gh.manifest.side_effect = self.fetch_manifest
+        self.gh.release_call.side_effect = self.mutate_release
+        self.gh.call.side_effect = self.mutate_api
+        verifier = patch.object(rc, "verify_apks")
+        self.verifier = verifier.start()
+        self.addCleanup(verifier.stop)
+        self.mapping = self.root / rc.MAPPING
+        self.mapping.write_bytes(b"top.example.Model -> a:\n" * 5000)
+        for abi in rc.ABIS:
+            (self.root / rc.apk_name(self.item, abi)).write_bytes(b"APK fixture " + abi.encode())
+
+    def fetch_releases(self):
+        return [self.rolling] if self.rolling else []
+
+    def fetch_manifest(self, entry):
+        return self.manifests.get(entry["tag_name"])
+
+    def mutate_release(self, operation, tag, *args):
+        if operation == "create":
+            self.rolling = dict(tag_name=tag, draft=True, prerelease=True,
+                                target_commitish=args[args.index("--target") + 1], assets=[])
+        elif operation == "upload":
+            files = [Path(arg) for arg in args if not arg.startswith("--")]
+            self.rolling["assets"] = [dict(name=f.name, size=f.stat().st_size, state="uploaded")
+                                      for f in files]
+            manifest_path = next(f for f in files if f.name == rc.MANIFEST)
+            self.captured["manifest"] = json.loads(manifest_path.read_text(encoding="utf-8"))
+        elif operation == "delete-asset":
+            self.rolling["assets"] = [a for a in self.rolling["assets"] if a["name"] != args[0]]
+        elif "--notes-file" in args:
+            self.captured["notes"] = Path(args[args.index("--notes-file") + 1]).read_text(encoding="utf-8")
+        elif "--draft=true" in args:
+            self.rolling["draft"] = True
+        elif "--draft=false" in args:
+            self.rolling["draft"] = False
+            self.rolling["prerelease"] = "--prerelease=true" in args
+            self.tags.setdefault(tag, self.rolling["target_commitish"])
+
+    def mutate_api(self, *args):
+        if args[:2] == ("api", "-X") and "sha" in args:
+            self.tags[rc.FOXFIRE_TAG] = args[args.index("sha") + 1]
+        return ""
+
+    def publish_rolling(self, item):
+        self.manifests[item["tag"]] = public_manifest(item)
+        self.rolling = release(item)
+        self.tags[item["tag"]] = item["sha"]
+
+    def publish(self, item=None):
+        rc.publish(item or self.item, self.root, self.git, self.gh, TODAY,
+                   mapping=self.mapping, expected_cert_sha256=CERTIFICATE, sdk=self.root / "sdk")
+
+    def operations(self):
+        return [call.args[0] for call in self.gh.release_call.call_args_list]
+
+    def test_current_rolling_release_publishes_nothing(self):
+        self.publish_rolling(self.item)
+        self.publish()
+        self.gh.release_call.assert_not_called()
+        self.gh.call.assert_not_called()
+        self.verifier.assert_not_called()
+
+    def test_first_create_drafts_uploads_validates_and_promotes_without_tag_moves(self):
+        self.publish()
+        calls = [call.args for call in self.gh.release_call.call_args_list]
+        self.assertEqual([call[0] for call in calls], ["create", "upload", "edit"])
+        self.assertEqual(calls[0][1], rc.FOXFIRE_TAG)
+        self.assertIn("--draft", calls[0])
+        self.assertEqual(calls[0][calls[0].index("--target") + 1], SHA)
+        self.assertEqual(calls[0][calls[0].index("--title") + 1], rc.FOXFIRE_TITLE)
+        self.gh.call.assert_not_called()
+        self.assertFalse(self.rolling["draft"])
+        self.assertTrue(self.rolling["prerelease"])
+        self.assertEqual(self.tags[rc.FOXFIRE_TAG], SHA)
+        self.assertEqual(len(self.rolling["assets"]), 6)
+
+    def test_new_day_update_hides_moves_tag_and_replaces_assets_in_order(self):
+        old = plan(day=SATURDAY, sha=OTHER_SHA)
+        self.publish_rolling(old)
+        self.publish()
+        calls = [call.args for call in self.gh.release_call.call_args_list]
+        self.assertEqual(calls[0], ("edit", rc.FOXFIRE_TAG, "--draft=true"))
+        self.assertEqual(self.gh.call.call_args_list[0].args,
+                         ("api", "-X", "PATCH", "repos/owner/repo/git/refs/tags/foxfire",
+                          "-f", "sha", SHA, "-f", "force", "true"))
+        self.assertEqual(calls[1][:4], ("edit", rc.FOXFIRE_TAG, "--title", rc.FOXFIRE_TITLE))
+        self.assertEqual(calls[1][4], "--notes-file")
+        deletes = [call for call in calls if call[0] == "delete-asset"]
+        self.assertEqual([call[2] for call in deletes], [rc.apk_name(old, abi) for abi in rc.ABIS])
+        upload = next(call for call in calls if call[0] == "upload")
+        self.assertEqual(len([arg for arg in upload[2:] if not arg.startswith("--")]), 6)
+        self.assertIn("--clobber", upload)
+        self.assertEqual(calls[-1], ("edit", rc.FOXFIRE_TAG, "--draft=false",
+                                     "--prerelease=true", "--latest=false"))
+        self.assertEqual(self.operations(),
+                         ["edit", "edit", "delete-asset", "delete-asset", "delete-asset",
+                          "upload", "edit"])
+        self.assertGreaterEqual(self.gh.releases.call_count, 2)
+        self.assertFalse(self.rolling["draft"])
+        self.assertTrue(self.rolling["prerelease"])
+        self.assertEqual(self.tags[rc.FOXFIRE_TAG], SHA)
+        self.assertEqual({asset["name"] for asset in self.rolling["assets"]},
+                         rc.expected_asset_names(self.item))
+        self.assertEqual(self.captured["manifest"]["tag"], rc.FOXFIRE_TAG)
+        self.assertEqual(self.captured["manifest"]["sha"], SHA)
+        self.assertIn("渠道：foxfire", self.captured["notes"])
+        self.assertIn(SHA, self.captured["notes"])
+        self.verifier.assert_called_once_with(self.item, self.root, self.root / "sdk", CERTIFICATE)
+
+    def test_mid_update_draft_retry_completes_the_same_day(self):
+        old = plan(day=SATURDAY, sha=OTHER_SHA)
+        self.rolling = release(old, draft=True)
+        self.tags[rc.FOXFIRE_TAG] = SHA
+        self.publish()
+        self.assertEqual(self.operations(),
+                         ["edit", "edit", "delete-asset", "delete-asset", "delete-asset",
+                          "upload", "edit"])
+        self.assertEqual(self.gh.call.call_args_list[0].args[1:3], ("-X", "PATCH"))
+        self.assertEqual(self.tags[rc.FOXFIRE_TAG], SHA)
+        self.assertFalse(self.rolling["draft"])
+        self.assertEqual({asset["name"] for asset in self.rolling["assets"]},
+                         rc.expected_asset_names(self.item))
+
+    def test_partial_first_create_retry_creates_the_missing_tag(self):
+        self.rolling = dict(tag_name=rc.FOXFIRE_TAG, draft=True, prerelease=True,
+                            target_commitish=SHA,
+                            assets=[dict(name=rc.MANIFEST, size=10, state="uploaded")])
+        self.publish()
+        self.assertEqual(self.gh.call.call_args_list[0].args,
+                         ("api", "-X", "POST", "repos/owner/repo/git/refs",
+                          "-f", "ref", "refs/tags/foxfire", "-f", "sha", SHA))
+        self.assertEqual(self.operations(), ["edit", "edit", "upload", "edit"])
+        self.assertEqual(self.tags[rc.FOXFIRE_TAG], SHA)
+        self.assertFalse(self.rolling["draft"])
+        self.assertEqual(len(self.rolling["assets"]), 6)
+
+    def test_backfill_update_is_rejected_before_any_mutation(self):
+        self.publish_rolling(plan())
+        backfill = plan(day=SATURDAY, sha=OTHER_SHA)
+        self.git.daily_source.side_effect = lambda day: OTHER_SHA if day == SATURDAY else SHA
+        with self.assertRaisesRegex(rc.ReleaseError, "Backfill"):
+            self.publish(backfill)
+        self.gh.release_call.assert_not_called()
+        self.gh.call.assert_not_called()
+        self.verifier.assert_not_called()
 
 
 if __name__ == "__main__":

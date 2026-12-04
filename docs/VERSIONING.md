@@ -19,6 +19,8 @@
 
 渠道顺序表示用途与来源关系，不表示逐级晋升同一个 APK。Trail 重建 Foxfire 的同一源码 SHA；Hearth 独立选择当前 `origin/master`，不自动选取 Trail。
 
+Releases 页面预期形态：Foxfire 全程只有固定 Tag `foxfire` 上的一个滚动条目（每日更新，见 2.2）；Trail 每周一个、Hearth 每版本一个，均为不可变发布。
+
 ## 2. 时间、版本名与来源选择
 
 所有发布日、自然周和调度均按 `Asia/Shanghai`（UTC+8）解释。日期输入使用 `YYYY-MM-DD`，版本名与 Tag 日期使用 `YYYYMMDD`。不要求午夜存在提交。APK 的 `BuildConfig.BUILD_DATE` 记录实际 UTC+8 构建日，不使用 Foxfire 源码日或 Trail 目标周日替代。
@@ -29,7 +31,7 @@ Actions 使用原始 workflow run 的 `created_at` 转为 UTC+8 后的日期判�
 
 Den 使用构建时的 UTC+8 本地时间、7 位 Git SHA 和可选 `.dirty` 后缀，例如 `1.0.0-den.20261202.011700.a1b2c3d.dirty`。无法获取 Git 信息时使用 `nogit`。标识自动生成，不修改版本文件，不消耗分发版本号。
 
-### 2.2 Foxfire 每日选源
+### 2.2 Foxfire 每日选源与滚动发布
 
 每日计划在 UTC+8 **01:17** 运行，对应 GitHub Actions cron `17 17 * * *`。
 
@@ -37,17 +39,25 @@ Den 使用构建时的 UTC+8 本地时间、7 位 Git SHA 和可选 `.dirty` 后
 - 沿 `origin/master` 的 first-parent 历史选择该日最后一个提交，以 committer time 判断日期归属；不按 author time，也不选尚未合入主线的侧分支提交。
 - 当天没有符合条件的提交就跳过，不借用更早日期的提交。
 - 选定提交构建失败就失败，不回退到当天更早或前一天的提交。
-- Tag 为 `v<基础版本>-foxfire.YYYYMMDD`，日期是目标源码日，不是实际上传日期；基础版本从所选 SHA 的 `version.properties` 读取。
+- Tag 固定为 `foxfire`，不带基础版本、不带日期。GitHub 上全程只有一个 Foxfire Release 条目：每日发布复用同一 Tag 和同一 Release，把内容整体替换为当日构建。
+
+滚动只改变 GitHub Release 的呈现方式，不改变安装升级条件：APK 内 `versionName` 仍为 `<基础版本>-foxfire.YYYYMMDD`，`versionCode` 仍为 `YYYYMMDD × 10 + 1`（第 4 节），既有 `.foxfire` 安装照常收到升级。
+
+每日更新按固定顺序执行：先把 Release 转回草稿隐藏 → 把 `foxfire` Tag 引用移到当日源码 SHA → 以 `--clobber` 整体替换三个 APK、`mapping.txt`、`release-manifest.json` 和 `SHA256SUMS` → 完成第 7 节校验 → 重新公开，保持 prerelease=true、latest=false。发布说明同步改写为当日构建信息。
+
+- 同日重跑幂等：滚动 Release 清单已是当日构建时，校验一致后直接结束，不重复上传。
+- 更早日期补发被拒绝：旧日期的 versionCode 低于滚动 Release 当前编号；基础语义化版本回退同样被拒绝。滚动模式下没有把旧日期构建送回 Releases 页面的途径。
+- 滚动覆盖会丢失更早日期日更的 `mapping.txt` 与 `SHA256SUMS`，无法还原被覆盖日更的混淆堆栈；预览渠道接受该取舍，用户应更新到最新日更（第 6 节）。需要保留最近 N 天映射时另行扩展，不作为当前契约。
 
 ### 2.3 Trail 每周选源
 
-原始运行的 UTC+8 日期为周一时，Trail 等待同次运行的 Foxfire 作业结束后执行。Foxfire 正常跳过、构建失败或发布失败均不阻止 Trail 从目标周内已成功公开发布的 Foxfire 中选源；工作流被取消时跳过 Trail。日历作业必须成功。
+原始运行的 UTC+8 日期为周一时，Trail 等待同次运行的 Foxfire 作业结束后执行。Foxfire 正常跳过不阻止 Trail 继续判断来源；工作流被取消时跳过 Trail。日历作业必须成功。
 
-Trail 默认处理上一个完整的周一至周日自然周，从该周内已经成功公开发布的 Foxfire 中，选择来源清单 `date` 最新的一份。排序不使用 GitHub `published_at`：延迟补发不能改变源码日期所属的周。草稿不能成为候选；目标周存在缺失或损坏清单的公开 Foxfire 时须失败，不能忽略它后猜选更早版本。整周没有合格发布记录则正常跳过。
+Trail 默认处理上一个完整的周一至周日自然周。来源读取固定 Tag `foxfire` 滚动 Release 的来源清单：其当前构建即目标周内最后一次成功的每日更新（周一当日 Foxfire 最多选到周日，滚动清单不会超前于目标周）。清单日期必须落在目标周内；早于目标周说明整周没有 Foxfire 更新，正常跳过。清单缺失或损坏时失败，不能猜测。草稿状态（日更中断）的滚动 Release 不能作为来源，先按 8.2 修复再重跑或补发 Trail。补发目标周时，若滚动 Release 已被后续日更覆盖（清单日期晚于目标周日），无法重新选源，只能原计划重跑（保存了来源 SHA 与日期）。
 
-Trail 使用候选 Foxfire 的**完整同一 SHA**执行 `:app:assembleTrail`，为 `.trail` 包名和 Trail 版本信息重新构建。不能直接复制或重新命名 Foxfire 二进制作为 Trail。发布清单和说明记录来源 Foxfire Tag（`source_tag`）及 SHA。
+Trail 使用该来源的**完整同一 SHA**执行 `:app:assembleTrail`，为 `.trail` 包名和 Trail 版本信息重新构建。不能直接复制或重新命名 Foxfire 二进制作为 Trail。发布清单和说明记录来源 Foxfire Tag（`source_tag`，即固定 Tag `foxfire`）及 SHA。
 
-Tag 为 `v<基础版本>-trail.YYYYMMDD`，日期固定为目标周的周日，即使选中的 Foxfire 来自周内更早一天。
+Tag 为 `v<基础版本>-trail.YYYYMMDD`，日期固定为目标周的周日，即使选中的来源来自周内更早一天。
 
 ### 2.4 Hearth 正式发布
 
@@ -90,13 +100,13 @@ Foxfire、Trail、Hearth 使用 `YYYYMMDD × 10 + 渠道序位`：Foxfire 为 `1
 
 **新公开发布的版本号按渠道 / Application ID 分别严格递增，不再使用旧的全局递增计数器。** 各包独立安装，其他渠道已发布的较大编号不阻止本渠道发布。因此，当天先发布 Hearth，不会阻止次日发布以当天为源码日的 Foxfire，也不会阻止补发上一完整周的 Trail。
 
-- 同一渠道新版本的 `versionCode` 必须严格高于该渠道已公开发布的编号，也必须严格高于来源 `VERSION_CODE_FLOOR` 历史下限，不能等于下限。同渠道较旧日期补发如低于已有编号，必须拒绝；不得伪造日期绕过检查。
-- 同一渠道的基础语义化版本也不得回退，按 `MAJOR.MINOR.PATCH` 数值比较。日期编号更大不能使较低的基础版本合法；Foxfire / Trail 可以保持相同基础版本继续发布。
+- 同一渠道新版本的 `versionCode` 必须严格高于该渠道已公开发布的编号，也必须严格高于来源 `VERSION_CODE_FLOOR` 历史下限，不能等于下限。Foxfire 的比较对象是滚动 Release 当前清单记录的编号，较旧日期补发一律更低，必须拒绝，不得伪造日期绕过检查；Trail / Hearth 与各自渠道全部已公开版本比较。
+- 同一渠道的基础语义化版本也不得回退，按 `MAJOR.MINOR.PATCH` 数值比较，Foxfire 对滚动 Release 当前清单比较。日期编号更大不能使较低的基础版本合法；Foxfire / Trail 可以保持相同基础版本继续发布。
 - 同一天只能发布一个新的 Hearth 版本。即使基础版本不同，其日期版本号也会相同，第二个版本因冲突被拒绝。
-- 已公开的精确 Tag 重试须核对 Tag SHA、渠道、版本名、版本号、日期、来源清单及公开附件完整性。一致则幂等结束；这不是一次新发布，即使同渠道已有更新版本，也不得重写原 Release。
+- Trail / Hearth 已公开的精确 Tag 重试须核对 Tag SHA、渠道、版本名、版本号、日期、来源清单及公开附件完整性。一致则幂等结束；这不是一次新发布，即使同渠道已有更新版本，也不得重写原 Release。Foxfire 的同日重跑按 2.2 幂等结束；更早日期重试因编号更低被拒绝，不构成新发布。
 - Actions **Re-run jobs** 恢复原运行保存的计划，包括 SHA、日期、Trail 的 `source_tag` 和版本号，不重新选源。计划过期、存在多个同名候选或在重跑时缺失，均须拒绝；即使初次运行在保存计划前失败，也不能在重跑时静默重新选择。
-- 手动点击新的 **Run workflow** 会创建新运行并重新选源。补发须显式填写目标 `date`；它不等同于原运行重试，也不能保证得到原 SHA。新选择与已有 Tag 或草稿冲突时中止。
-- 只允许修复来源 SHA 一致、元数据匹配的草稿。公开 Release 的附件、清单和 Tag 不可覆盖；缺少或冲突的清单必须报错，不能推测来源。
+- 手动点击新的 **Run workflow** 会创建新运行并重新选源。补发须显式填写目标 `date`；它不等同于原运行重试，也不能保证得到原 SHA。新选择与已有 Tag 或草稿冲突时中止；Foxfire 补发只接受比滚动 Release 当前编号更新的日期。
+- 只允许修复来源 SHA 一致、元数据匹配的草稿。Trail / Hearth 公开后的附件、清单和 Tag 不可覆盖；Foxfire 滚动 Release 是唯一例外，仅按 2.2 的固定顺序整体替换为当日构建，不允许只修补历史附件。缺少或冲突的清单必须报错，不能推测来源。
 
 ## 5. 产品语义化版本
 
@@ -110,11 +120,11 @@ Foxfire、Trail、Hearth 使用 `YYYYMMDD × 10 + 渠道序位`：Foxfire 为 `1
 
 涉及用户或维护者的实际改动应在相关变更合入时更新 [CHANGELOG.md](../CHANGELOG.md)，按「新增 / 优化 / 修复 / 注意事项」分类，用中文描述。未分发内容明确标为未分发，不编造发布记录；涉及历史数据时说明影响。日/周发布不生成机器人 CHANGELOG 提交。
 
-发布说明写明渠道、选期日期、版本号、完整源码 SHA；Trail 另写来源 Foxfire Tag。随后附上**所选源码 SHA 中的中文 CHANGELOG**，不能误用当前工作区或其他提交的日志。选期日期不等于 GitHub 实际公开时间。
+发布说明写明渠道、选期日期、版本号、完整源码 SHA；Trail 另写来源 Foxfire Tag。Foxfire 滚动 Release 的发布说明随每日更新整体改写为当日构建信息。随后附上**所选源码 SHA 中的中文 CHANGELOG**，不能误用当前工作区或其他提交的日志。选期日期不等于 GitHub 实际公开时间。
 
 每次分发附带 `mapping.txt`、`release-manifest.json` 和 `SHA256SUMS`。清单记录渠道、SHA、Tag、版本名、版本号、日期、构建任务、技术变体、Trail 的 `source_tag`，以及三个 APK 的文件名、ABI、大小和 SHA-256；另含 `mapping` 记录，保存该次混淆映射的名称、大小与 SHA-256。`SHA256SUMS` 共四行，包含三个 APK 和 `mapping.txt` 的文件校验和。
 
-`mapping.txt` 必须作为该 Release 的永久附件保留，不随 Actions artifact 过期而清理。还原混淆崩溃必须使用对应版本、渠道和该次构建的映射，不能复用其他版本的文件。
+`mapping.txt` 不随 Actions artifact 过期而清理；Trail / Hearth 的映射作为该 Release 的永久附件保留。Foxfire 滚动 Release 仅保留当日构建的映射：每日整体替换会丢失更早日期日更的 `mapping.txt` 与 `SHA256SUMS`，被覆盖后无法还原旧日更的混淆堆栈。预览渠道接受该取舍，用户应更新到最新日更；需要保留最近 N 天映射时另行扩展，不作为当前契约。还原混淆崩溃必须使用对应版本、渠道和该次构建的映射，不能复用其他版本的文件。
 
 ## 7. 签名、产物校验与公开边界
 
@@ -138,11 +148,11 @@ Environment 必填变量 **`SIGNING_CERT_SHA256`** 固定预期发布证书身�
 4. 每个 APK 的原生 `.so` 实际 ABI 与文件名对应，不能只检查名称。
 5. 同次构建的 `mapping.txt` 存在且纳入清单与校验和。全部 APK、映射、`release-manifest.json` 和 `SHA256SUMS` 上传完成后，才将草稿一次性转为公开 Release。
 
-上传失败保留草稿，不能提前公开不完整的版本。重试可修复匹配来源的草稿附件，但绝不能覆盖公开版本。工作流运行期间，人工不得编辑或公开同一草稿，代码校验无法单独消除此类竞态；草稿出现意外附件时须等运行结束后人工核对，不能自动删除来凑齐预期集合。支持时建议启用 GitHub 原生不可变发布保护后续公开的 Tag 和附件，配置见 [操作手册](RELEASING.md#8-验收下载与保留混淆映射)，无需增加发布 PAT 的管理员权限。
+上传失败保留草稿，不能提前公开不完整的版本。Trail / Hearth 的重试只修复匹配来源的草稿附件，绝不覆盖公开版本；Foxfire 日更中断会把滚动 Release 留在草稿态（当日构建部分上传），按 8.2 用原运行同日重跑修复。工作流运行期间，人工不得编辑或公开同一草稿，代码校验无法单独消除此类竞态；草稿出现意外附件时须等运行结束后人工核对，不能自动删除来凑齐预期集合。不要启用 GitHub 原生不可变发布保护（Settings → General → Releases → Enable release immutability）：滚动 Foxfire 需要每日移动 Tag 并替换附件，与该保护互斥；Trail / Hearth 的不可变由本节发布校验保证。
 
 复用已公开版本或将 Foxfire 作为 Trail 来源时，还须校验公开清单与附件：清单恰好包含三个不同 ABI 的 APK 记录及一份映射记录；名称正确，大小为正且与附件一致，SHA-256 为有效的 64 位十六进制值。公开附件集合须恰好包含三个 APK、`mapping.txt`、`release-manifest.json` 和 `SHA256SUMS`，均已处于 `uploaded` 状态；GitHub 自动生成的源码下载入口不计入这六个附件。该元数据校验不代表下载远端 APK 或映射重新计算哈希，也不代表已比对 `SHA256SUMS` 文件内容。
 
-缺少清单、附件不完整或元数据冲突的已公开版本必须使相关操作失败；不能推测、删除或覆盖公开记录。由维护者依据可信原计划与产物调查，单纯提高新版本也未必能绕过损坏元数据的校验。
+缺少清单、附件不完整或元数据冲突的已公开版本必须使相关操作失败；不能推测来源。Trail / Hearth 的公开记录不可删除或覆盖；Foxfire 滚动 Release 仅在当前清单元数据通过校验后按 2.2 整体替换，清单损坏时同样失败。由维护者依据可信原计划与产物调查，单纯提高新版本也未必能绕过损坏元数据的校验。
 
 ## 8. Actions 使用与故障补跑
 
@@ -163,7 +173,7 @@ Environment 必填变量 **`SIGNING_CERT_SHA256`** 固定预期发布证书身�
 | `date` 显式填写 | 已结束的目标日 | 已结束自然周的周日 | 本次发布固定日期，不得为未来日 |
 | `version` | 留空，读取来源基础版本 | 留空，读取来源基础版本 | 必填，精确匹配准备时 master 的 `VERSION_NAME` |
 
-上述默认值以原始运行 `created_at` 为基准，通过 `--as-of` 传入首次选源；跨日排队或 Re-run 不会把默认日期推进到执行当天。首次运行前确认所选源码已经包含新渠道配置。
+上述默认值以原始运行 `created_at` 为基准，通过 `--as-of` 传入首次选源；跨日排队或 Re-run 不会把默认日期推进到执行当天。首次运行前确认所选源码已经包含新渠道配置。Foxfire 补发只接受比滚动 Release 当前编号更新的日期，更早日期因 versionCode 更低被拒绝（第 4 节）。
 
 选源完成后，工作流在源码构建前将 `release-plan.json` 上传为 **`release-plan-<channel>`** artifact，例如 `release-plan-foxfire`，请求最多保留 **30 天**。计划固定 SHA、日期、Tag、Trail 的 `source_tag`、版本名、版本号和构建任务；无来源的跳过结果也保存在计划中。计划上传失败不能继续构建。先检查选源摘要与计划，再检查构建、签名校验与公开结果。
 
@@ -172,13 +182,13 @@ Environment 必填变量 **`SIGNING_CERT_SHA256`** 固定预期发布证书身�
 - **Re-run jobs / Re-run all jobs**：读取同一个原始 run 的计划并校验后恢复，继续使用原 SHA、选期和版本号；Hearth 不因 master 新增提交而切换来源，Trail 不重新挑选后来发布的 Foxfire，已保存的无来源跳过结果也不会重新选源。重跑仍须通过来源祖先关系、版本与公开产物校验。
 - **新的 Run workflow**：创建新运行，重新选择源码。用于补发时必须显式填写目标 `date`；Hearth 重新冻结准备时的 master，不能把新运行视作旧计划恢复。
 
-原计划过期、同名候选不唯一或重跑时找不到计划，必须停止，不能自动重新选择。手动删除 artifact 后的缺失也适用；即使初次运行尚未成功保存计划，也须新建运行并显式指定选期。新运行仍受已存在 Tag、草稿、同渠道版本号和语义化版本检查约束，不能借此覆盖公开版本。
+原计划过期、同名候选不唯一或重跑时找不到计划，必须停止，不能自动重新选择。手动删除 artifact 后的缺失也适用；即使初次运行尚未成功保存计划，也须新建运行并显式指定选期。新运行仍受已存在 Tag、草稿、同渠道版本号和语义化版本检查约束，不能借此覆盖 Trail / Hearth 公开版本，也不能把 Foxfire 回退到更早日期。
 
 计划按渠道独立。周一部分失败且缺少 Trail 计划时，不能借用 Foxfire 计划，须新建显式目标周日的 Trail 运行；原 Trail 无来源跳过计划不会因后来 Foxfire 成功而改选。GitHub Re-run 还限制在原始运行起 30 天内，重跑不重置该窗口。
 
 分发 APK artifact 按三个 ABI 分开，请求最多保留 **30 天**；仓库或组织的 artifact/log retention 策略可能缩短实际保留期。首次配置须核对 Settings → Actions → General 的实际限制。计划与 APK artifact 的保留期都不等于 Release 附件保留期。
 
-GitHub 定时任务可能延迟、漏跑；公共仓库长期无活动时，计划任务还可能被停用。cron 表达式不是准点发布保证。检查 Actions 运行记录，必要时恢复计划任务并新建运行，以显式 `date` 补发。手动 Trail 可独立执行，但来源仍须是目标周内已成功公开发布的 Foxfire。
+GitHub 定时任务可能延迟、漏跑；公共仓库长期无活动时，计划任务还可能被停用。cron 表达式不是准点发布保证。检查 Actions 运行记录，必要时恢复计划任务并新建运行，以显式 `date` 补发。手动 Trail 可独立执行，但来源仍是滚动 Foxfire Release 中属于目标周的当前构建；被后续日更覆盖的目标周无法重新选源，只能原计划重跑。
 
 ### 8.3 Agent 执行与验证记录
 
