@@ -8,6 +8,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import io.mockk.verify
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
@@ -63,6 +64,21 @@ class AddPlatformViewModelTest {
 
     @After
     fun tearDown() { unmockkObject(PinyinUtils) }
+
+    @Test
+    fun automaticEntryDoesNotBuildUnusedManualIndex() = runTest {
+        load()
+        viewModel.updateInput("GitHub:octocat")
+
+        assertThat(viewModel.uiState.value.isLoading).isFalse()
+        assertThat(viewModel.uiState.value.additions.keys).containsExactly("github")
+        verify(exactly = 0) { PinyinUtils.getContactPinyinInitial(any()) }
+
+        viewModel.openManual()
+        assertThat(viewModel.uiState.value.platforms).isNotEmpty()
+        assertThat(viewModel.uiState.value.platforms.first { it.definition.fieldKey == "github" }.isAdded).isTrue()
+        verify(atLeast = 1) { PinyinUtils.getContactPinyinInitial(any()) }
+    }
 
     @Test
     fun existingAliasAndRepeatedRowsNeverOverwriteAnotherPlatform() = runTest {

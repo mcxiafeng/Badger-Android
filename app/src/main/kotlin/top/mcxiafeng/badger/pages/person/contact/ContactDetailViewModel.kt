@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -102,11 +103,13 @@ class ContactDetailViewModel @Inject constructor(
     /** 联系人当前标签列表 ——
      *  通过 [tagRepository.observeTagsByContact] 订阅 Room Flow（tag 表 JOIN contact_tag），
      *  让 Tag 表的颜色 / 名字 / showDot 等任意字段变更都能立即反映到详情页。
-     *  loadContact 时启动一个新 collect 协程，旧协程自动取消。
+     *  同一联系人持续订阅，切换联系人时取消旧协程。
      */
     private val _tags = MutableStateFlow<List<Tag>>(emptyList())
     val tags: StateFlow<List<Tag>> = _tags.asStateFlow()
     private var tagsCollectJob: Job? = null
+    private var contactLoadJob: Job? = null
+    private var activeContactId: Long? = null
 
     /** AI 生成的候选标签(给 AiTagPreviewDialog) */
     private val _aiTagCandidates = MutableStateFlow<List<AiTagGenerator.TagCandidate>>(emptyList())
@@ -131,43 +134,59 @@ class ContactDetailViewModel @Inject constructor(
     // ========== 数据加载 ==========
 
     fun loadContact(contactId: Long) {
-        viewModelScope.launch {
-            _isLoading.value = true
+        val sameContact = activeContactId == contactId
+        if (sameContact && contactLoadJob?.isActive == true) {
+            Log.d("ContactDetailViewModelTester", "取消过期读取，刷新最新详情")
+        }
+        contactLoadJob?.cancel()
+        activeContactId = contactId
+        _isLoading.value = !sameContact || _contactWithFields.value == null
+        if (!sameContact) {
+            _contactWithFields.value = null
+            _platformData.value = emptyList()
+            _tags.value = emptyList()
+        }
+        if (!sameContact || tagsCollectJob?.isActive != true) observeContactTags(contactId)
+        Log.d("ContactDetailViewModelTester", "加载详情: initial=${_isLoading.value}")
+        contactLoadJob = viewModelScope.launch {
             try {
                 val result = repository.getContactWithFieldsById(contactId)
-                _contactWithFields.value = result
                 val platforms = repository.getContactPlatforms(contactId)
+                ensureActive()
+                _contactWithFields.value = result
                 _platformData.value = platforms
-                Log.d("Tester", "联系人数据已加载: contactId=$contactId")
+                Log.d("ContactDetailViewModelTester", "详情已更新: platforms=${platforms.size}")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e("Tester", "加载联系人失败", e)
+                Log.e("ContactDetailViewModelTester", "加载联系人失败，保留已有详情", e)
             } finally {
-                _isLoading.value = false
+                if (isActive && activeContactId == contactId) _isLoading.value = false
             }
         }
-        // 启动（或切换）tags 的 Room Flow 订阅 —— 取消旧订阅,采集新联系人的 tag 表 Flow,
-        // 任意 tag 字段(颜色 / 名字 / showDot)变更都会自动更新 [tags]。
+    }
+
+    private fun observeContactTags(contactId: Long) {
         tagsCollectJob?.cancel()
+        Log.d("ContactDetailViewModelTester", "切换联系人标签订阅")
         tagsCollectJob = viewModelScope.launch {
             try {
                 tagRepository.observeTagsByContact(contactId).collect { list ->
                     _tags.value = list
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e("ContactDetailViewModel", "observeTagsByContact failed contactId=$contactId", e)
+                Log.e("ContactDetailViewModelTester", "观察联系人标签失败", e)
             }
         }
     }
 
     fun reloadContact(contactId: Long) {
-        viewModelScope.launch {
-            val result = repository.getContactWithFieldsById(contactId)
-            _contactWithFields.value = result
-            val platforms = repository.getContactPlatforms(contactId)
-            _platformData.value = platforms
-            val tags = tagRepository.getTagsByContact(contactId)
-            _tags.value = tags
-        }
+        Log.d("ContactDetailViewModelTester", "主动刷新详情")
+        contactLoadJob?.cancel()
+        contactLoadJob = null
+        loadContact(contactId)
     }
 
     // ========== Bio / Tags 改动 ==========

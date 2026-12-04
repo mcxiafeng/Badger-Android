@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.assert
@@ -199,6 +200,37 @@ class AddPlatformScreenTest {
         composeRule.waitForIdle()
         custom.performClick()
         composeRule.onNodeWithText("平台名称").assertIsDisplayed()
+    }
+
+    @Test
+    fun formErrorKeepsItsLayoutUntilTheExitAnimationFinishes() {
+        mount()
+        composeRule.runOnIdle {
+            viewModel.openManual()
+            viewModel.selectPlatform("")
+            viewModel.updateCustomName("x".repeat(41))
+            viewModel.updateAccount("account")
+            viewModel.addManualEntry()
+        }
+        composeRule.waitForIdle()
+        val message = requireNotNull(viewModel.uiState.value.error)
+        composeRule.onNodeWithText(message).assertExists()
+        val form = composeRule.onNodeWithTag("add_platform_body_FORM")
+        val initialBounds = form.getUnclippedBoundsInRoot()
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnIdle { viewModel.back() }
+        composeRule.mainClock.advanceTimeBy(48)
+        composeRule.onNodeWithText(message).assertExists()
+        val exitingBounds = form.getUnclippedBoundsInRoot()
+        assertThat((exitingBounds.bottom - exitingBounds.top).value)
+            .isEqualTo((initialBounds.bottom - initialBounds.top).value)
+
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(message).assertDoesNotExist()
+        form.assertDoesNotExist()
+        composeRule.onNodeWithText("自定义平台").assertIsDisplayed()
     }
 
     private fun selectLetter(letter: String) {

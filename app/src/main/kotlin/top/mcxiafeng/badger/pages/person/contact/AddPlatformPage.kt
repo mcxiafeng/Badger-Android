@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
@@ -45,8 +46,12 @@ import top.yukonga.miuix.kmp.basic.Text
 private const val ADD_PLATFORM_SKELETON_ROW_COUNT = 6
 
 @Composable
-fun AddPlatformPage(contactId: Long, onBack: () -> Unit, onSaved: () -> Unit = onBack) {
-    val viewModel: AddPlatformViewModel = hiltViewModel()
+internal fun AddPlatformPage(
+    contactId: Long,
+    onBack: () -> Unit,
+    onSaved: () -> Unit = onBack,
+    viewModel: AddPlatformViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showDiscard by rememberSaveable { mutableStateOf(false) }
@@ -55,7 +60,11 @@ fun AddPlatformPage(contactId: Long, onBack: () -> Unit, onSaved: () -> Unit = o
             if (state.hasDraft) showDiscard = true else onBack()
         }
     }
-    BackHandler(onBack = requestBack)
+    val interceptBack = state.step != AddPlatformStep.AUTOMATIC || state.hasDraft || state.isSaving
+    BackHandler(enabled = interceptBack, onBack = requestBack)
+    LaunchedEffect(interceptBack) {
+        Log.d("AddPlatformPageTester", "返回处理: intercept=$interceptBack")
+    }
     LaunchedEffect(contactId) { viewModel.load(contactId) }
     LaunchedEffect(state.isSaved) {
         if (state.isSaved) {
@@ -120,10 +129,14 @@ internal fun AddPlatformScreen(
                 .padding(horizontal = BadgerSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
                 PlatformStepContent(state, Modifier.weight(1f)) { snapshot ->
-                    AddPlatformBody(snapshot, onInputChange, onManual, onQueryChange, onSelect,
-                        onRemovePending, onAccountChange, onAuxiliaryChange, onNameChange, onCustomNameChange)
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
+                        Box(Modifier.weight(1f).testTag("add_platform_body_${snapshot.step.name}")) {
+                            AddPlatformBody(snapshot, onInputChange, onManual, onQueryChange, onSelect,
+                                onRemovePending, onAccountChange, onAuxiliaryChange, onNameChange, onCustomNameChange)
+                        }
+                        snapshot.error?.let { PlatformInputError(it) }
+                    }
                 }
-                state.error?.let { PlatformInputError(it) }
                 AddPlatformSubmitButton(state, onSubmit, Modifier.padding(bottom = BadgerSpacing.lg))
             }
         }

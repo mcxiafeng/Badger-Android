@@ -4,12 +4,16 @@ import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -145,6 +149,103 @@ class ContactDetailViewModelTest {
         advanceUntilIdle()
 
         assertThat(viewModel.isLoading.value).isFalse()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun returningToLoadedContact_keepsContentWhileRefreshingAndReusesSubscriptions() = runTest {
+        coEvery { repository.getContactWithFieldsById(1L) } returns testContactWithFields
+        coEvery { repository.getContactPlatforms(1L) } returns listOf(testPlatform)
+        coEvery { tagRepository.observeTagsByContact(1L) } returns MutableStateFlow(emptyList())
+        viewModel.loadContact(1L)
+        advanceUntilIdle()
+
+        val refreshGate = CompletableDeferred<Unit>()
+        val updated = testContactWithFields.copy(contact = testContact.copy(name = "已修改"))
+        val addedPlatform = testPlatform.copy(platformKey = "github", value = "octocat")
+        coEvery { repository.getContactWithFieldsById(1L) } coAnswers {
+            refreshGate.await()
+            updated
+        }
+        coEvery { repository.getContactPlatforms(1L) } returns listOf(testPlatform, addedPlatform)
+        viewModel.loadContact(1L)
+        viewModel.loadContact(1L)
+        runCurrent()
+
+        assertThat(viewModel.isLoading.value).isFalse()
+        assertThat(viewModel.contactWithFields.value).isEqualTo(testContactWithFields)
+        assertThat(viewModel.platformData.value).containsExactly(testPlatform)
+        coVerify(exactly = 2) { repository.getContactWithFieldsById(1L) }
+        coVerify(exactly = 1) { tagRepository.observeTagsByContact(1L) }
+
+        refreshGate.complete(Unit)
+        advanceUntilIdle()
+        assertThat(viewModel.isLoading.value).isFalse()
+        assertThat(viewModel.contactWithFields.value).isEqualTo(updated)
+        assertThat(viewModel.platformData.value).containsExactly(testPlatform, addedPlatform)
+    }
+
+    @Test
+    fun refreshFailure_keepsPreviouslyLoadedDetailsAndPlatforms() = runTest {
+        coEvery { repository.getContactWithFieldsById(1L) } returns testContactWithFields
+        coEvery { repository.getContactPlatforms(1L) } returns listOf(testPlatform)
+        viewModel.loadContact(1L)
+        advanceUntilIdle()
+
+        coEvery { repository.getContactWithFieldsById(1L) } returns
+            testContactWithFields.copy(contact = testContact.copy(name = "新资料"))
+        coEvery { repository.getContactPlatforms(1L) } throws IllegalStateException("read failed")
+        viewModel.reloadContact(1L)
+        advanceUntilIdle()
+
+        assertThat(viewModel.isLoading.value).isFalse()
+        assertThat(viewModel.contactWithFields.value).isEqualTo(testContactWithFields)
+        assertThat(viewModel.platformData.value).containsExactly(testPlatform)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun returningAfterSave_replacesAnInFlightReadOfOldPlatforms() = runTest {
+        coEvery { repository.getContactWithFieldsById(1L) } returns testContactWithFields
+        coEvery { repository.getContactPlatforms(1L) } returns listOf(testPlatform)
+        viewModel.loadContact(1L)
+        advanceUntilIdle()
+
+        val oldReadGate = CompletableDeferred<Unit>()
+        coEvery { repository.getContactPlatforms(1L) } coAnswers {
+            oldReadGate.await()
+            listOf(testPlatform)
+        }
+        viewModel.loadContact(1L)
+        runCurrent()
+        val addedPlatform = testPlatform.copy(platformKey = "github", value = "octocat")
+        coEvery { repository.getContactPlatforms(1L) } returns listOf(testPlatform, addedPlatform)
+        viewModel.loadContact(1L)
+        advanceUntilIdle()
+        oldReadGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertThat(viewModel.isLoading.value).isFalse()
+        assertThat(viewModel.platformData.value).containsExactly(testPlatform, addedPlatform)
+    }
+
+    @Test
+    fun refreshingSameContact_restartsAFailedTagSubscription() = runTest {
+        coEvery { repository.getContactWithFieldsById(1L) } returns testContactWithFields
+        coEvery { repository.getContactPlatforms(1L) } returns emptyList()
+        coEvery { tagRepository.observeTagsByContact(1L) } returns flow {
+            throw IllegalStateException("observer failed")
+        }
+        viewModel.loadContact(1L)
+        advanceUntilIdle()
+        val tag = Tag(id = 10L, name = "同学", color = 0xFF1976D2L)
+        coEvery { tagRepository.observeTagsByContact(1L) } returns MutableStateFlow(listOf(tag))
+        viewModel.loadContact(1L)
+        advanceUntilIdle()
+
+        assertThat(viewModel.isLoading.value).isFalse()
+        assertThat(viewModel.tags.value).containsExactly(tag)
+        coVerify(exactly = 2) { tagRepository.observeTagsByContact(1L) }
     }
 
     // ========== updateName ==========

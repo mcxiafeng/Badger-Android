@@ -280,6 +280,10 @@ internal class AddPlatformViewModel @Inject constructor(
 
     private fun refreshPlatformList() {
         val state = _uiState.value
+        if (state.step != AddPlatformStep.MANUAL) {
+            Log.d(TAG, "当前未显示手动列表，跳过平台索引计算")
+            return
+        }
         val query = state.query.trim()
         val occupied = occupiedKeys()
         val items = platformItems.filter { item ->
