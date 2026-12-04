@@ -1,6 +1,5 @@
 package top.mcxiafeng.badger.viewmodels
 
-import android.content.Context
 import androidx.lifecycle.ViewModelStore
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
@@ -36,14 +35,12 @@ class PersonViewModelTest {
     private lateinit var repository: ContactRepository
     private lateinit var userProfileRepository: UserProfileRepository
     private lateinit var tagRepository: TagRepository
-    private lateinit var appContext: Context
     private val store = ViewModelStore()
 
     @Before fun setup() {
         repository = mockk(relaxed = true)
         userProfileRepository = mockk(relaxed = true)
         tagRepository = mockk(relaxed = true)
-        appContext = mockk(relaxed = true)
         every { repository.getLetterIndex() } returns flowOf(listOf(LetterCount("Z", 1), LetterCount("L", 1)))
         every { repository.observeContactById(any()) } returns flowOf(null)
         every { repository.observePersonSections(any()) } returns flowOf(emptyList())
@@ -52,7 +49,7 @@ class PersonViewModelTest {
     }
 
     @After fun close() { store.clear() }
-    private fun viewModel() = PersonViewModel(repository, userProfileRepository, tagRepository, appContext).also { store.put("person", it) }
+    private fun viewModel() = PersonViewModel(repository, userProfileRepository, tagRepository).also { store.put("person", it) }
 
     @Test fun updateSearchQuery_updatesState() = runTest {
         val vm = viewModel()

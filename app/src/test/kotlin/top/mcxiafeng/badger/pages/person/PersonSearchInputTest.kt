@@ -155,7 +155,7 @@ class PersonSearchInputTest {
         every { contacts.observePersonSections(any()) } answers {
             flowOf(if (CONTACT_NAME.startsWith(firstArg<String>())) listOf(PersonContactSection("", 0, "", 0, 1)) else emptyList())
         }
-        mountContacts { PersonViewModel(contacts, profile, tags, mockk(relaxed = true)) }
+        mountContacts { PersonViewModel(contacts, profile, tags) }
     }
 
     @OptIn(DelicateCoilApi::class)
@@ -189,6 +189,7 @@ class PersonSearchInputTest {
                     onCreateContact = { nav.push(Route.CreateContact()) },
                     onContactClick = {},
                     onSearch = { nav.push(Route.ContactSearch) },
+                    onImport = {},
                 )
             }
             entry<Route.CreateContact> {
@@ -480,7 +481,7 @@ class PersonSearchInputTest {
         val row = composeRule.onNodeWithText(CONTACT_NAME)
         composeRule.waitUntil(WAIT_TIMEOUT_MS) { row.isDisplayed() }
         composeRule.onNodeWithContentDescription("更多").performClick()
-        composeRule.onNodeWithText("从 QAuxiliary 导入 QQ 好友").assertIsDisplayed()
+        composeRule.onNodeWithText("导入 QQ 好友").assertIsDisplayed()
         composeRule.onNodeWithText("多选").performClick()
 
         assertSelectedCount(0)

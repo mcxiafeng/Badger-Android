@@ -1,10 +1,7 @@
 package top.mcxiafeng.badger.pages.person
 
 import android.util.Log
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -47,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -91,13 +87,13 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun PersonRoute(
     accountSync: AccountViewModel, onScan: () -> Unit, onCreateContact: () -> Unit,
-    onContactClick: (Long) -> Unit, onSearch: () -> Unit,
+    onContactClick: (Long) -> Unit, onSearch: () -> Unit, onImport: () -> Unit,
 ) {
     val viewModel: PersonViewModel = hiltViewModel()
     val appViewModel: AppViewModel = hiltViewModel()
     val tick by appViewModel.userProfileTick.collectAsStateWithLifecycle()
     LaunchedEffect(tick) { viewModel.refreshUserProfile() }
-    PersonScreen(viewModel, onScan, onCreateContact, onContactClick, onSearch, accountSync)
+    PersonScreen(viewModel, onScan, onCreateContact, onContactClick, onSearch, accountSync, onImport)
 }
 
 @Composable
@@ -105,6 +101,7 @@ internal fun PersonScreen(
     viewModel: PersonViewModel, onScan: () -> Unit, onCreateContact: () -> Unit,
     onContactClick: (Long) -> Unit, onSearch: () -> Unit,
     accountSync: AccountViewModel? = null,
+    onImport: (() -> Unit)? = null,
 ) {
     val session by viewModel.pagingSession.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
@@ -117,7 +114,7 @@ internal fun PersonScreen(
         Log.d("PersonPageTester", "Selection immersive request; hideMainNav=${selection.enabled}")
     }
     BackHandler(enabled = selection.enabled, onBack = viewModel::exitSelection)
-    Scaffold(topBar = { PersonTopBar(viewModel, selection, contactCount, onSearch, onCreateContact) },
+    Scaffold(topBar = { PersonTopBar(viewModel, selection, contactCount, onSearch, onCreateContact, onImport) },
         floatingActionButton = { PersonScanButton(!selection.enabled, onScan) },
         bottomBar = { if (selection.enabled) PersonSelectionActionBar(viewModel, selection) }) { padding ->
         val modifier = Modifier.fillMaxSize()
@@ -133,17 +130,13 @@ internal fun PersonScreen(
         }
     }
     PersonSelectionFeedback(viewModel)
-    PersonImportDialogs(viewModel)
 }
 
 @Composable
 private fun PersonTopBar(
     viewModel: PersonViewModel, selection: PersonSelectionState, contactCount: Int,
-    onSearch: () -> Unit, onCreateContact: () -> Unit,
+    onSearch: () -> Unit, onCreateContact: () -> Unit, onImport: (() -> Unit)?,
 ) {
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) viewModel.onQAuxvFileSelected(uri)
-    }
     LaunchedEffect(selection.enabled) {
         Log.d("PersonPageTester", "Top bar mode; selection=${selection.enabled}; contacts=$contactCount")
     }
@@ -160,7 +153,6 @@ private fun PersonTopBar(
             actions = { PersonSelectAllButton(viewModel, selection) },
         )
     } else {
-        val context = LocalContext.current
         PageActionBar(title = "联系人", subtitle = "共 $contactCount 位", actions = {
             GlassActionGroup {
                 IconButton(
@@ -174,11 +166,7 @@ private fun PersonTopBar(
                 PersonMoreMenu(
                     onSelect = viewModel::enterSelection,
                     onCreateContact = onCreateContact,
-                    onImport = {
-                        Log.d("PersonPageTester", "Open QAuxv import file picker")
-                        Toast.makeText(context, "请选择 QAuxv 导出的 JSON 好友文件", Toast.LENGTH_LONG).show()
-                        launcher.launch("*/*")
-                    },
+                    onImport = onImport,
                 )
             }
         })

@@ -1,7 +1,5 @@
 package top.mcxiafeng.badger.pages.person
 
-import android.content.Context
-import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -13,7 +11,6 @@ import androidx.paging.cachedIn
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -32,19 +29,12 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.data.PersonContactAnchor
 import top.mcxiafeng.badger.data.PersonContactRow
 import top.mcxiafeng.badger.data.PersonContactSection
 import top.mcxiafeng.badger.data.MY_CONTACT_ID
-import top.mcxiafeng.badger.data.QAuxvConflictAction
-import top.mcxiafeng.badger.data.QAuxvFriendEntry
-import top.mcxiafeng.badger.data.QAuxvFriendImporter
-import top.mcxiafeng.badger.data.QAuxvImportProgress
-import top.mcxiafeng.badger.data.QAuxvImportSummary
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.UserProfile
-import top.mcxiafeng.badger.data.account.AccountScopedContext
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.repository.UserProfileRepository
@@ -74,7 +64,6 @@ class PersonViewModel @Inject constructor(
     private val repository: ContactRepository,
     private val userProfileRepository: UserProfileRepository,
     private val tagRepository: TagRepository,
-    @AccountScopedContext private val appContext: Context,
 ) : ViewModel() {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery = _searchQuery.asStateFlow()
@@ -267,85 +256,6 @@ class PersonViewModel @Inject constructor(
         }
     }
 
-    // ========== QAuxv 导入流程 ==========
-    private val _qaImportState = MutableStateFlow<QAuxvImportState>(QAuxvImportState.Idle)
-    val qaImportState: StateFlow<QAuxvImportState> = _qaImportState.asStateFlow()
-    private val _qaImportResult = MutableStateFlow<QAuxvImportSummary?>(null)
-    val qaImportResult = _qaImportResult.asStateFlow()
-    private val _qaImportError = MutableStateFlow<String?>(null)
-    val qaImportError = _qaImportError.asStateFlow()
-    private val _qaImportProgress = MutableStateFlow<QAuxvImportProgress?>(null)
-    val qaImportProgress = _qaImportProgress.asStateFlow()
-
-    fun onQAuxvFileSelected(uri: Uri) {
-        viewModelScope.launch {
-            _qaImportState.value = QAuxvImportState.Parsing
-            _qaImportError.value = null
-            try {
-                val text = withContext(Dispatchers.IO) {
-                    appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: throw IllegalArgumentException("无法读取文件")
-                }
-                val entries = QAuxvFriendImporter.parse(text)
-                Log.d(TAG, "onQAuxvFileSelected: parsed ${entries.size} entries")
-                val existing = repository.findExistingQQContacts(entries)
-                _qaImportState.value = QAuxvImportState.Preview(entries, existing, entries.map { it.uin }.toSet())
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Log.e(TAG, "onQAuxvFileSelected failed", error)
-                _qaImportError.value = error.message ?: "解析文件失败"
-                _qaImportState.value = QAuxvImportState.Idle
-            }
-        }
-    }
-
-    fun togglePreviewCheck(uin: Long, checked: Boolean) {
-        val current = _qaImportState.value as? QAuxvImportState.Preview ?: return
-        _qaImportState.value = current.copy(checkedUins = if (checked) current.checkedUins + uin else current.checkedUins - uin)
-    }
-
-    fun selectAllPreview() {
-        val current = _qaImportState.value as? QAuxvImportState.Preview ?: return
-        _qaImportState.value = current.copy(checkedUins = current.entries.map { it.uin }.toSet())
-    }
-
-    fun deselectAllPreview() {
-        val current = _qaImportState.value as? QAuxvImportState.Preview ?: return
-        _qaImportState.value = current.copy(checkedUins = emptySet())
-    }
-
-    fun cancelImport() {
-        Log.d(TAG, "Cancel import")
-        _qaImportState.value = QAuxvImportState.Idle
-    }
-
-    fun commitImport(decisions: List<Triple<QAuxvFriendEntry, Long?, QAuxvConflictAction>>) {
-        viewModelScope.launch {
-            _qaImportState.value = QAuxvImportState.Importing
-            _qaImportProgress.value = null
-            try {
-                _qaImportResult.value = repository.importQAuxvFriends(decisions, appContext) { _qaImportProgress.value = it }
-                Log.d(TAG, "QAuxv import completed")
-                _qaImportState.value = QAuxvImportState.Idle
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Log.e(TAG, "commitImport failed", error)
-                _qaImportError.value = error.message ?: "导入失败"
-                _qaImportState.value = QAuxvImportState.Idle
-            } finally {
-                _qaImportProgress.value = null
-            }
-        }
-    }
-
-    fun consumeImportResult() {
-        _qaImportResult.value = null
-        _qaImportError.value = null
-        _qaImportProgress.value = null
-    }
-
     companion object {
         private const val TAG = "PersonViewModelTester"
         private val ACCOUNT_ID_PATTERN = Regex("""@?[\p{L}\p{N}_][\p{L}\p{N}_.-]*""")
@@ -357,15 +267,4 @@ class PersonViewModel @Inject constructor(
             prefetchDistance = PAGE_SIZE / 2, enablePlaceholders = true,
             maxSize = MAX_CACHED_CONTACTS, jumpThreshold = PAGE_SIZE * 3)
     }
-}
-
-sealed class QAuxvImportState {
-    data object Idle : QAuxvImportState()
-    data object Parsing : QAuxvImportState()
-    data class Preview(
-        val entries: List<QAuxvFriendEntry>,
-        val existingContactIdByUin: Map<Long, Long>,
-        val checkedUins: Set<Long>,
-    ) : QAuxvImportState()
-    data object Importing : QAuxvImportState()
 }

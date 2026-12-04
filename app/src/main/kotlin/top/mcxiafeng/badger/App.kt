@@ -61,6 +61,7 @@ import top.mcxiafeng.badger.pages.person.contact.AddPlatformPage
 import top.mcxiafeng.badger.pages.person.contact.CreateContactPage
 import top.mcxiafeng.badger.pages.person.ContactSearchRoute
 import top.mcxiafeng.badger.pages.person.PersonRoute
+import top.mcxiafeng.badger.pages.person.QAuxvImportPage
 import top.mcxiafeng.badger.pages.todo.TodoContactPickResults
 import top.mcxiafeng.badger.pages.todo.TodoContactPickerPage
 import top.mcxiafeng.badger.pages.todo.TodoEditorPage
@@ -299,6 +300,10 @@ private fun AppRoutes(
                     appViewModel.refreshUserProfile()
                     navController.pop()
                 })
+        }
+
+        entry<Route.QAuxvImport> {
+            QAuxvImportPage(onBack = { navController.pop() })
         }
 
         entry<Route.ContactSearch> {
@@ -569,6 +574,10 @@ private fun MainContactsTab(navController: NavController, accountSync: AccountVi
     PersonRoute(
         accountSync = accountSync,
         onScan = { navController.pushUnique(Route.Scanner()) },
+        onImport = {
+            Log.d("AppTester", "Open QQ friend import page")
+            navController.pushUnique(Route.QAuxvImport)
+        },
         onCreateContact = {
             if (navController.backStack.lastOrNull() == Route.MainTabs) {
                 Log.d("AppTester", "从名片夹打开完整名片草稿")

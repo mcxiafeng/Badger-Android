@@ -85,7 +85,7 @@ class TodoContactPickerPageTest {
         val profile = mockk<UserProfileRepository>(relaxed = true).also {
             every { it.getUserProfile() } returns flowOf(null)
         }
-        val viewModel = PersonViewModel(contacts, profile, mockk<TagRepository>(relaxed = true), mockk(relaxed = true))
+        val viewModel = PersonViewModel(contacts, profile, mockk<TagRepository>(relaxed = true))
         compose.setContent {
             MiuixTheme {
                 RetainedPopupHost {
