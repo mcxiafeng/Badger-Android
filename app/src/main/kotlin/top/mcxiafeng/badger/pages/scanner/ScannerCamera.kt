@@ -85,9 +85,12 @@ internal fun CameraPreview(
     val cameraProviderFuture = remember { ProcessCameraProvider.getInstance(context) }
     val previewView = remember { PreviewView(context) }
     val currentIsScanningPaused by rememberUpdatedState(isScanningPaused)
+    val currentOnQrCodeDetected by rememberUpdatedState(onQrCodeDetected)
     val currentOnQrCodesWithBounds by rememberUpdatedState(onQrCodesWithBounds)
     val currentOnTextBlocksDetected by rememberUpdatedState(onTextBlocksDetected)
     val currentAiOcrEnabled by rememberUpdatedState(aiOcrEnabled)
+    val currentMode by rememberUpdatedState(mode)
+    val currentIsFlashOn by rememberUpdatedState(isFlashOn)
 
     var camera by remember { mutableStateOf<Camera?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
@@ -163,8 +166,10 @@ internal fun CameraPreview(
         }
     }
 
-    // 绑定相机用例
-    LaunchedEffect(cameraProviderFuture, isFlashOn, mode) {
+    // 绑定相机用例：只在 provider 就绪时绑定一次。
+    // 模式/闪光灯不在 key 内——切换时整组重绑会导致相机 REOPENING + TextureView 重建，
+    // 实测产生 ~330ms 黑窗并触发进入动画卡顿；两者改由 analyzer 内部读取 rememberUpdatedState。
+    LaunchedEffect(cameraProviderFuture) {
         val cameraProvider = cameraProviderFuture.get()
 
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -196,9 +201,9 @@ internal fun CameraPreview(
                 analysis.setAnalyzer(analyzerExecutor) { imageProxy ->
                     if (currentIsScanningPaused) {
                         imageProxy.close()
-                    } else if (mode == CameraMode.SCAN) {
-                        processImageForQR(imageProxy, onQrCodeDetected)
-                    } else if (mode == CameraMode.PHOTO) {
+                    } else if (currentMode == CameraMode.SCAN) {
+                        processImageForQR(imageProxy, currentOnQrCodeDetected)
+                    } else if (currentMode == CameraMode.PHOTO) {
                         analyzePhotoFrame(imageProxy, currentOnQrCodesWithBounds, currentOnTextBlocksDetected, currentAiOcrEnabled, textRecognizer)
                     } else {
                         imageProxy.close()
@@ -215,10 +220,15 @@ internal fun CameraPreview(
                 imageCapture,
                 imageAnalyzer
             )
-            camera?.cameraControl?.enableTorch(isFlashOn)
+            camera?.cameraControl?.enableTorch(currentIsFlashOn)
         } catch (e: Exception) {
             Log.e("Tester", "相机绑定失败", e)
         }
+    }
+
+    // 闪光灯开关只切换 torch，不触发相机重绑
+    LaunchedEffect(isFlashOn, camera) {
+        camera?.cameraControl?.enableTorch(isFlashOn)
     }
 
     // 监听拍照触发器

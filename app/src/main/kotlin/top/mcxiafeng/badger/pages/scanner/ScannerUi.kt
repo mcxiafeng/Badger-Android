@@ -30,6 +30,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -226,7 +228,12 @@ internal fun ScanLineOverlay(modifier: Modifier = Modifier) {
     val accentColor = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary
 
     Box(modifier = modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        // 镂空依赖 BlendMode.Clear：必须离屏合成，否则 Clear 直接作用于窗口，
+        // 会连同下层相机 TextureView 的像素一起擦成透明，取景框中央显示为黑。
+        Canvas(modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        ) {
             val left = (size.width - boxSizePx) / 2
             val top = (size.height - boxSizePx) / 2 - offsetTop
             val right = left + boxSizePx
