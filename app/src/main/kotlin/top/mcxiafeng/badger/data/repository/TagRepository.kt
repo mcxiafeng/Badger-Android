@@ -27,6 +27,12 @@ interface TagRepository {
 
     suspend fun getTagById(id: Long): Tag?
 
+    /** 精确查重（忽略 ASCII 大小写），不使用有数量上限的模糊搜索。 */
+    suspend fun getTagByNameIgnoreCase(name: String): Tag?
+
+    /** 原子保存编辑器字段；新建时拒绝同名，编辑时保留来源、创建时间及关联。 */
+    suspend fun saveTag(tagId: Long?, name: String, color: Long, showDot: Boolean): Long
+
     /** 同名复用：返回现存 tag 的 id；不存在则插入并返回新 id */
     suspend fun upsertTag(name: String, color: Long = 0xFF1976D2L, source: String = "manual"): Long
 

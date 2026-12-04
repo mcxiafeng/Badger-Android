@@ -555,6 +555,10 @@ interface TagDao {
     @Query("SELECT * FROM tags WHERE name = :name LIMIT 1")
     suspend fun getTagByName(name: String): Tag?
 
+    /** 编辑器精确查重，不受模糊搜索结果数量限制。 */
+    @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun getTagByNameIgnoreCase(name: String): Tag?
+
     /** 插入标签（同 name 由 unique 索引拦截，调用方负责先查再建） */
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTag(tag: Tag): Long
@@ -565,7 +569,14 @@ interface TagDao {
 
     /** 重命名标签 */
     @Query("UPDATE tags SET name = :newName, pinyinInitial = :newPinyinInitial WHERE id = :id")
-    suspend fun renameTag(id: Long, newName: String, newPinyinInitial: String)
+    suspend fun renameTag(id: Long, newName: String, newPinyinInitial: String): Int
+
+    /** 列级更新，避免用旧快照覆盖名称、来源或色点设置。 */
+    @Query("UPDATE tags SET color = :color WHERE id = :id")
+    suspend fun setTagColor(id: Long, color: Long): Int
+
+    @Query("UPDATE tags SET name = :name, pinyinInitial = :pinyinInitial, color = :color, showDot = :showDot WHERE id = :id")
+    suspend fun updateTagEditorFields(id: Long, name: String, pinyinInitial: String, color: Long, showDot: Boolean): Int
 
     /**
      * 仅更新 pinyinInitial（name 不变）。
@@ -577,7 +588,7 @@ interface TagDao {
 
     /** 设置标签列表项右侧色点显示开关 */
     @Query("UPDATE tags SET showDot = :show WHERE id = :id")
-    suspend fun setTagDotVisible(id: Long, show: Boolean)
+    suspend fun setTagDotVisible(id: Long, show: Boolean): Int
 
     /** 按名字模糊搜索标签(LIKE '%...%') */
     @Query("SELECT * FROM tags WHERE name LIKE '%' || :query || '%' ORDER BY pinyinInitial ASC, name ASC LIMIT 30")
@@ -585,7 +596,7 @@ interface TagDao {
 
     /** 删除标签（关联行由 FK CASCADE 自动清理） */
     @Query("DELETE FROM tags WHERE id = :id")
-    suspend fun deleteTagById(id: Long)
+    suspend fun deleteTagById(id: Long): Int
 }
 
 /**
@@ -603,6 +614,13 @@ interface ContactTagDao {
     /** 批量插入/替换 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCrossRefs(refs: List<ContactTagCrossRef>)
+
+    /** 合并时只补缺失关联，保留已存在目标关联的所有元数据。 */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissingCrossRefs(refs: List<ContactTagCrossRef>)
+
+    @Query("SELECT * FROM contact_tag WHERE tagId = :tagId")
+    suspend fun getCrossRefsByTag(tagId: Long): List<ContactTagCrossRef>
 
     /** 移除单个 (contactId, tagId) 关联 */
     @Query("DELETE FROM contact_tag WHERE contactId = :contactId AND tagId = :tagId")

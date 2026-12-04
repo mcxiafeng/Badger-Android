@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.settings
 
+import androidx.compose.runtime.Immutable
 import top.mcxiafeng.badger.data.Tag
 
 /**
@@ -46,19 +47,28 @@ enum class TagSortMode(val label: String) {
  * - [Success] 列表可用；[filterMode] / [sortMode] 控制展示，[selectedIds] 是多选态下的勾选
  * - [Error] 异常态（一般通过 Snackbar 反馈瞬时错误；该 state 用于致命失败）
  */
+@Immutable
 sealed interface TagManagerUiState {
     data object Loading : TagManagerUiState
 
+    @Immutable
     data class Success(
         val tags: List<Tag>,
         val filterMode: TagFilterMode = TagFilterMode.All,
         val sortMode: TagSortMode = TagSortMode.Alphabetical,
         val selectedIds: Set<Long> = emptySet(),
         val multiSelect: Boolean = false,
+        val query: String = "",
+        val isWorking: Boolean = false,
     ) : TagManagerUiState {
-        /** 按当前 filter + sort 渲染的展示列表 */
+        /** 展示与全选共用同一套搜索、来源和排序规则。 */
         val visibleTags: List<Tag>
-            get() = sortMode.sort(tags.filter(filterMode::matches))
+            get() {
+                val search = query.trim()
+                return sortMode.sort(tags.filter {
+                    filterMode.matches(it) && it.name.contains(search, ignoreCase = true)
+                })
+            }
     }
 
     data class Error(val message: String) : TagManagerUiState

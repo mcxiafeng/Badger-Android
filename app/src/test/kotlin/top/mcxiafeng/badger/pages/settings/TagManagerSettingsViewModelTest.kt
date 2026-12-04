@@ -1,18 +1,24 @@
 package top.mcxiafeng.badger.pages.settings
 
+import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -43,13 +49,19 @@ class TagManagerSettingsViewModelTest {
     fun setup() {
         tagRepository = mockk(relaxed = true)
         every { tagRepository.observeAllTags() } returns tagsFlow
+        coEvery { tagRepository.getTagByNameIgnoreCase(any()) } returns null
+    }
+
+    @After
+    fun tearDown() {
+        if (::viewModel.isInitialized) viewModel.viewModelScope.cancel()
     }
 
     /**
      * 创建 VM 并在 backgroundScope 启动一个持续 collector，激活 stateIn(WhileSubscribed) 的数据发射。
      * 每个测试调用一次即可（返回 viewModel 便于链式调用）。
      */
-    private fun kotlinx.coroutines.test.TestScope.createViewModel(): TagManagerSettingsViewModel {
+    private fun TestScope.createViewModel(): TagManagerSettingsViewModel {
         val vm = TagManagerSettingsViewModel(tagRepository)
         backgroundScope.launch { vm.uiState.collect { } }
         return vm
@@ -172,7 +184,7 @@ class TagManagerSettingsViewModelTest {
 
     @Test
     fun observeAllTags_error_setsErrorState() = runTest {
-        val errorFlow = kotlinx.coroutines.flow.flow<List<Tag>> {
+        val errorFlow = flow<List<Tag>> {
             throw RuntimeException("db down")
         }
         every { tagRepository.observeAllTags() } returns errorFlow
@@ -222,7 +234,7 @@ class TagManagerSettingsViewModelTest {
         advanceUntilIdle()
 
         val conflict = Tag(id = 99L, name = "重复")
-        coEvery { tagRepository.searchTagsByName("重复") } returns listOf(conflict)
+        coEvery { tagRepository.getTagByNameIgnoreCase("重复") } returns conflict
 
         viewModel.onEvent(TagManagerEvent.Rename(1L, "重复"))
         advanceUntilIdle()
@@ -235,7 +247,7 @@ class TagManagerSettingsViewModelTest {
         viewModel = createViewModel()
         advanceUntilIdle()
 
-        coEvery { tagRepository.searchTagsByName("新名") } returns emptyList()
+        coEvery { tagRepository.getTagByNameIgnoreCase("新名") } returns null
 
         viewModel.onEvent(TagManagerEvent.Rename(1L, "新名"))
         advanceUntilIdle()
@@ -392,5 +404,173 @@ class TagManagerSettingsViewModelTest {
         val msg = collected.await()
         assertThat(msg).isInstanceOf(TagManagerMessage.Info::class.java)
         assertThat(msg.text).contains("hello")
+    }
+
+    @Test
+    fun searchAndSourceChanges_clearSelection_andSelectAllUsesVisibleResultsImmediately() = runTest {
+        tagsFlow.value = listOf(
+            Tag(id = 1L, name = "Alpha", source = "manual"),
+            Tag(id = 2L, name = "ALPHA AI", source = "ai"),
+            Tag(id = 3L, name = "Beta", source = "manual"),
+        )
+        viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.onEvent(TagManagerEvent.EnterMultiSelect(3L))
+        viewModel.onEvent(TagManagerEvent.ChangeQuery(" alpha "))
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).selectedIds).isEmpty()
+        viewModel.onEvent(TagManagerEvent.SelectAll)
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).selectedIds).containsExactly(1L, 2L)
+        viewModel.onEvent(TagManagerEvent.ChangeFilter(TagFilterMode.Ai))
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).selectedIds).isEmpty()
+        viewModel.onEvent(TagManagerEvent.SelectAll)
+        val state = viewModel.uiState.value as TagManagerUiState.Success
+        assertThat(state.selectedIds).containsExactlyElementsIn(state.visibleTags.map { it.id })
+        assertThat(state.selectedIds).containsExactly(2L)
+    }
+
+    @Test
+    fun backgroundRename_removesOnlySelectionsOutsideSearchResults() = runTest {
+        tagsFlow.value = listOf(Tag(id = 1L, name = "Alpha one"), Tag(id = 2L, name = "Alpha two"))
+        viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.onEvent(TagManagerEvent.ChangeQuery("Alpha"))
+        viewModel.onEvent(TagManagerEvent.EnterMultiSelect())
+        viewModel.onEvent(TagManagerEvent.SelectAll)
+        tagsFlow.value = listOf(Tag(id = 1L, name = "Beta"), Tag(id = 2L, name = "Alpha two"),
+            Tag(id = 3L, name = "Alpha new"))
+        advanceUntilIdle()
+        val state = viewModel.uiState.value as TagManagerUiState.Success
+        assertThat(state.query).isEqualTo("Alpha")
+        assertThat(state.selectedIds).containsExactly(2L)
+        viewModel.onEvent(TagManagerEvent.SelectAll)
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).selectedIds).containsExactly(2L, 3L)
+    }
+
+    @Test
+    fun backgroundSourceChange_removesOnlySelectionsOutsideFilter() = runTest {
+        tagsFlow.value = listOf(Tag(id = 1L, name = "One"), Tag(id = 2L, name = "Two"))
+        viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.onEvent(TagManagerEvent.ChangeFilter(TagFilterMode.Manual))
+        viewModel.onEvent(TagManagerEvent.EnterMultiSelect())
+        viewModel.onEvent(TagManagerEvent.SelectAll)
+        tagsFlow.value = listOf(Tag(id = 1L, name = "One", source = "ai"), Tag(id = 2L, name = "Two"))
+        advanceUntilIdle()
+        val state = viewModel.uiState.value as TagManagerUiState.Success
+        assertThat(state.filterMode).isEqualTo(TagFilterMode.Manual)
+        assertThat(state.selectedIds).containsExactly(2L)
+        assertThat(state.visibleTags.map { it.id }).containsExactly(2L)
+    }
+
+    @Test
+    fun refresh_afterObservationFailure_subscribesAgainAndRecovers() = runTest {
+        var subscriptions = 0
+        every { tagRepository.observeAllTags() } answers {
+            flow {
+                subscriptions++
+                if (subscriptions == 1) error("db down")
+                emit(listOf(Tag(id = 1L, name = "Recovered")))
+            }
+        }
+        viewModel = createViewModel()
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value).isInstanceOf(TagManagerUiState.Error::class.java)
+        viewModel.onEvent(TagManagerEvent.Refresh)
+        advanceUntilIdle()
+        assertThat(subscriptions).isEqualTo(2)
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).tags.map { it.id }).containsExactly(1L)
+    }
+
+    @Test
+    fun batchDelete_partialFailure_countsRealSuccessAndUniqueContacts_andKeepsFailedSelection() = runTest {
+        tagsFlow.value = (1L..3L).map { Tag(id = it, name = "Tag $it") }
+        coEvery { tagRepository.forceDeleteTag(1L) } returns listOf(10L, 11L)
+        coEvery { tagRepository.forceDeleteTag(2L) } throws RuntimeException("disk full")
+        coEvery { tagRepository.forceDeleteTag(3L) } returns listOf(11L, 12L)
+        viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.onEvent(TagManagerEvent.EnterMultiSelect())
+        viewModel.onEvent(TagManagerEvent.SelectAll)
+        viewModel.onEvent(TagManagerEvent.BatchDelete(listOf(1L, 2L, 1L, 3L)))
+        advanceUntilIdle()
+        val state = viewModel.uiState.value as TagManagerUiState.Success
+        assertThat(state.selectedIds).containsExactly(2L)
+        assertThat(state.multiSelect).isTrue()
+        assertThat(state.isWorking).isFalse()
+        val message = viewModel.messages.first()
+        assertThat(message).isInstanceOf(TagManagerMessage.Error::class.java)
+        assertThat(message.text).isEqualTo("已删除 2 个标签，1 个失败，影响 3 个联系人")
+        coVerify(exactly = 1) { tagRepository.forceDeleteTag(1L) }
+    }
+
+    @Test
+    fun batchColor_partialFailure_keepsOnlyFailedItems_andDeduplicatesInput() = runTest {
+        tagsFlow.value = listOf(Tag(id = 1L, name = "A"), Tag(id = 2L, name = "B"))
+        coEvery { tagRepository.setTagColor(2L, any()) } throws RuntimeException("disk full")
+        viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.onEvent(TagManagerEvent.EnterMultiSelect())
+        viewModel.onEvent(TagManagerEvent.SelectAll)
+        viewModel.onEvent(TagManagerEvent.BatchSetColor(listOf(1L, 2L, 2L), 0xFF123456L))
+        advanceUntilIdle()
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).selectedIds).containsExactly(2L)
+        assertThat(viewModel.messages.first().text).isEqualTo("已更新颜色 1 个标签，1 个失败")
+        coVerify(exactly = 1) { tagRepository.setTagColor(2L, any()) }
+    }
+
+    @Test
+    fun editor_failureReturnsFalseAndError_successReturnsTrueAndClearsError() = runTest {
+        viewModel = createViewModel()
+        advanceUntilIdle()
+        coEvery { tagRepository.saveTag(1L, "Edited", 0xFF123456L, false) } throws RuntimeException("disk full")
+        assertThat(viewModel.saveTag(1L, " Edited ", 0xFF123456L, false)).isFalse()
+        assertThat(viewModel.editorError.value).isNotNull()
+        assertThat(viewModel.messages.first()).isInstanceOf(TagManagerMessage.Error::class.java)
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).isWorking).isFalse()
+        viewModel.clearEditorError()
+        assertThat(viewModel.editorError.value).isNull()
+        coEvery { tagRepository.saveTag(1L, "Edited", 0xFF123456L, false) } returns 1L
+        assertThat(viewModel.saveTag(1L, " Edited ", 0xFF123456L, false)).isTrue()
+        assertThat(viewModel.editorError.value).isNull()
+    }
+
+    @Test
+    fun pendingSave_blocksSecondSaveAndOtherWrites_andExposesWorkingState() = runTest {
+        val release = CompletableDeferred<Unit>()
+        coEvery { tagRepository.saveTag(any(), any(), any(), any()) } coAnswers {
+            release.await()
+            1L
+        }
+        viewModel = createViewModel()
+        advanceUntilIdle()
+        val first = async { viewModel.saveTag(null, "A", 0xFF123456L, true) }
+        advanceUntilIdle()
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).isWorking).isTrue()
+        assertThat(viewModel.saveTag(null, "A", 0xFF123456L, true)).isFalse()
+        viewModel.onEvent(TagManagerEvent.ForceDelete(1L))
+        coVerify(exactly = 0) { tagRepository.forceDeleteTag(any()) }
+        release.complete(Unit)
+        assertThat(first.await()).isTrue()
+        coVerify(exactly = 1) { tagRepository.saveTag(any(), any(), any(), any()) }
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).isWorking).isFalse()
+        assertThat(viewModel.editorError.value).isNull()
+    }
+
+    @Test
+    fun batchCompletion_doesNotRestoreSelectionClearedBySearchDuringWrite() = runTest {
+        tagsFlow.value = listOf(Tag(id = 1L, name = "Alpha"))
+        val release = CompletableDeferred<Unit>()
+        coEvery { tagRepository.setTagColor(1L, any()) } coAnswers {
+            release.await()
+            throw RuntimeException("disk full")
+        }
+        viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.onEvent(TagManagerEvent.EnterMultiSelect(1L))
+        viewModel.onEvent(TagManagerEvent.BatchSetColor(listOf(1L), 0xFF123456L))
+        viewModel.onEvent(TagManagerEvent.ChangeQuery("Alpha"))
+        release.complete(Unit)
+        advanceUntilIdle()
+        assertThat((viewModel.uiState.value as TagManagerUiState.Success).selectedIds).isEmpty()
     }
 }

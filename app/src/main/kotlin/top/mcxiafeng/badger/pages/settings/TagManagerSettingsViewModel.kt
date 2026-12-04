@@ -4,259 +4,247 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import top.mcxiafeng.badger.data.Tag
+import kotlinx.coroutines.sync.Mutex
 import top.mcxiafeng.badger.data.repository.TagRepository
 import javax.inject.Inject
 
-/**
- * 标签管理页 ViewModel。
- *
- * 设计要点（按 NowInAndroid 模式）：
- * - 持久状态走 [uiState] : `StateFlow<TagManagerUiState>`，
- *   viewModelScope 内 `stateIn` 保证旋转屏 / 切深色模式不丢状态。
- * - 瞬时反馈走 [messages] : `Channel<TagManagerMessage>`，
- *   Composable 用 `LaunchedEffect` 收集后调 `SnackbarHostState.showSnackbar`。
- * - 数据来源 + 本地 UI 控制状态（filter / sort / 多选）通过 `combine` 合并为单一 Success StateFlow。
- * - 所有写入成功会自动通过 `tagRepository.observeAllTags()` 重发，无需手动刷新。
- *
- * 与旧实现的差异：旧 `TagManagerSettingsViewModel` 只为透出 Repository 而存在；
- * 本次重写让它真正承担状态机角色。
- */
+/** 页面状态、编辑保存和批量写入统一在此处理；日志不包含标签名或搜索文字。 */
 @HiltViewModel
 class TagManagerSettingsViewModel @Inject constructor(
     private val tagRepository: TagRepository,
 ) : ViewModel() {
-
-    private val tagsFlow: Flow<List<Tag>> = tagRepository.observeAllTags()
-
-    private val filterMode = MutableStateFlow(TagFilterMode.All)
-    private val sortMode = MutableStateFlow(TagSortMode.Alphabetical)
-    private val multiSelect = MutableStateFlow(false)
-    private val selectedIds = MutableStateFlow<Set<Long>>(emptySet())
-
-    val uiState: StateFlow<TagManagerUiState> = combine(
-        tagsFlow,
-        filterMode,
-        sortMode,
-        multiSelect,
-        selectedIds,
-    ) { tags: List<Tag>, f: TagFilterMode, s: TagSortMode, ms: Boolean, sel: Set<Long> ->
-        TagManagerUiState.Success(
-            tags = tags,
-            filterMode = f,
-            sortMode = s,
-            selectedIds = sel,
-            multiSelect = ms,
-        ) as TagManagerUiState
-    }
-        .catch { e ->
-            Log.e(TAG, "observeAllTags failed", e)
-            val errorState: TagManagerUiState = TagManagerUiState.Error(e.message ?: "加载失败")
-            emit(errorState)
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = TagManagerUiState.Loading,
-        )
-
+    private var content = TagManagerUiState.Success(tags = emptyList())
+    private val _uiState = MutableStateFlow<TagManagerUiState>(TagManagerUiState.Loading)
+    val uiState: StateFlow<TagManagerUiState> = _uiState.asStateFlow()
+    private val _editorError = MutableStateFlow<String?>(null)
+    val editorError: StateFlow<String?> = _editorError.asStateFlow()
     private val _messages = Channel<TagManagerMessage>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
+    private val writeMutex = Mutex()
+    private var observation: Job? = null
+    private var selectionRevision = 0L
+
+    init {
+        refresh()
+    }
 
     fun onEvent(event: TagManagerEvent) {
-        Log.d(TAG, "onEvent: $event")
+        Log.d(TAG, "onEvent: ${event.javaClass.simpleName}")
         when (event) {
-            is TagManagerEvent.ChangeFilter -> filterMode.value = event.mode
-            is TagManagerEvent.ChangeSort -> sortMode.value = event.mode
+            is TagManagerEvent.ChangeQuery -> updateContent {
+                if (query == event.query) this else copy(query = event.query, selectedIds = emptySet())
+            }
+            is TagManagerEvent.ChangeFilter -> updateContent {
+                if (filterMode == event.mode) this else copy(filterMode = event.mode, selectedIds = emptySet())
+            }
+            is TagManagerEvent.ChangeSort -> updateContent { copy(sortMode = event.mode) }
+            is TagManagerEvent.EnterMultiSelect -> updateContent {
+                val initial = event.initialSelectedId?.takeIf { id -> visibleTags.any { it.id == id } }
+                copy(multiSelect = true, selectedIds = selectedIds + listOfNotNull(initial))
+            }
+            TagManagerEvent.ExitMultiSelect -> updateContent { copy(multiSelect = false, selectedIds = emptySet()) }
+            is TagManagerEvent.ToggleSelect -> updateContent {
+                if (visibleTags.none { it.id == event.tagId }) this
+                else copy(selectedIds = if (event.tagId in selectedIds) selectedIds - event.tagId else selectedIds + event.tagId)
+            }
+            TagManagerEvent.SelectAll -> updateContent { copy(selectedIds = visibleTags.map { it.id }.toSet()) }
+            TagManagerEvent.ClearSelection -> updateContent { copy(selectedIds = emptySet()) }
+            TagManagerEvent.Refresh -> refresh()
+            else -> handleWriteEvent(event)
+        }
+    }
 
-            is TagManagerEvent.EnterMultiSelect -> {
-                multiSelect.value = true
-                val cur = selectedIds.value
-                val initial = event.initialSelectedId
-                selectedIds.value = if (initial != null) cur + initial else cur
+    private fun handleWriteEvent(event: TagManagerEvent) {
+        when (event) {
+            is TagManagerEvent.Create -> launchWrite("新建失败") {
+                val name = validateName(event.name)
+                requireUniqueName(name, null)
+                tagRepository.upsertTag(name, event.colorArgb, "manual")
+                sendInfo("已新建「$name」")
             }
-            TagManagerEvent.ExitMultiSelect -> {
-                multiSelect.value = false
-                selectedIds.value = emptySet()
+            is TagManagerEvent.Rename -> launchWrite("重命名失败") {
+                val name = validateName(event.newName)
+                requireUniqueName(name, event.tagId)
+                tagRepository.renameTag(event.tagId, name)
+                sendInfo("已重命名")
             }
-            is TagManagerEvent.ToggleSelect -> {
-                val cur = selectedIds.value
-                selectedIds.value = if (event.tagId in cur) cur - event.tagId else cur + event.tagId
+            is TagManagerEvent.SetColor -> launchWrite("改色失败") {
+                tagRepository.setTagColor(event.tagId, event.colorArgb)
+                sendInfo("颜色已更新")
             }
-            TagManagerEvent.SelectAll -> {
-                val s = uiState.value
-                if (s is TagManagerUiState.Success) {
-                    selectedIds.value = s.visibleTags.map { it.id }.toSet()
+            is TagManagerEvent.SetShowDot -> launchWrite("操作失败") {
+                tagRepository.setTagDotVisible(event.tagId, event.show)
+            }
+            is TagManagerEvent.ForceDelete -> launchWrite("删除失败") {
+                val affected = tagRepository.forceDeleteTag(event.tagId).toSet()
+                updateContent { copy(selectedIds = selectedIds - event.tagId) }
+                sendInfo(if (affected.isEmpty()) "标签已删除" else "已删除，影响 ${affected.size} 个联系人")
+            }
+            is TagManagerEvent.Merge -> launchWrite("合并失败") {
+                require(event.fromTagId != event.toTagId) { "源标签与目标标签不能相同" }
+                tagRepository.reassignTagUsage(event.fromTagId, event.toTagId)
+                updateContent { copy(selectedIds = selectedIds - event.fromTagId) }
+                sendInfo("已合并")
+            }
+            is TagManagerEvent.BatchSetColor -> launchWrite("改色失败") {
+                runBatch(event.tagIds, deleting = false) { id ->
+                    tagRepository.setTagColor(id, event.colorArgb)
+                    emptyList()
                 }
             }
-            TagManagerEvent.ClearSelection -> selectedIds.value = emptySet()
-
-            is TagManagerEvent.Create -> createTag(event.name, event.colorArgb)
-            is TagManagerEvent.Rename -> renameTag(event.tagId, event.newName)
-            is TagManagerEvent.SetColor -> setTagColor(event.tagId, event.colorArgb)
-            is TagManagerEvent.SetShowDot -> setShowDot(event.tagId, event.show)
-            is TagManagerEvent.ForceDelete -> forceDelete(event.tagId)
-            is TagManagerEvent.Merge -> merge(event.fromTagId, event.toTagId)
-            is TagManagerEvent.BatchSetColor -> batchSetColor(event.tagIds, event.colorArgb)
-            is TagManagerEvent.BatchDelete -> batchDelete(event.tagIds)
-            TagManagerEvent.Refresh -> Unit
-        }
-    }
-
-    // ========== 业务操作 ==========
-
-    private fun createTag(name: String, colorArgb: Long) = viewModelScope.launch {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) {
-            sendError("标签名不能为空")
-            return@launch
-        }
-        try {
-            tagRepository.upsertTag(trimmed, color = colorArgb, source = "manual")
-            Log.d(TAG, "createTag success: '$trimmed'")
-            sendInfo("已新建「$trimmed」")
-        } catch (e: Exception) {
-            Log.e(TAG, "createTag failed", e)
-            sendError("新建失败：${e.message ?: "未知错误"}")
-        }
-    }
-
-    private fun renameTag(id: Long, newName: String) = viewModelScope.launch {
-        val trimmed = newName.trim()
-        if (trimmed.isEmpty()) {
-            sendError("标签名不能为空")
-            return@launch
-        }
-        try {
-            // 重复名校验：renameTag 由 unique 索引兜底，但要先发友好错误。
-            val existing = tagRepository.searchTagsByName(trimmed)
-                .firstOrNull { it.id != id && it.name.equals(trimmed, ignoreCase = true) }
-            if (existing != null) {
-                sendError("已存在同名标签「${existing.name}」")
-                return@launch
+            is TagManagerEvent.BatchDelete -> launchWrite("删除失败") {
+                runBatch(event.tagIds, deleting = true, action = tagRepository::forceDeleteTag)
             }
-            tagRepository.renameTag(id, trimmed)
-            Log.d(TAG, "renameTag success: id=$id newName='$trimmed'")
-            sendInfo("已重命名")
-        } catch (e: Exception) {
-            Log.e(TAG, "renameTag failed", e)
-            sendError("重命名失败：${e.message ?: "未知错误"}")
+            else -> Unit
         }
     }
 
-    private fun setTagColor(id: Long, colorArgb: Long) = viewModelScope.launch {
-        try {
-            tagRepository.setTagColor(id, colorArgb)
-            Log.d(TAG, "setTagColor success: id=$id color=0x${colorArgb.toString(16)}")
-            sendInfo("颜色已更新")
-        } catch (e: Exception) {
-            Log.e(TAG, "setTagColor failed", e)
-            sendError("改色失败：${e.message ?: "未知错误"}")
+    /** UI 仅在返回 true 后关闭编辑器；失败时输入仍由 UI 保留。 */
+    suspend fun saveTag(tagId: Long?, name: String, color: Long, showDot: Boolean): Boolean =
+        runWrite("保存失败", editor = true) {
+            _editorError.value = null
+            tagRepository.saveTag(tagId, validateName(name), color, showDot)
+            _editorError.value = null
+            sendInfo(if (tagId == null) "标签已新建" else "标签已保存")
         }
+
+    fun clearEditorError() {
+        _editorError.value = null
+        Log.d(TAG, "clearEditorError")
     }
 
-    private fun setShowDot(id: Long, show: Boolean) = viewModelScope.launch {
-        try {
-            tagRepository.setTagDotVisible(id, show)
-            Log.d(TAG, "setShowDot success: id=$id show=$show")
-        } catch (e: Exception) {
-            Log.e(TAG, "setShowDot failed", e)
-            sendError("操作失败：${e.message ?: "未知错误"}")
-        }
-    }
-
-    private fun forceDelete(id: Long) = viewModelScope.launch {
-        try {
-            val affected = tagRepository.forceDeleteTag(id)
-            Log.d(TAG, "forceDelete success: id=$id affected=${affected.size}")
-            sendInfo(if (affected.isEmpty()) "标签已删除" else "已删除，影响 ${affected.size} 个联系人")
-        } catch (e: Exception) {
-            Log.e(TAG, "forceDelete failed", e)
-            sendError("删除失败：${e.message ?: "未知错误"}")
-        }
-    }
-
-    private fun merge(from: Long, to: Long) = viewModelScope.launch {
-        if (from == to) {
-            sendError("源标签与目标标签不能相同")
-            return@launch
-        }
-        try {
-            tagRepository.reassignTagUsage(from, to)
-            Log.d(TAG, "merge success: from=$from to=$to")
-            sendInfo("已合并")
-        } catch (e: Exception) {
-            Log.e(TAG, "merge failed", e)
-            sendError("合并失败：${e.message ?: "未知错误"}")
-        }
-    }
-
-    private fun batchSetColor(ids: List<Long>, colorArgb: Long) = viewModelScope.launch {
-        if (ids.isEmpty()) return@launch
-        var okCount = 0
-        var failCount = 0
-        ids.forEach { id ->
+    private fun refresh() {
+        Log.d(TAG, "refresh: resubscribe")
+        observation?.cancel()
+        _uiState.value = TagManagerUiState.Loading
+        observation = viewModelScope.launch {
             try {
-                tagRepository.setTagColor(id, colorArgb)
-                okCount++
+                tagRepository.observeAllTags().collect { tags ->
+                    val updated = content.copy(tags = tags)
+                    val visibleIds = updated.visibleTags.map { it.id }.toSet()
+                    content = updated.copy(selectedIds = content.selectedIds.intersect(visibleIds))
+                    _uiState.value = content
+                    Log.d(TAG, "observeAllTags: count=${tags.size}")
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "batchSetColor: id=$id failed", e)
-                failCount++
+                logFailure("observeAllTags", e)
+                _uiState.value = TagManagerUiState.Error(e.message ?: "加载失败，请重试")
             }
         }
-        Log.d(TAG, "batchSetColor done: ok=$okCount fail=$failCount")
-        sendInfo(
-            when {
-                failCount == 0 -> "已更新 $okCount 个标签颜色"
-                okCount == 0 -> "更新失败：$failCount 个"
-                else -> "已更新 $okCount 个，$failCount 个失败"
-            }
-        )
-        multiSelect.value = false
-        selectedIds.value = emptySet()
     }
 
-    private fun batchDelete(ids: List<Long>) = viewModelScope.launch {
-        if (ids.isEmpty()) return@launch
-        var totalAffected = 0
-        ids.forEach { id ->
+    private fun updateContent(transform: TagManagerUiState.Success.() -> TagManagerUiState.Success) {
+        val updated = content.transform()
+        if (updated.query != content.query || updated.filterMode != content.filterMode ||
+            updated.selectedIds != content.selectedIds || updated.multiSelect != content.multiSelect
+        ) selectionRevision++
+        content = updated
+        if (_uiState.value is TagManagerUiState.Success) _uiState.value = content
+    }
+
+    private fun launchWrite(failure: String, action: suspend () -> Unit) {
+        // 立即获取写锁，连续点击不会在调度器中排队后重复提交。
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { runWrite(failure, action = action) }
+    }
+
+    private suspend fun runWrite(
+        failure: String, editor: Boolean = false, action: suspend () -> Unit,
+    ): Boolean {
+        if (!writeMutex.tryLock()) {
+            Log.d(TAG, "write rejected: busy")
+            if (editor) reportFailure("正在处理，请稍后重试", editor = true)
+            return false
+        }
+        updateContent { copy(isWorking = true) }
+        Log.d(TAG, "write started: editor=$editor")
+        return try {
+            action()
+            Log.d(TAG, "write completed: editor=$editor")
+            true
+        } catch (e: CancellationException) {
+            Log.d(TAG, "write cancelled")
+            throw e
+        } catch (e: Exception) {
+            logFailure("write", e)
+            val reason = if (e is IllegalArgumentException || e is IllegalStateException) e.message else null
+            reportFailure(reason ?: "$failure，请重试", editor)
+            false
+        } finally {
+            updateContent { copy(isWorking = false) }
+            writeMutex.unlock()
+        }
+    }
+
+    private suspend fun runBatch(
+        ids: List<Long>, deleting: Boolean, action: suspend (Long) -> List<Long>,
+    ) {
+        val uniqueIds = ids.distinct()
+        if (uniqueIds.isEmpty()) return
+        val initialRevision = selectionRevision
+        val failed = mutableSetOf<Long>()
+        val affected = mutableSetOf<Long>()
+        for (id in uniqueIds) {
             try {
-                val affected = tagRepository.forceDeleteTag(id)
-                totalAffected += affected.size
+                affected.addAll(action(id))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "batchDelete: id=$id failed", e)
+                logFailure("batch id=$id", e)
+                failed += id
             }
         }
-        Log.d(TAG, "batchDelete done: deleted=${ids.size} affectedContacts=$totalAffected")
-        sendInfo(
-            if (totalAffected == 0) "已删除 ${ids.size} 个标签"
-            else "已删除 ${ids.size} 个标签，影响 $totalAffected 个联系人"
-        )
-        multiSelect.value = false
-        selectedIds.value = emptySet()
+        // 不覆盖写入期间的新选择；否则保留仍可见的失败项供重试。
+        if (selectionRevision == initialRevision) updateContent {
+            val remaining = failed.intersect(visibleTags.map { it.id }.toSet())
+            copy(selectedIds = remaining, multiSelect = remaining.isNotEmpty())
+        }
+        val succeeded = uniqueIds.size - failed.size
+        Log.d(TAG, "batch completed: deleting=$deleting ok=$succeeded failed=${failed.size} contacts=${affected.size}")
+        val actionText = if (deleting) "删除" else "更新颜色"
+        val text = buildString {
+            append("已$actionText $succeeded 个标签")
+            if (failed.isNotEmpty()) append("，${failed.size} 个失败")
+            if (deleting && affected.isNotEmpty()) append("，影响 ${affected.size} 个联系人")
+        }
+        if (failed.isEmpty()) sendInfo(text) else reportFailure(text)
     }
 
-    // ========== 消息发送 ==========
+    private fun validateName(name: String): String = name.trim().also {
+        require(it.isNotEmpty()) { "标签名不能为空" }
+    }
+
+    private suspend fun requireUniqueName(name: String, id: Long?) {
+        val existing = tagRepository.getTagByNameIgnoreCase(name)
+        require(existing == null || existing.id == id) { "已存在同名标签" }
+    }
 
     private suspend fun sendInfo(text: String) {
         _messages.send(TagManagerMessage.Info(text))
     }
 
-    private suspend fun sendError(text: String) {
+    private suspend fun reportFailure(text: String, editor: Boolean = false) {
+        if (editor) _editorError.value = text
         _messages.send(TagManagerMessage.Error(text))
     }
 
+    private fun logFailure(operation: String, error: Exception) {
+        // SQLite 异常文本可能包含用户名称，日志仅保留操作与异常类型。
+        Log.e(TAG, "$operation failed: ${error.javaClass.simpleName}")
+    }
+
     private companion object {
-        const val TAG = "TagManagerVM"
+        const val TAG = "TagManagerSettingsViewModelTester"
     }
 }
