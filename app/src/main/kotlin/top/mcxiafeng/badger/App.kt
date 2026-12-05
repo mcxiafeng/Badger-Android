@@ -417,7 +417,8 @@ private fun AppRoutes(
         }
 
         entry<Route.TodoEditor> { currentRoute ->
-            TodoEditorPage(id = currentRoute.id, onBack = { navController.pop() }, onManageTypes = {
+            TodoEditorPage(id = currentRoute.id, isForeground = navController.backStack.lastOrNull() == currentRoute,
+                onBack = { navController.pop() }, onManageTypes = {
                 navController.pushUnique(Route.TodoTypes)
             }, onContactClick = { contactId ->
                 Log.d("AppTester", "从待办详情打开联系人详情")

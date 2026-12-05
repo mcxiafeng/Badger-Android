@@ -1,9 +1,22 @@
 ﻿package top.mcxiafeng.badger.pages.todo
 
 import android.app.Application
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -56,6 +69,42 @@ class TodoContactPickerPageTest {
         compose.runOnIdle { assertThat(confirmed).containsExactly(1L, 3L) }
     }
 
+    @Test fun searchAndClearKeepPicksOutsideTheFilteredRows() {
+        mount(selected = listOf(1L), rows = true)
+        awaitRow("陈晨").assertIsOn()
+        compose.onNode(hasSetTextAction()).performTextReplacement("林")
+        compose.waitUntil(WAIT_TIMEOUT_MS) { compose.onAllNodesWithText("陈晨").fetchSemanticsNodes().isEmpty() }
+        awaitRow("林岚").assertIsOff().performClick()
+        awaitText("已选 2 人").assertIsDisplayed()
+        compose.onNodeWithContentDescription("清除搜索").performClick()
+        awaitRow("陈晨").assertIsOn()
+        awaitRow("林岚").assertIsOn()
+        compose.onNodeWithContentDescription("确定").performClick()
+        compose.runOnIdle { assertThat(confirmed).containsExactly(1L, 2L).inOrder() }
+    }
+
+    @Test @Config(sdk = [26]) fun hardwareKeyboardCanActivateTheCollapsedSearchOnAndroidEight() {
+        mount(selected = emptyList(), rows = false)
+        awaitText("还没有联系人")
+        val focusedSearch = hasContentDescription("搜索姓名、账号或标签") and isFocused()
+        // Empty picker traversal includes the two toolbar actions and the search input.
+        for (step in 1..4) {
+            compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+            if (compose.onAllNodes(focusedSearch).fetchSemanticsNodes().isNotEmpty()) break
+        }
+        compose.onNode(focusedSearch).performKeyInput { pressKey(Key.Enter) }
+        compose.onNode(hasSetTextAction()).assertIsFocused().performTextReplacement("林")
+        awaitText("未找到联系人").assertIsDisplayed()
+    }
+
+    @Test fun removingTheLastPickConfirmsAnEmptySelection() {
+        mount(selected = listOf(2L), rows = true)
+        awaitRow("林岚").assertIsOn().performClick()
+        awaitText("已选 0 人").assertIsDisplayed()
+        compose.onNodeWithContentDescription("确定").performClick()
+        compose.runOnIdle { assertThat(confirmed).isEqualTo(emptyList<Long>()) }
+    }
+
     @Test fun cancellingNeverAppliesAnything() {
         mount(selected = listOf(1L), rows = true)
         awaitRow("林岚").performClick()
@@ -76,10 +125,28 @@ class TodoContactPickerPageTest {
         compose.onNodeWithContentDescription("确定").assertIsDisplayed()
     }
 
-    private fun mount(selected: List<Long>, rows: Boolean) {
-        every { contacts.personPagingSource(any()) } returns PickerSource(if (rows) ROWS else emptyList())
+    @Test fun searchUsesBothPageMarginsAndRailReclaimsSpaceAfterScrolling() {
+        val sample = ROWS.first()
+        val entries = (1L..80L).map { id -> sample.copy(contact = sample.contact.copy(id = id, name = "联系人$id")) }
+        mount(emptyList(), rows = true, entries = entries)
+        awaitRow("联系人1")
+        val search = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val page = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val rail = compose.onNodeWithContentDescription("联系人字母索引")
+        val before = rail.fetchSemanticsNode().boundsInRoot
+        assertThat(search.left - page.left).isWithin(1f).of(page.right - search.right)
+        assertThat(before.top).isAtLeast(search.bottom)
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
+        assertThat(rail.fetchSemanticsNode().boundsInRoot.top).isLessThan(before.top)
+    }
+
+    private fun mount(selected: List<Long>, rows: Boolean, entries: List<PersonContactRow> = ROWS) {
+        every { contacts.personPagingSource(any()) } answers {
+            val query = firstArg<String>()
+            PickerSource(if (rows) entries.filter { query in it.contact.name } else emptyList())
+        }
         every { contacts.observePersonSections(any()) } returns flowOf(emptyList<PersonContactSection>())
-        every { contacts.getLetterIndex() } returns flowOf(listOf(LetterCount("#", if (rows) ROWS.size else 0)))
+        every { contacts.getLetterIndex() } returns flowOf(listOf(LetterCount("#", if (rows) entries.size else 0)))
         every { contacts.observeContactById(any()) } returns flowOf(null)
         every { contacts.searchContacts(any()) } returns flowOf(emptyList())
         val profile = mockk<UserProfileRepository>(relaxed = true).also {

@@ -30,6 +30,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -56,7 +58,7 @@ import top.yukonga.miuix.kmp.basic.TextField
 fun TodoEditorPage(
     id: String, onBack: () -> Unit, onManageTypes: () -> Unit, onContactClick: (Long) -> Unit,
     onPickContacts: (token: String, selected: List<Long>) -> Unit,
-    viewModel: TodoViewModel = hiltViewModel(),
+    viewModel: TodoViewModel = hiltViewModel(), isForeground: Boolean = true,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.reload() }
@@ -88,8 +90,9 @@ fun TodoEditorPage(
     val original = snapshot.takeIf { it.id.isNotEmpty() }
     val changed = initialized && draft != (original?.let(TodoDraft::from) ?: TodoDraft())
     val close = { if (!state.saving) { if (changed) discard = true else onBack() } }
-    BackHandler(onBack = close)
-    TodoEditorContent(state, id.isEmpty(), initialized, draft, { draft = it }, viewModel,
+    BackHandler(enabled = isForeground, onBack = close)
+    val accessibility = if (isForeground) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }
+    TodoEditorContent(state, id.isEmpty(), initialized, draft, { draft = it }, viewModel, accessibility,
         onBack = close, onManageTypes = onManageTypes, onContactClick = onContactClick,
         onPickContacts = { onPickContacts(pickToken, draft.contacts) },
         onDelete = { delete = true }, onSave = {
@@ -111,13 +114,13 @@ fun TodoEditorPage(
 @Composable
 private fun TodoEditorContent(
     state: TodoUiState, creating: Boolean, initialized: Boolean,
-    draft: TodoDraft, onDraftChange: (TodoDraft) -> Unit, viewModel: TodoViewModel,
+    draft: TodoDraft, onDraftChange: (TodoDraft) -> Unit, viewModel: TodoViewModel, modifier: Modifier,
     onBack: () -> Unit, onDelete: () -> Unit, onSave: () -> Unit, onManageTypes: () -> Unit,
     onContactClick: (Long) -> Unit, onPickContacts: () -> Unit,
 ) {
     val valid = initialized && state.loaded && draft.title.isNotBlank() && draft.scheduleError == null
     val canSave = valid && !state.saving
-    Scaffold(modifier = Modifier.imePadding(), topBar = {
+    Scaffold(modifier = modifier.imePadding(), topBar = {
         TodoEditorTopBar(creating, initialized, !state.saving, valid, canSave,
             onBack = onBack, onDelete = onDelete, onSave = onSave)
     

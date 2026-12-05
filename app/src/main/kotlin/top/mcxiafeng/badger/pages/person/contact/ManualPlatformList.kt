@@ -18,9 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -33,19 +30,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.ui.components.AlphabetIndexBar
+import top.mcxiafeng.badger.ui.components.BadgerSearchField
 import top.mcxiafeng.badger.ui.components.LetterIndexInteraction
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -56,16 +52,9 @@ internal fun ManualPlatformList(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier.padding(top = BadgerSpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
-        TextField(state.query, onQueryChange, label = "搜索平台或首字母", singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = if (state.query.isNotEmpty()) {
-                { IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Default.Close, contentDescription = "清除搜索")
-                } }
-            } else null,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg))
+    val focus = LocalFocusManager.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
+        BadgerSearchField(state.query, onQueryChange, onSearch = { focus.clearFocus() }, label = "搜索平台或首字母")
         Card(Modifier.padding(horizontal = BadgerSpacing.lg)) {
             ArrowPreference(title = "自定义平台", onClick = { onSelect("") })
         }
