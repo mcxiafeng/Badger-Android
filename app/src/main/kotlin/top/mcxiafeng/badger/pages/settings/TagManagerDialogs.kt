@@ -2,27 +2,17 @@ package top.mcxiafeng.badger.pages.settings
 
 import android.util.Log
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -42,15 +31,12 @@ import androidx.compose.ui.semantics.semantics
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.ui.components.BadgerColorHexState
 import top.mcxiafeng.badger.ui.components.BadgerColorPicker
-import top.mcxiafeng.badger.ui.components.BadgerColorPresets
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
-import top.mcxiafeng.badger.ui.designsystem.continuousClip
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -67,7 +53,6 @@ internal fun TagManagerEditorDialog(
     val color = rememberSaveable(tag?.id, saver = BadgerColorHexState.Saver) {
         BadgerColorHexState(Color(tag?.color ?: TAG_DEFAULT_COLOR))
     }
-    var customExpanded by rememberSaveable(tag?.id) { mutableStateOf(false) }
     var showDot by rememberSaveable(tag?.id) { mutableStateOf(tag?.showDot ?: true) }
     val dismiss = { if (!busy) onDismiss() }
     BackHandler(enabled = busy) {}
@@ -79,7 +64,7 @@ internal fun TagManagerEditorDialog(
                 TextField(value = name, onValueChange = { name = it }, label = "标签名称",
                     singleLine = true, enabled = !busy, cornerRadius = BadgerRadius.surface,
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "标签名称" })
-                TagManagerColors(color, customExpanded, { customExpanded = it }, enabled = !busy)
+                BadgerColorPicker(state = color, enabled = !busy)
                 TagManagerDotSwitch(showDot, !busy) { showDot = it }
                 if (error != null) Text(error, color = MiuixTheme.colorScheme.error,
                     style = MiuixTheme.textStyles.body2,
@@ -188,11 +173,10 @@ internal fun TagManagerMergeConfirmation(
 @Composable
 internal fun TagManagerColorDialog(onDismiss: () -> Unit, onPick: (Long) -> Unit) {
     val color = rememberSaveable(saver = BadgerColorHexState.Saver) { BadgerColorHexState(Color(TAG_DEFAULT_COLOR)) }
-    var customExpanded by rememberSaveable { mutableStateOf(false) }
     TextEditingWindowDialog(show = true, title = "修改标签颜色", onDismissRequest = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.lg)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                TagManagerColors(color, customExpanded, { customExpanded = it })
+                BadgerColorPicker(state = color)
             }
             DialogButtonRow(positiveText = "应用", positiveEnabled = color.isValid,
                 onNegative = onDismiss, onPositive = { onPick(color.color.toArgbLong()) })
@@ -200,48 +184,4 @@ internal fun TagManagerColorDialog(onDismiss: () -> Unit, onPick: (Long) -> Unit
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TagManagerColors(
-    draft: BadgerColorHexState,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("标签颜色", style = MiuixTheme.textStyles.body2, modifier = Modifier.weight(1f))
-            TextButton(text = if (expanded) "收起自定义颜色" else "自定义颜色", enabled = enabled,
-                onClick = {
-                    onExpandedChange(!expanded)
-                    Log.d("TagManagerDialogsTester", "Custom color expanded=${!expanded}")
-                })
-        }
-        FlowRow(Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
-            BadgerColorPresets.forEach { (name, value) ->
-                TagManagerSwatch(name, value, draft.color.toArgbLong() == value, enabled) {
-                    draft.select(Color(value))
-                    onExpandedChange(false)
-                }
-            }
-        }
-        if (expanded) BadgerColorPicker(state = draft, enabled = enabled)
-    }
-}
-
-@Composable
-private fun TagManagerSwatch(name: String, value: Long, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val color = remember(value) { Color(value) }
-    val foreground = remember(color) { if (color.luminance() > COLOR_LIGHT_THRESHOLD) Color.Black else Color.White }
-    Box(Modifier.size(BadgerSize.minimumTouchTarget).continuousClip(CircleShape).background(color)
-        .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-        .semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
-        if (selected) Icon(Icons.Default.Check, null, tint = foreground)
-    }
-}
-
 private const val TAG_DEFAULT_COLOR = 0xFF1976D2L
-// 黑白对比度相等时的相对亮度；选择对比度更高的勾号前景。
-private const val COLOR_LIGHT_THRESHOLD = 0.179f

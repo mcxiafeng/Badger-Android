@@ -76,7 +76,7 @@ class TagManagerJourneyTest {
         showPage()
         compose.onNodeWithContentDescription("新建标签").performClick()
         compose.onNodeWithContentDescription("标签名称").performTextReplacement("已有标签")
-        compose.onNodeWithContentDescription("绿色").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("颜色值").performScrollTo().performTextReplacement("#388E3C")
         compose.onNodeWithText("显示色点").performScrollTo().performClick()
         compose.onNodeWithText("创建").performClick()
         compose.waitUntil(WAIT_TIMEOUT_MS) {
@@ -132,7 +132,6 @@ class TagManagerJourneyTest {
         compose.onNodeWithText("已有标签").performClick()
         compose.onNodeWithContentDescription("标签名称").performTextReplacement("恢复中的草稿")
         compose.onNodeWithText("显示色点").performScrollTo().performClick()
-        compose.onNodeWithText("自定义颜色").performScrollTo().performClick()
         compose.onNodeWithContentDescription("颜色值").performScrollTo().performTextReplacement("#FF12")
         compose.onNodeWithText("保存").assertIsNotEnabled()
         restoration.emulateSavedInstanceStateRestore()
@@ -140,10 +139,7 @@ class TagManagerJourneyTest {
         compose.onNodeWithContentDescription("颜色值").assertTextContains("#FF12")
         compose.onNodeWithText("保存").assertIsNotEnabled()
         compose.onNodeWithText("显示色点").performScrollTo().assertIsOff()
-        compose.onNodeWithText("收起自定义颜色").performScrollTo().performClick()
-        compose.onNodeWithText("保存").assertIsNotEnabled()
-        compose.onNodeWithText("自定义颜色").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("颜色值").performScrollTo().performTextReplacement("#ff112233")
+        compose.onNodeWithContentDescription("颜色值").performTextReplacement("#ff112233")
         compose.onNodeWithText("保存").assertIsEnabled().performClick()
         awaitTag("恢复中的草稿", exists = true)
         val tag = runBlocking { database.db.tagDao().getTagById(1L) }!!
@@ -156,7 +152,6 @@ class TagManagerJourneyTest {
     fun invalidArgbIsNotTruncatedOrSignedAndErrorsAreExposed() {
         showPage()
         compose.onNodeWithText("已有标签").performClick()
-        compose.onNodeWithText("自定义颜色").performScrollTo().performClick()
         val error = "请输入 6 或 8 位十六进制颜色值"
         listOf("+1234567", "-1234567", "#FF11223344").forEach { input ->
             val field = compose.onNodeWithContentDescription("颜色值").performScrollTo()
@@ -182,7 +177,6 @@ class TagManagerJourneyTest {
         compose.onNode(hasText("已有标签") and SemanticsMatcher.expectValue(
             SemanticsProperties.Role, Role.Checkbox)).performClick()
         compose.onNodeWithText("修改颜色").performClick()
-        compose.onNodeWithText("自定义颜色").performScrollTo().performClick()
         compose.onNodeWithContentDescription("颜色值").performScrollTo().performTextReplacement("-1234567")
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithContentDescription("颜色值").assertTextContains("-1234567")
