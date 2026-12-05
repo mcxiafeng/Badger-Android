@@ -130,9 +130,12 @@ private fun TodoPickerContent(
     LaunchedEffect(empty, searching) {
         Log.d(TAG, "Picker list empty=$empty searching=$searching; search field scrolls with rows")
     }
+    // The page box stays full-bleed horizontally so the letter rail hugs the screen edge
+    // exactly like the contacts tab; the list carries the page's side margins itself.
     Box(Modifier.fillMaxSize().consumeWindowInsets(padding)
-        .padding(mergePagePadding(padding, PaddingValues(horizontal = BadgerSpacing.xl)))) {
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().scrollTopFade(),
+        .padding(mergePagePadding(padding))) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()
+            .padding(horizontal = BadgerSpacing.xl).scrollTopFade(),
             contentPadding = PaddingValues(bottom = if (empty) 0.dp else BadgerSpacing.xl)) {
             item(key = "picker_search", contentType = "search") {
                 // The field is the list's first item, so it scrolls away together with the
