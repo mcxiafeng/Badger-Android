@@ -1,17 +1,26 @@
 package top.mcxiafeng.badger.pages.todo
 
 import android.util.Log
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,183 +29,193 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import kotlinx.coroutines.flow.distinctUntilChanged
-import top.mcxiafeng.badger.data.LetterCount
+import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.PersonContactRow
-import top.mcxiafeng.badger.data.PersonContactSection
 import top.mcxiafeng.badger.pages.person.ContactLetterIndex
-import top.mcxiafeng.badger.pages.person.PersonContactItem
 import top.mcxiafeng.badger.pages.person.PersonLetterHeader
 import top.mcxiafeng.badger.pages.person.PersonLoadStatus
-import top.mcxiafeng.badger.pages.person.PersonPagingSession
 import top.mcxiafeng.badger.pages.person.PersonPlaceholder
 import top.mcxiafeng.badger.pages.person.PersonSectionHeader
-import top.mcxiafeng.badger.pages.person.PersonSelectionState
 import top.mcxiafeng.badger.pages.person.PersonViewModel
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
+import top.mcxiafeng.badger.ui.components.BadgerSearchField
+import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.mcxiafeng.badger.ui.components.SkeletonListPlaceholder
 import top.mcxiafeng.badger.ui.components.mergePagePadding
-import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
+import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
+import top.mcxiafeng.badger.ui.designsystem.continuousClip
 import top.mcxiafeng.badger.ui.glass.GlassActionGroup
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.TopAppBar
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
+import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/**
- * Full-page contact picker for the todo editor. It reuses the contacts tab's paging source, letter
- * index and row layout, but every row toggles a pick and the only exits are cancel (leading) and
- * confirm (trailing), styled exactly like the editor's own toolbar buttons.
- */
 @Composable
 fun TodoContactPickerPage(
     selected: List<Long>, onCancel: () -> Unit, onConfirm: (List<Long>) -> Unit,
     viewModel: PersonViewModel = hiltViewModel(),
 ) {
-    // Picks live outside the paging session so changing the search query never drops them.
     var picked by rememberSaveable(
-        stateSaver = listSaver<List<Long>, Long>(save = { it }, restore = { it })
+        stateSaver = listSaver<List<Long>, Long>(save = { it }, restore = { it }),
     ) { mutableStateOf(selected.distinct().filter { it > 0 }) }
     var query by rememberSaveable { mutableStateOf("") }
-    val session by viewModel.pagingSession.collectAsStateWithLifecycle()
+    val ids = remember(picked) { picked.toSet() }
     LaunchedEffect(viewModel, query) { viewModel.updateSearchQuery(query) }
     Scaffold(modifier = Modifier.imePadding(), topBar = {
-        // Cancel and confirm read as one paired capsule group, same as the editor's toolbar.
-        TopAppBar(title = "选择联系人", navigationIcon = {
-            TodoCancelButton(onCancel = {
-                Log.d(TAG, "Cancelled contact picking; kept=${picked.size}")
-                onCancel()
-            }, enabled = true)
-        }, actions = {
-            GlassActionGroup {
-                IconButton(onClick = {
-                    Log.d(TAG, "Confirmed contact picks; count=${picked.size}")
-                    onConfirm(picked)
-                }, enabled = true,
-                    minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
-                    Icon(Icons.Default.Check, "确定")
-                }
-            }
+        PickerTopBar(picked.size, onCancel = {
+            Log.d(TAG, "取消选择联系人")
+            onCancel()
+        }, onConfirm = {
+            Log.d(TAG, "确认选择联系人，人数=${picked.size}")
+            onConfirm(picked)
         })
     }) { padding ->
-        TodoPickerContent(viewModel, session, query, { query = it }, picked.toSet(), padding) { id ->
+        PickerContent(viewModel, query, { query = it }, ids, padding) { id ->
             picked = if (id in picked) picked - id else picked + id
-            Log.d(TAG, "Toggled picked contact; count=${picked.size}")
+            Log.d(TAG, "切换联系人勾选，人数=${picked.size}")
         }
     }
 }
 
 @Composable
-private fun TodoPickerContent(
-    viewModel: PersonViewModel, session: PersonPagingSession, query: String, onQuery: (String) -> Unit,
-    picked: Set<Long>, padding: PaddingValues, onToggle: (Long) -> Unit,
+private fun PickerTopBar(count: Int, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    TopAppBar(title = "选择联系人", navigationIcon = {
+        TodoCancelButton(onCancel = onCancel, enabled = true)
+    }, actions = {
+        GlassActionGroup {
+            IconButton(onClick = onConfirm, minWidth = BadgerSize.minimumTouchTarget,
+                minHeight = BadgerSize.minimumTouchTarget) { Icon(Icons.Default.Check, "确定") }
+        }
+    }, bottomContent = {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text("已选 $count 人", style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        }
+    })
+}
+
+@Composable
+private fun PickerContent(
+    viewModel: PersonViewModel, query: String, onQuery: (String) -> Unit, picked: Set<Long>,
+    padding: PaddingValues, onToggle: (Long) -> Unit,
 ) {
+    val session by viewModel.pagingSession.collectAsStateWithLifecycle()
     val rows = session.rows.collectAsLazyPagingItems()
-    val trimmed = query.trim()
-    val searching = trimmed.isNotEmpty() && trimmed == session.query
+    val pending = query.trim() != session.query
+    val browsing = session.query.isEmpty() && !pending
+    val letters = if (browsing) viewModel.letterCounts.collectAsStateWithLifecycle(emptyList()).value else emptyList()
+    val groups = if (!browsing && !pending) session.sections.collectAsStateWithLifecycle(emptyList()).value else emptyList()
+    val letterHeaders = remember(letters) { groupStarts(letters) { it.count } }
+    val searchHeaders = remember(groups) { groupStarts(groups) { it.count } }
+    val showRows = !pending && rows.itemCount > 0
+    val showIndex = showRows && letters.isNotEmpty()
     val listState = rememberLazyListState()
-    val letters = if (searching) emptyList() else viewModel.letterCounts.collectAsStateWithLifecycle(emptyList()).value
-    val sections = if (searching) session.sections.collectAsStateWithLifecycle(emptyList()).value else emptyList()
-    val tags by viewModel.contactTagsMap.collectAsStateWithLifecycle()
-    // The contacts tab's selection look (checked circle, no share menu) without its ViewModel state.
-    val selection = remember(picked) { PersonSelectionState(enabled = true, ids = picked) }
-    val letterStarts = remember(letters) { letterStarts(letters) }
-    val sectionStarts = remember(sections) { sectionStarts(sections) }
-    val gutter = if (searching) BadgerSpacing.xs else BadgerSize.indexRailWidth
-    val empty = rows.itemCount == 0
-    // Tag dots and the row's checked mark both read the same bounded loaded-id window.
-    LaunchedEffect(rows, viewModel) {
-        snapshotFlow { rows.itemSnapshotList.items.map { it.contact.id }.distinct().sorted() }
-            .distinctUntilChanged().collect(viewModel::updateLoadedContactIds)
-    }
-    LaunchedEffect(empty, searching) {
-        Log.d(TAG, "Picker list empty=$empty searching=$searching; search field scrolls with rows")
-    }
-    // The page box stays full-bleed horizontally so the letter rail hugs the screen edge
-    // exactly like the contacts tab; the list carries the page's side margins itself.
-    Box(Modifier.fillMaxSize().consumeWindowInsets(padding)
-        .padding(mergePagePadding(padding))) {
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()
-            .padding(horizontal = BadgerSpacing.xl).scrollTopFade(),
-            contentPadding = PaddingValues(bottom = if (empty) 0.dp else BadgerSpacing.xl)) {
-            item(key = "picker_search", contentType = "search") {
-                // The field is the list's first item, so it scrolls away together with the
-                // contacts. When there is nothing to show it also hosts the status copy in the
-                // remaining viewport height, keeping the empty list non-scrollable.
-                Column(if (empty) Modifier.fillParentMaxHeight() else Modifier) {
-                    TextField(cornerRadius = BadgerRadius.surface, value = query, onValueChange = onQuery,
-                        label = "搜索姓名、账号或标签", singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(top = BadgerSpacing.sm, end = gutter, bottom = BadgerSpacing.sm))
-                    if (empty) TodoPickerState(rows, searching, Modifier.weight(1f))
-                }
-            }
-            if (!empty) {
-                items(count = rows.itemCount, key = rows.itemKey { it.key }, contentType = { "contact" }) { index ->
-                    val row = rows[index]
-                    Column(Modifier.padding(end = gutter)) {
-                        if (searching) sectionStarts[index]?.let { PersonSectionHeader(it) }
-                        else letterStarts[index]?.let { PersonLetterHeader(it) }
-                        if (row == null) PersonPlaceholder()
-                        else PersonContactItem(row.contact, tags[row.contact.id].orEmpty(), selection,
-                            onClick = { onToggle(row.contact.id) }, onShare = {})
+    val focus = LocalFocusManager.current
+    Column(Modifier.fillMaxSize().consumeWindowInsets(padding).padding(mergePagePadding(padding))) {
+        Box(Modifier.weight(1f)) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize().scrollTopFade(),
+                userScrollEnabled = showRows) {
+                item(key = SEARCH_HEADER_KEY, contentType = "search") {
+                    Column(if (showRows) Modifier else Modifier.fillParentMaxHeight()) {
+                        BadgerSearchField(query, onQuery, onSearch = { focus.clearFocus() }, label = "搜索姓名、账号或标签")
+                        if (!showRows) PickerStatus(rows, pending, session.query.isNotEmpty(), Modifier.weight(1f))
                     }
                 }
+                if (showRows) pickerRows(rows, picked, showIndex, onToggle) { index ->
+                    letterHeaders[index]?.let { PersonLetterHeader(it.letter) }
+                    searchHeaders[index]?.let { PersonSectionHeader(it) }
+                }
             }
+            if (showIndex) ContactLetterIndex(letters, listState, fixedItemCount = SEARCH_HEADER_ITEMS,
+                profileIndex = -1, showProfile = false,
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().belowSearchHeader(listState))
         }
-        if (!searching) ContactLetterIndex(letters, listState, fixedItemCount = SEARCH_HEADER_ITEMS, profileIndex = -1,
-            showProfile = false, modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+        if (showRows && rows.loadState.hasError) PersonLoadStatus(rows::retry)
     }
 }
 
-/** Loading/error/empty body shown under the search field when the paging list has no rows. */
+private fun Modifier.belowSearchHeader(listState: LazyListState) = layout { measurable, constraints ->
+    val viewport = listState.layoutInfo
+    val header = viewport.visibleItemsInfo.firstOrNull { it.key == SEARCH_HEADER_KEY }
+    val top = header?.let { (it.offset + it.size - viewport.viewportStartOffset).coerceIn(0, constraints.maxHeight) } ?: 0
+    val rail = measurable.measure(constraints.offset(vertical = -top))
+    layout(rail.width, rail.height + top) { rail.placeRelative(0, top) }
+}
+
+private fun LazyListScope.pickerRows(
+    rows: LazyPagingItems<PersonContactRow>, picked: Set<Long>, showIndex: Boolean,
+    onToggle: (Long) -> Unit, header: @Composable (Int) -> Unit,
+) {
+    val inset = if (showIndex) BadgerSize.indexRailWidth else BadgerSpacing.md
+    items(rows.itemCount, key = rows.itemKey { it.key }, contentType = { "contact" }) { index ->
+        Column(Modifier.padding(start = BadgerSpacing.md, end = inset)) {
+            header(index)
+            val contact = rows[index]?.contact
+            if (contact == null) PersonPlaceholder()
+            else PickerRow(contact, contact.id in picked) { onToggle(contact.id) }
+        }
+    }
+}
+
 @Composable
-private fun TodoPickerState(rows: LazyPagingItems<PersonContactRow>, searching: Boolean, modifier: Modifier) {
-    when {
-        rows.loadState.refresh is LoadState.Loading -> SkeletonListPlaceholder(modifier)
-        rows.loadState.refresh is LoadState.Error -> Box(modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center) { PersonLoadStatus(rows::retry) }
-        else -> TodoPickerEmpty(searching, modifier)
+private fun PickerRow(contact: Contact, checked: Boolean, onToggle: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Row(Modifier.fillMaxWidth().continuousClip(BadgerShapes.Surface)
+        .then(if (checked) Modifier.background(colors.surfaceContainer) else Modifier)
+        .toggleable(value = checked, role = Role.Checkbox, onValueChange = { onToggle() })
+        .heightIn(min = BadgerSize.minimumTouchTarget)
+        .padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.md), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(state = ToggleableState(checked), onClick = null)
+        Box(Modifier.clearAndSetSemantics {}) {
+            ContactAvatar(name = contact.name, avatarPath = contact.avatarPath, avatarUrl = contact.avatarUrl)
+        }
+        Text(contact.name, Modifier.weight(1f), style = MiuixTheme.textStyles.body1)
     }
 }
 
 @Composable
-private fun TodoPickerEmpty(searching: Boolean, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Text(if (searching) "未找到联系人" else "还没有联系人", style = MiuixTheme.textStyles.body1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary, textAlign = TextAlign.Center)
+private fun PickerStatus(rows: LazyPagingItems<PersonContactRow>, pending: Boolean, searching: Boolean, modifier: Modifier) {
+    Box(modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
+        when {
+            pending || rows.loadState.refresh is LoadState.Loading -> SkeletonListPlaceholder()
+            rows.loadState.refresh is LoadState.Error -> PersonLoadStatus(rows::retry)
+            else -> Text(if (searching) "未找到联系人" else "还没有联系人", style = MiuixTheme.textStyles.body1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        }
     }
 }
 
-private fun letterStarts(letters: List<LetterCount>): Map<Int, String> = buildMap {
+private fun <T> groupStarts(groups: List<T>, count: (T) -> Int): Map<Int, T> = buildMap {
     var offset = 0
-    letters.forEach { put(offset, it.letter); offset += it.count }
-}
-
-private fun sectionStarts(sections: List<PersonContactSection>): Map<Int, PersonContactSection> = buildMap {
-    var offset = 0
-    sections.forEach { put(offset, it); offset += it.count }
+    for (group in groups) {
+        put(offset, group)
+        offset += count(group)
+    }
 }
 
 private const val TAG = "TodoContactPickerPageTester"
-
-/** The search field is the single list item before the first contact row. */
+private const val SEARCH_HEADER_KEY = "picker_search"
 private const val SEARCH_HEADER_ITEMS = 1

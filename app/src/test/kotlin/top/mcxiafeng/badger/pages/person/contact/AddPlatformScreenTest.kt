@@ -23,6 +23,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
@@ -111,6 +113,38 @@ class AddPlatformScreenTest {
         val restored = composeRule.onNodeWithText("网站").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertThat(restored.top).isWithin(1f).of(previousTop)
         assertCurrentLetter("W")
+    }
+
+    @Test
+    fun typingAndClearingKeepTheCustomPlatformRowAtTheSamePosition() {
+        mount()
+        composeRule.onNodeWithText("手动添加").performClick()
+        val row = composeRule.onNodeWithText("自定义平台")
+        val initialTop = row.fetchSemanticsNode().boundsInRoot.top
+        composeRule.onNode(hasSetTextAction()).performTextInput("g")
+        assertThat(row.fetchSemanticsNode().boundsInRoot.top).isEqualTo(initialTop)
+        composeRule.onNodeWithContentDescription("清除搜索").performClick()
+        assertThat(row.fetchSemanticsNode().boundsInRoot.top).isEqualTo(initialTop)
+    }
+
+    @Test
+    fun submittingSearchKeepsResultsAndRestoresTheHintWhenEmpty() {
+        mount()
+        composeRule.onNodeWithText("手动添加").performClick()
+        val field = composeRule.onNode(hasSetTextAction())
+        val hint = composeRule.onNodeWithText("搜索平台或首字母")
+        hint.assertIsDisplayed()
+        field.performTextInput("github")
+        field.performImeAction()
+        field.assertIsNotFocused()
+        composeRule.runOnIdle { assertThat(viewModel.uiState.value.query).isEqualTo("github") }
+        composeRule.onNodeWithText("GitHub").assertIsDisplayed()
+        field.performClick()
+        composeRule.onNodeWithContentDescription("清除搜索").performClick()
+        hint.assertDoesNotExist()
+        field.performImeAction()
+        field.assertIsNotFocused()
+        hint.assertIsDisplayed()
     }
 
     @Test
