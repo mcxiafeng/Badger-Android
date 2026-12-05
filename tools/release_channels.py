@@ -43,8 +43,11 @@ CHANNELS = {
 }
 FOXFIRE_TAG = "foxfire"
 FOXFIRE_TITLE = "Badger Foxfire"
+FIRST_TRAIL_DATE = date(2026, 12, 5)
+FIRST_TRAIL_SHA = "fcdf1a3d6aa94eea00a590109fcf78b93db84ca5"
+FIRST_TRAIL_SOURCE_KIND = "first-trail-master"
 METADATA = ("channel", "sha", "tag", "version_name", "version_code", "date",
-            "source_tag", "gradle_task", "variant")
+            "source_tag", "source_kind", "gradle_task", "variant")
 VERSION_RE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 TAG_RE = re.compile(r"foxfire|v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-trail\.[0-9]{8})?")
@@ -271,7 +274,7 @@ class GitHub:
         return self.call("release", operation, tag, "--repo", self.repo, *args)
 
 
-def build_plan(channel, day, sha=None, base=None, floor=MIN_CODE, source_tag=None):
+def build_plan(channel, day, sha=None, base=None, floor=MIN_CODE, source_tag=None, *, first_trail=False):
     task, variant = CHANNELS[channel][1:]
     name = None if base is None else base if channel == "hearth" else f"{base}-{channel}.{day:%Y%m%d}"
     tag = None if name is None else FOXFIRE_TAG if channel == "foxfire" else f"v{name}"
@@ -279,6 +282,8 @@ def build_plan(channel, day, sha=None, base=None, floor=MIN_CODE, source_tag=Non
                 tag=tag, version_name=name,
                 version_code=distribution_code(day, channel, floor), date=day.isoformat(),
                 gradle_task=task, variant=variant)
+    if first_trail:
+        plan["source_kind"] = FIRST_TRAIL_SOURCE_KIND
     if source_tag is not None:
         plan["source_tag"] = source_tag
     return plan
@@ -287,6 +292,8 @@ def build_plan(channel, day, sha=None, base=None, floor=MIN_CODE, source_tag=Non
 def same_metadata(actual, expected):
     require(isinstance(actual, dict), "Plan/manifest must be an object")
     require(type(actual.get("version_code")) is int, "version_code must be an integer")
+    if expected.get("source_kind") == FIRST_TRAIL_SOURCE_KIND:
+        require("source_tag" not in actual, "First Trail cannot have a source_tag")
     require(all(actual.get(key) == expected.get(key) for key in METADATA),
             f"Release metadata conflict for {expected.get('tag')}")
 
@@ -295,18 +302,25 @@ def validate_metadata(data, git, today=None):
     require(isinstance(data, dict), "Plan/manifest must be an object")
     channel = data.get("channel")
     require(isinstance(channel, str) and channel in CHANNELS, "Unknown manifest channel")
-    day = selected_date(channel, data.get("date"), today, saved=True)
-    require(data.get("date") == day.isoformat(), "Manifest date is required")
-    require(type(data.get("version_code")) is int, "version_code must be an integer")
     sha = data.get("sha")
+    first_trail = data.get("source_kind") == FIRST_TRAIL_SOURCE_KIND
+    if first_trail:
+        day = FIRST_TRAIL_DATE
+        require(channel == "trail" and sha == FIRST_TRAIL_SHA and "source_tag" not in data,
+                "First Trail requires the approved master SHA and no source_tag")
+        require(day <= (today or datetime.now(LOCAL_TZ).date()), "Future release dates are forbidden")
+    else:
+        day = selected_date(channel, data.get("date"), today, saved=True)
+    require(data.get("date") == day.isoformat(), "Manifest date must match the selected date")
+    require(type(data.get("version_code")) is int, "version_code must be an integer")
     git.ancestor(sha)
     base, floor = git.properties(sha)
     source_tag = data.get("source_tag")
-    if channel == "trail":
+    if channel == "trail" and not first_trail:
         require(source_tag == FOXFIRE_TAG, "Trail requires the rolling foxfire source_tag")
     else:
         require(source_tag is None, "Unexpected source_tag")
-    expected = build_plan(channel, day, sha, base, floor, source_tag)
+    expected = build_plan(channel, day, sha, base, floor, source_tag, first_trail=first_trail)
     same_metadata(data, expected)
     if channel == "foxfire":
         require(git.daily_source(day) == sha, "Foxfire source is not the selected first-parent daily commit")
@@ -472,8 +486,15 @@ def semantic_base(manifest):
     return tuple(int(part) for part in base.split("."))
 
 
+def check_first_trail_releases(plan, releases):
+    if plan.get("source_kind") == FIRST_TRAIL_SOURCE_KIND:
+        require(not any(tag_channel(item.get("tag_name")) == "trail" and item["tag_name"] != plan["tag"]
+                        for item in releases), "Another Trail release or draft already exists")
+
+
 def monotonic(plan, releases, gh):
     # Each channel has its own application ID and Android upgrade sequence.
+    check_first_trail_releases(plan, releases)
     proposed_base = semantic_base(plan)
     for release, manifest in published_manifests(releases, gh, plan["channel"]):
         require(manifest.get("channel") == plan["channel"], "Published tag and manifest channel conflict")
@@ -522,6 +543,8 @@ def trail_source(day, releases, git, gh, today=None):
 
 
 def verify_trail_lineage(plan, releases, git, gh, today=None):
+    if plan.get("source_kind") == FIRST_TRAIL_SOURCE_KIND:
+        return  # validate_metadata already checked the fixed master source.
     release = exact_release(releases, plan["source_tag"])
     require(release is not None and not release.get("draft") and release.get("prerelease"),
             "Trail source must be a published foxfire prerelease")
@@ -536,15 +559,24 @@ def verify_trail_lineage(plan, releases, git, gh, today=None):
     require(verify_release(source, release, git, gh), "Trail source release is incomplete")
 
 
-def prepare(channel, supplied_date, requested_version, git, gh, today=None):
-    day = selected_date(channel, supplied_date, today)
+def prepare(channel, supplied_date, requested_version, git, gh, today=None, *, first_trail=False):
+    if first_trail:
+        require(channel == "trail" and supplied_date is None and requested_version is None,
+                "--first-trail requires trail with no explicit date or version")
+        require(today is not None and today >= FIRST_TRAIL_DATE,
+                f"--first-trail requires an original --as-of on or after {FIRST_TRAIL_DATE}")
+        day = FIRST_TRAIL_DATE
+    else:
+        day = selected_date(channel, supplied_date, today)
     if requested_version is not None:
         version(requested_version)
     require(channel != "hearth" or requested_version is not None, "Hearth requires --version")
     git.check()
     source_tag = None
     releases = gh.releases()
-    if channel == "trail":
+    if first_trail:
+        sha = FIRST_TRAIL_SHA
+    elif channel == "trail":
         source = trail_source(day, releases, git, gh, today)
         sha = source["sha"] if source else None
         source_tag = source["tag"] if source else None
@@ -557,7 +589,7 @@ def prepare(channel, supplied_date, requested_version, git, gh, today=None):
     base, floor = git.properties(sha)
     require(requested_version is None or requested_version == base,
             "Requested version must match selected source VERSION_NAME")
-    plan = build_plan(channel, day, sha, base, floor, source_tag)
+    plan = build_plan(channel, day, sha, base, floor, source_tag, first_trail=first_trail)
     release = exact_release(releases, plan["tag"])
     if verify_release(plan, release, git, gh):
         plan["publish"] = False
@@ -623,6 +655,8 @@ def file_record(path):
 
 def release_notes(plan, git):
     source = f"来源版本：{plan['source_tag']}\n" if plan.get("source_tag") else ""
+    if plan.get("source_kind") == FIRST_TRAIL_SOURCE_KIND:
+        source = "首版 Trail 直接选自 master 的指定提交。\n"
     return (f"# Badger {plan['version_name']}\n\n渠道：{plan['channel']}\n"
             f"发布日期（UTC+8）：{plan['date']}\n版本号：{plan['version_code']}\n"
             f"来源提交：{plan['sha']}\n{source}\n## 来源提交的更新日志\n\n"
@@ -632,7 +666,9 @@ def release_notes(plan, git):
 def verify_uploaded_draft(plan, manifest, paths, git, gh):
     resolved = git.tag_sha(plan["tag"])
     require(resolved is None or resolved == plan["sha"], "Tag changed during draft upload")
-    current = exact_release(gh.releases(), plan["tag"])
+    releases = gh.releases()
+    check_first_trail_releases(plan, releases)
+    current = exact_release(releases, plan["tag"])
     require(current is not None and current.get("draft") is True,
             "Release must still be a draft after upload")
     require(resolved == plan["sha"] or current.get("target_commitish") == plan["sha"],
@@ -697,6 +733,8 @@ def upload_draft(plan, paths, records, mapping, notes, release, git, gh):
 def publish(plan, directory, git, gh, today=None, *, mapping=None, expected_cert_sha256=None, sdk=None):
     require(isinstance(plan, dict) and type(plan.get("publish")) is bool, "Plan requires boolean publish")
     if not plan["publish"]:
+        if plan.get("source_kind") == FIRST_TRAIL_SOURCE_KIND:
+            resume(plan, git, gh, today)
         debug("Plan requests no publication; skipping")
         return
     git.check()
@@ -719,6 +757,11 @@ def publish(plan, directory, git, gh, today=None, *, mapping=None, expected_cert
     debug(f"Published {plan['tag']} with three ABI APKs")
 
 
+def require_first_trail_dispatch():
+    require(os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch",
+            "First Trail requires a manual workflow_dispatch")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -726,6 +769,7 @@ def main(argv=None):
     prepare_parser.add_argument("--channel", choices=CHANNELS, required=True)
     prepare_parser.add_argument("--date")
     prepare_parser.add_argument("--version")
+    prepare_parser.add_argument("--first-trail", action="store_true", help="Use the approved first Trail master commit")
     prepare_parser.add_argument("--as-of", help="Original workflow local date (YYYY-MM-DD), never future")
     prepare_parser.add_argument("--output", type=Path, required=True)
     resume_parser = commands.add_parser("resume")
@@ -741,11 +785,16 @@ def main(argv=None):
     try:
         git, gh = Git(), GitHub()
         if args.command == "prepare":
+            if args.first_trail:
+                require_first_trail_dispatch()
             as_of = selected_date("hearth", args.as_of) if args.as_of else None
-            plan = prepare(args.channel, args.date or None, args.version or None, git, gh, today=as_of)
+            plan = prepare(args.channel, args.date or None, args.version or None, git, gh,
+                           today=as_of, first_trail=args.first_trail)
             write_json(args.output, plan)
         else:
             plan = load_json(args.plan.read_text(encoding="utf-8"), str(args.plan))
+            if isinstance(plan, dict) and plan.get("source_kind") == FIRST_TRAIL_SOURCE_KIND:
+                require_first_trail_dispatch()
             if args.command == "resume":
                 write_json(args.output, resume(plan, git, gh))
             else:

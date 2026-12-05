@@ -12,6 +12,7 @@
 - Foxfire 改为每日 UTC+8 23:30 选取前一完整自然日最后一个 master first-parent 提交，无提交则跳过，构建失败不回退更早源码。
 - 增加 Foxfire 滚动发布：固定 Tag `foxfire` 上全程只有一个 Release 条目，每日按「转回草稿 → 移动 Tag 到当日源码 → `--clobber` 整体替换三个 APK、`mapping.txt`、`release-manifest.json`、`SHA256SUMS` → 校验 → 保持 prerelease、非 Latest 重新公开」更新。APK 内 `versionName` 仍为 `<基础版本>-foxfire.YYYYMMDD`、`versionCode` 仍为 `YYYYMMDD×10+1`，`.foxfire` 安装升级不受影响。Releases 页面预期形态为 Foxfire 仅 1 个滚动条目、Trail 每周 1 条、Hearth 每版本 1 条。
 - Trail 改为每周六 UTC+8 09:30 独立运行，以最近已结束的周五命名。周六至周五的七次晚间 Foxfire 对应上周五至本周四的源码日期，按窗口内最新成功日更的 SHA 重建 `.trail` 包并记录来源 Tag `foxfire`。旧周日计划和清单仍可重验。
+- 2026-12-05 首个 Trail 支持手动从已批准的 `master` 提交 `fcdf1a3d` 构建，清单以 `source_kind=first-trail-master` 记录此次来源。后续周版继续使用 Foxfire 清单选源。
 - 构建前保存 `release-plan-<channel>` artifact，保留 30 天。首次默认选期以原始运行 `created_at` 的 UTC+8 日期为基准，原运行重跑恢复已保存的 SHA、日期、来源 Tag 和版本号。
 - 增加三个 ABI APK 的固定签名证书、文件名、包名、版本、非调试属性和原生 ABI 检查；公开发布 CLI 同样要求并校验预期证书指纹。
 - 增加永久 Release 附件 `mapping.txt`，在 `release-manifest.json` 中记录映射信息，`SHA256SUMS` 同时覆盖三个 APK 与混淆映射，便于按具体版本还原崩溃。

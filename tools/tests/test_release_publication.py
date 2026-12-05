@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from tools import release_channels as rc
 from tools.tests.test_release_channels import (
     BASE, FRIDAY, OTHER_SHA, SATURDAY, SHA, SUNDAY, THURSDAY, TODAY,
-    fake_services, plan, public_manifest, release,
+    fake_services, first_trail_plan, forged_first_trail_plans, plan, public_manifest, release,
 )
 
 CERTIFICATE = "c" * 64
@@ -253,6 +253,55 @@ class PublishTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(rc.ReleaseError):
                 self.publish(dict(self.item, **changes))
         self.gh.release_call.assert_not_called()
+
+    def stage_first_trail_apks(self):
+        item = first_trail_plan()
+        self.git.properties.return_value = ("1.0.0", 3)
+        for abi in rc.ABIS:
+            (self.root / rc.apk_name(self.item, abi)).rename(self.root / rc.apk_name(item, abi))
+        return item
+
+    def test_first_trail_signature_failure_then_verified_retry(self):
+        item = self.stage_first_trail_apks()
+        self.verifier.side_effect = ValueError("signer certificate mismatch")
+        with self.assertRaisesRegex(ValueError, "signer certificate mismatch"):
+            self.publish(item, today=SATURDAY)
+        self.verifier.assert_called_once_with(item, self.root, self.root / "sdk", CERTIFICATE)
+        self.gh.release_call.assert_not_called()
+        self.gh.call.assert_not_called()
+
+        self.verifier.reset_mock(side_effect=True)
+        self.publish(item, today=TODAY)
+        self.verifier.assert_called_once_with(item, self.root, self.root / "sdk", CERTIFICATE)
+        created = self.gh.release_call.call_args_list[0].args
+        self.assertEqual(created[:2], ("create", item["tag"]))
+        self.assertEqual(created[created.index("--target") + 1], item["sha"])
+        manifest = self.captured["manifest"]
+        self.assertEqual(manifest["sha"], item["sha"])
+        self.assertEqual(manifest["source_kind"], item["source_kind"])
+        self.assertNotIn("source_tag", manifest)
+        self.assertIn("--prerelease=true", self.gh.release_call.call_args.args)
+        self.assertIn("--latest=false", self.gh.release_call.call_args.args)
+
+    def test_direct_first_trail_publish_rejects_forged_plans_before_staging(self):
+        self.git.properties.return_value = ("1.0.0", 3)
+        with patch.object(rc, "apk_assets", side_effect=AssertionError("forged plan reached APK staging")):
+            for case, item in forged_first_trail_plans().items():
+                with self.subTest(case=case), self.assertRaises(rc.ReleaseError):
+                    self.publish(item)
+        self.gh.release_call.assert_not_called()
+        self.gh.call.assert_not_called()
+
+    def test_direct_first_trail_publish_rechecks_for_another_trail(self):
+        item = self.stage_first_trail_apks()
+        other = plan("trail", FRIDAY, source_tag="foxfire")
+        self.gh.manifest.side_effect = lambda entry: public_manifest(other)
+        for draft in (True, False):
+            self.gh.releases.return_value = [release(other, draft=draft)]
+            with self.subTest(draft=draft), self.assertRaises(rc.ReleaseError):
+                self.publish(item)
+            self.gh.release_call.assert_not_called()
+            self.gh.call.assert_not_called()
 
     def test_direct_publish_wrong_signer_prevents_any_mutation(self):
         self.verifier.side_effect = ValueError("signer certificate mismatch")
