@@ -2,8 +2,9 @@ name: Release channels
 
 on:
   schedule:
-    # 01:17 Asia/Shanghai; select the previous complete calendar day.
-    - cron: '17 17 * * *'
+    # Asia/Shanghai (UTC+8): Foxfire daily at 23:30, Trail Saturdays at 09:30.
+    - cron: '30 15 * * *'
+    - cron: '30 1 * * 6'
   workflow_dispatch:
     inputs:
       channel:
@@ -12,7 +13,7 @@ on:
         required: true
         options: [foxfire, trail, hearth]
       date:
-        description: '留空自动选期；Trail 补发填已结束周日（YYYY-MM-DD）；Foxfire 滚动条目已存在时旧日期回填会被拒绝，仅在无滚动条目时可指定起点日期；Hearth 正常留空'
+        description: '留空自动选期；Trail 补发填已结束周五（YYYY-MM-DD）；Foxfire 滚动条目已存在时旧日期回填会被拒绝，仅在无滚动条目时可指定起点日期；Hearth 正常留空'
         type: string
         required: false
       version:
@@ -29,34 +30,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  calendar:
-    if: github.ref == 'refs/heads/master'
-    runs-on: ubuntu-latest
-    outputs:
-      monday: ${{ steps.calendar.outputs.monday }}
-    steps:
-      - id: calendar
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          python3 - <<'PY'
-          import datetime
-          import os
-          import subprocess
-          created = subprocess.check_output([
-              'gh', 'api', f"repos/{os.environ['GH_REPO']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
-              '--jq', '.created_at',
-          ], text=True).strip()
-          started = datetime.datetime.fromisoformat(created.replace('Z', '+00:00'))
-          local = started.astimezone(datetime.timezone(datetime.timedelta(hours=8)))
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'monday={str(local.weekday() == 0).lower()}\n')
-          PY
-
   foxfire:
-    needs: calendar
-    if: github.event_name == 'schedule' || inputs.channel == 'foxfire'
+    if: github.ref == 'refs/heads/master' && (github.event.schedule == '30 15 * * *' || inputs.channel == 'foxfire')
     uses: ./.github/workflows/publish-channel.yml
     with:
       channel: foxfire
@@ -64,11 +39,7 @@ jobs:
     secrets: inherit
 
   trail:
-    needs: [calendar, foxfire]
-    if: >-
-      !cancelled() && needs.calendar.result == 'success' &&
-      ((github.event_name == 'schedule' && needs.calendar.outputs.monday == 'true') ||
-       (github.event_name == 'workflow_dispatch' && inputs.channel == 'trail'))
+    if: github.ref == 'refs/heads/master' && (github.event.schedule == '30 1 * * 6' || inputs.channel == 'trail')
     uses: ./.github/workflows/publish-channel.yml
     with:
       channel: trail
@@ -76,8 +47,7 @@ jobs:
     secrets: inherit
 
   hearth:
-    needs: calendar
-    if: github.event_name == 'workflow_dispatch' && inputs.channel == 'hearth'
+    if: github.ref == 'refs/heads/master' && github.event_name == 'workflow_dispatch' && inputs.channel == 'hearth'
     uses: ./.github/workflows/publish-channel.yml
     with:
       channel: hearth

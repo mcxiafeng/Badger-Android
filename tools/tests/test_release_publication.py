@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 from tools import release_channels as rc
 from tools.tests.test_release_channels import (
-    BASE, OTHER_SHA, SATURDAY, SHA, SUNDAY, TODAY,
+    BASE, FRIDAY, OTHER_SHA, SATURDAY, SHA, SUNDAY, THURSDAY, TODAY,
     fake_services, plan, public_manifest, release,
 )
 
@@ -277,14 +277,21 @@ class PublishTests(unittest.TestCase):
         self.verifier.assert_called_once_with(self.item, self.root, self.root / "sdk", CERTIFICATE)
 
     def test_trail_requires_exact_source_and_week(self):
-        source = plan()
-        item = plan(channel="trail", source_tag=source["tag"])
+        source = plan(day=THURSDAY)
+        item = plan("trail", FRIDAY, source_tag=source["tag"])
         git, gh = fake_services([source])
         rc.verify_trail_lineage(item, gh.releases(), git, gh, TODAY)
         with self.assertRaisesRegex(rc.ReleaseError, "lineage mismatch"):
             rc.verify_trail_lineage(dict(item, sha=OTHER_SHA), gh.releases(), git, gh, TODAY)
-        with self.assertRaisesRegex(rc.ReleaseError, "outside"):
-            rc.verify_trail_lineage(dict(item, date="2026-12-13"), gh.releases(), git, gh, TODAY)
+
+    def test_saved_trail_rechecks_source_window_even_with_matching_sha(self):
+        for end_day, source_day in ((FRIDAY, date(2026, 11, 26)), (FRIDAY, FRIDAY),
+                                    (SUNDAY, date(2026, 11, 29)), (SUNDAY, TODAY)):
+            with self.subTest(end_day=end_day, source_day=source_day):
+                item = plan("trail", end_day, source_tag="foxfire")
+                git, gh = fake_services([plan(day=source_day)])
+                with self.assertRaisesRegex(rc.ReleaseError, "outside"):
+                    rc.resume(item, git, gh, TODAY + timedelta(days=1))
 
     def test_hearth_frozen_source_publishes_after_master_advances(self):
         item = plan("hearth", TODAY)
@@ -335,11 +342,11 @@ class HistoryIntegrityTests(unittest.TestCase):
             rc.prepare("foxfire", None, None, git, gh, TODAY)
 
     def test_trail_downloads_only_the_published_rolling_manifest(self):
-        source = plan(day=SATURDAY, sha=OTHER_SHA)
+        source = plan(day=THURSDAY, sha=OTHER_SHA)
         others = [plan("trail", day=date(2026, 11, 22)), plan("hearth", TODAY)]
         git, gh = fake_services([*others, source])
-        git.daily_source.side_effect = lambda day: OTHER_SHA if day == SATURDAY else SHA
-        selected = rc.trail_source(SUNDAY, gh.releases(), git, gh, TODAY)
+        git.daily_source.side_effect = lambda day: OTHER_SHA if day == THURSDAY else SHA
+        selected = rc.trail_source(FRIDAY, gh.releases(), git, gh, TODAY)
         self.assertEqual(selected["sha"], OTHER_SHA)
         self.assertEqual(selected["tag"], "foxfire")
         self.assertEqual({call.args[0]["tag_name"] for call in gh.manifest.call_args_list},

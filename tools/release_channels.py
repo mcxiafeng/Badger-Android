@@ -78,7 +78,11 @@ def parse_date(value):
         raise ReleaseError(f"Invalid calendar date: {value}") from exc
 
 
-def selected_date(channel, supplied=None, today=None):
+FRIDAY = 4
+SUNDAY = 6
+
+
+def selected_date(channel, supplied=None, today=None, *, saved=False):
     require(channel in CHANNELS, f"Unknown channel: {channel}")
     today = today or datetime.now(LOCAL_TZ).date()
     if supplied is not None:
@@ -86,14 +90,16 @@ def selected_date(channel, supplied=None, today=None):
     elif channel == "hearth":
         chosen = today
     elif channel == "trail":
-        chosen = today - timedelta(days=today.weekday() + 1)
+        yesterday = today - timedelta(days=1)
+        chosen = yesterday - timedelta(days=(yesterday.weekday() - FRIDAY) % 7)
     else:
         chosen = today - timedelta(days=1)
     require(chosen <= today, "Future release dates are forbidden")
     if channel != "hearth":
         require(chosen < today, "Release period must be complete (not today)")
     if channel == "trail":
-        require(chosen.weekday() == 6, "Trail date must be a completed Sunday")
+        require(chosen.weekday() == FRIDAY or (saved and chosen.weekday() == SUNDAY),
+                "Trail date must be a completed Friday (Sunday allowed for historical plans)")
     return chosen
 
 
@@ -289,7 +295,7 @@ def validate_metadata(data, git, today=None):
     require(isinstance(data, dict), "Plan/manifest must be an object")
     channel = data.get("channel")
     require(isinstance(channel, str) and channel in CHANNELS, "Unknown manifest channel")
-    day = selected_date(channel, data.get("date"), today)
+    day = selected_date(channel, data.get("date"), today, saved=True)
     require(data.get("date") == day.isoformat(), "Manifest date is required")
     require(type(data.get("version_code")) is int, "version_code must be an integer")
     sha = data.get("sha")
@@ -488,6 +494,12 @@ def published_foxfire(releases):
     return release
 
 
+def trail_source_window(day):
+    # Friday night's Foxfire covers Thursday. Historical Sunday plans included Sunday itself.
+    end = day - timedelta(days=1) if day.weekday() == FRIDAY else day
+    return end - timedelta(days=6), end
+
+
 def trail_source(day, releases, git, gh, today=None):
     """Select the rolling Foxfire release as the weekly Trail source by manifest date."""
     release = published_foxfire(releases)
@@ -498,9 +510,10 @@ def trail_source(day, releases, git, gh, today=None):
             "Published foxfire release has no manifest; cannot select a weekly source")
     require(manifest.get("channel") == "foxfire", "Foxfire tag has a different manifest channel")
     source_day = parse_date(manifest.get("date"))
-    if source_day > day:
-        raise ReleaseError(f"Rolling foxfire source {source_day} is newer than the trail day {day}")
-    if source_day < day - timedelta(days=6):
+    start, end = trail_source_window(day)
+    if source_day > end:
+        raise ReleaseError(f"Rolling foxfire source {source_day} is newer than the trail source window ending {end}")
+    if source_day < start:
         debug(f"Rolling foxfire source {source_day} is older than the trail week {day}")
         return None
     candidate = validate_metadata(manifest, git, today)
@@ -517,8 +530,8 @@ def verify_trail_lineage(plan, releases, git, gh, today=None):
     source = validate_metadata(manifest, git, today)
     require(source["channel"] == "foxfire" and source["sha"] == plan["sha"]
             and source["tag"] == plan["source_tag"], "Trail source lineage mismatch")
-    day = parse_date(plan["date"])
-    require(day - timedelta(days=6) <= parse_date(source["date"]) <= day,
+    start, end = trail_source_window(parse_date(plan["date"]))
+    require(start <= parse_date(source["date"]) <= end,
             "Trail source date is outside the completed week")
     require(verify_release(source, release, git, gh), "Trail source release is incomplete")
 
@@ -560,7 +573,7 @@ def resume(plan, git, gh, today=None):
         require(not plan["publish"], "A publishable plan must have a source SHA")
         channel = plan.get("channel")
         require(isinstance(channel, str) and channel in CHANNELS, "Unknown saved plan channel")
-        day = selected_date(channel, plan.get("date"), today)
+        day = selected_date(channel, plan.get("date"), today, saved=True)
         expected = build_plan(channel, day)
         same_metadata(plan, expected)
         debug("Saved plan has no source; preserving skip")

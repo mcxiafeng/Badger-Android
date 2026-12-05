@@ -15,6 +15,8 @@ OTHER_SHA = "b" * 40
 TODAY = date(2026, 12, 7)  # Monday
 SUNDAY = date(2026, 12, 6)
 SATURDAY = date(2026, 12, 5)
+FRIDAY = date(2026, 12, 4)
+THURSDAY = date(2026, 12, 3)
 BASE = "0.1.0"
 
 
@@ -63,13 +65,13 @@ def fake_services(manifests=()):
 class DateAndVersionTests(unittest.TestCase):
     def test_defaults_and_year_rollover(self):
         self.assertEqual(rc.selected_date("foxfire", today=date(2027, 1, 1)), date(2026, 12, 31))
-        self.assertEqual(rc.selected_date("trail", today=date(2027, 1, 4)), date(2027, 1, 3))
-        self.assertEqual(rc.selected_date("trail", today=date(2027, 1, 3)), date(2026, 12, 27))
+        self.assertEqual(rc.selected_date("trail", today=date(2027, 1, 1)), date(2026, 12, 25))
+        self.assertEqual(rc.selected_date("trail", today=date(2027, 1, 2)), date(2027, 1, 1))
         self.assertEqual(rc.selected_date("hearth", today=TODAY), TODAY)
 
-    def test_incomplete_future_and_non_sunday_rejected(self):
+    def test_incomplete_future_and_non_friday_rejected(self):
         cases = [("foxfire", "2026-12-07"), ("foxfire", "2026-12-08"),
-                 ("trail", "2026-12-07"), ("trail", "2026-12-05"),
+                 ("trail", "2026-12-11"), ("trail", "2026-12-05"),
                  ("hearth", "2026-12-08")]
         for channel, supplied in cases:
             with self.subTest(channel=channel, supplied=supplied), self.assertRaises(rc.ReleaseError):
@@ -202,15 +204,27 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(item["version_code"], 202612073)
         git.daily_source.assert_not_called()
 
-    def test_trail_selects_the_rolling_manifest_source(self):
-        rolling = plan(day=SATURDAY, sha=OTHER_SHA)
-        git, gh = fake_services([rolling])
-        git.daily_source.side_effect = lambda day: OTHER_SHA if day == SATURDAY else SHA
-        item = rc.prepare("trail", None, None, git, gh, TODAY)
-        self.assertEqual(item["sha"], OTHER_SHA)
-        self.assertEqual(item["source_tag"], "foxfire")
-        self.assertEqual(item["version_code"], 202612062)
-        self.assertTrue(item["publish"])
+    def test_new_trail_requires_a_completed_friday(self):
+        git, gh = fake_services()
+        for supplied, today in ((SUNDAY, TODAY), (FRIDAY, FRIDAY)):
+            with self.subTest(supplied=supplied, today=today), self.assertRaises(rc.ReleaseError):
+                rc.prepare("trail", supplied.isoformat(), None, git, gh, today)
+        earlier_friday = date(2026, 11, 27)
+        item = rc.prepare("trail", earlier_friday.isoformat(), None, git, gh, TODAY)
+        self.assertEqual(item["date"], earlier_friday.isoformat())
+
+    def test_trail_selects_the_rolling_manifest_source_at_both_week_boundaries(self):
+        for source_day in (date(2026, 11, 27), THURSDAY):
+            with self.subTest(source_day=source_day):
+                rolling = plan(day=source_day, sha=OTHER_SHA)
+                git, gh = fake_services([rolling])
+                git.daily_source.return_value = OTHER_SHA
+                item = rc.prepare("trail", None, None, git, gh, TODAY)
+                self.assertEqual(item["date"], FRIDAY.isoformat())
+                self.assertEqual(item["sha"], OTHER_SHA)
+                self.assertEqual(item["source_tag"], "foxfire")
+                self.assertEqual(item["version_code"], 202612042)
+                self.assertTrue(item["publish"])
 
     def test_trail_skips_a_hidden_rolling_draft_without_fetching_its_manifest(self):
         git, gh = fake_services()
@@ -230,18 +244,18 @@ class PrepareTests(unittest.TestCase):
         gh.manifest.assert_not_called()
 
     def test_trail_source_skips_when_the_rolling_manifest_is_older_than_the_week(self):
-        rolling = plan(day=date(2026, 11, 28))
+        rolling = plan(day=date(2026, 11, 26))
         git, gh = fake_services([rolling])
         item = rc.prepare("trail", None, None, git, gh, TODAY)
         self.assertFalse(item["publish"])
         self.assertIsNone(item["sha"])
         self.assertNotIn("source_tag", item)
 
-    def test_trail_source_fails_closed_when_the_rolling_manifest_is_newer_than_the_day(self):
-        rolling = plan(day=TODAY)
+    def test_trail_rejects_rolling_source_dated_on_selected_friday(self):
+        rolling = plan(day=FRIDAY)
         git, gh = fake_services([rolling])
         with self.assertRaisesRegex(rc.ReleaseError, "newer"):
-            rc.trail_source(SUNDAY, gh.releases(), git, gh, TODAY)
+            rc.prepare("trail", None, None, git, gh, TODAY)
         gh.release_call.assert_not_called()
 
     def test_trail_missing_rolling_manifest_neither_skips_nor_mutates(self):
@@ -253,24 +267,24 @@ class PrepareTests(unittest.TestCase):
         gh.release_call.assert_not_called()
 
     def test_trail_rejects_lineage_metadata_and_tag_mismatches(self):
-        for field, value in (("sha", OTHER_SHA), ("version_name", "0.2.0-foxfire.20261206"),
-                             ("channel", "trail"), ("version_code", 202612062)):
+        for field, value in (("sha", OTHER_SHA), ("version_name", "0.2.0-foxfire.20261203"),
+                             ("channel", "trail"), ("version_code", 202612032)):
             with self.subTest(field=field):
-                source = plan()
+                source = plan(day=THURSDAY)
                 git, gh = fake_services([source])
-                bad = dict(source, **{field: value})
+                bad = dict(public_manifest(source), **{field: value})
                 gh.manifest.side_effect = None
                 gh.manifest.return_value = bad
                 with self.assertRaises(rc.ReleaseError):
                     rc.prepare("trail", None, None, git, gh, TODAY)
-        git, gh = fake_services([plan()])
+        git, gh = fake_services([plan(day=THURSDAY)])
         git.tag_sha.side_effect = None
         git.tag_sha.return_value = OTHER_SHA
         with self.assertRaisesRegex(rc.ReleaseError, "Tag SHA"):
             rc.prepare("trail", None, None, git, gh, TODAY)
 
     def test_ancestry_failure_prevents_release(self):
-        git, gh = fake_services([plan()])
+        git, gh = fake_services([plan(day=THURSDAY)])
         git.ancestor.side_effect = rc.ReleaseError("not ancestor")
         with self.assertRaisesRegex(rc.ReleaseError, "not ancestor"):
             rc.prepare("trail", None, None, git, gh, TODAY)
@@ -366,7 +380,7 @@ class PublicReleaseIntegrityTests(unittest.TestCase):
             gh.call.assert_not_called()
 
     def test_trail_never_selects_a_source_missing_an_abi(self):
-        git, gh = fake_services([plan()])
+        git, gh = fake_services([plan(day=THURSDAY)])
         gh.releases.return_value[0]["assets"].pop(0)
         with self.assertRaisesRegex(rc.ReleaseError, "incomplete"):
             rc.prepare("trail", None, None, git, gh, TODAY)
@@ -388,8 +402,9 @@ class PublicReleaseIntegrityTests(unittest.TestCase):
                    ("sha256", "g" * 64), ("sha256", "a" * 63),
                    ("size", 0), ("size", -1), ("size", True), ("size", "42"), ("size", 43)]
         for key, value in invalid:
-            git, gh = fake_services([plan()])
-            manifest = public_manifest(plan())
+            source = plan(day=THURSDAY)
+            git, gh = fake_services([source])
+            manifest = public_manifest(source)
             manifest["apks"][0][key] = value
             gh.manifest.side_effect = None
             gh.manifest.return_value = manifest
@@ -507,17 +522,36 @@ class ResumeTests(unittest.TestCase):
         gh.release_call.assert_not_called()
 
     def test_trail_retains_original_rolling_source_when_master_advances(self):
-        original = plan(day=SATURDAY, sha=OTHER_SHA)
-        item = plan("trail", sha=OTHER_SHA, source_tag="foxfire")
+        first_source_day = date(2026, 11, 27)
+        original = plan(day=first_source_day, sha=OTHER_SHA)
+        item = plan("trail", FRIDAY, sha=OTHER_SHA, source_tag="foxfire")
         git, gh = fake_services([original])
-        git.daily_source.side_effect = lambda day: OTHER_SHA if day == SATURDAY else SHA
+        git.daily_source.side_effect = lambda day: OTHER_SHA if day == first_source_day else SHA
         with patch.object(rc, "trail_source", side_effect=AssertionError("must not reselect")):
             self.assertEqual(rc.resume(item, git, gh, TODAY + timedelta(days=1)), item)
         gh.release_call.assert_not_called()
 
+    def test_legacy_sunday_manifest_and_saved_plans(self):
+        item = plan("trail", SUNDAY, source_tag="foxfire")
+        git, gh = fake_services([plan(day=date(2026, 11, 30))])  # Monday of the legacy week
+        self.assertEqual(rc.validate_metadata(public_manifest(item), git, TODAY), item)
+        self.assertEqual(rc.resume(item, git, gh, TODAY), item)
+        skipped = rc.build_plan("trail", SUNDAY)
+        self.assertEqual(rc.resume(skipped, git, gh, TODAY), skipped)
+        gh.release_call.assert_not_called()
+
+    def test_saved_trail_still_requires_a_completed_friday_or_legacy_sunday(self):
+        git, gh = fake_services()
+        for period, today in ((SATURDAY, TODAY), (SUNDAY, SUNDAY), (FRIDAY, FRIDAY)):
+            with self.subTest(period=period, today=today):
+                item = plan("trail", period, source_tag="foxfire")
+                with self.assertRaises(rc.ReleaseError):
+                    rc.validate_metadata(public_manifest(item), git, today)
+                with self.assertRaises(rc.ReleaseError):
+                    rc.resume(rc.build_plan("trail", period), git, gh, today)
+
     def test_trail_retry_fails_once_the_rolling_release_moves_on(self):
-        original = plan(day=SATURDAY, sha=OTHER_SHA)
-        item = plan("trail", sha=OTHER_SHA, source_tag="foxfire")
+        item = plan("trail", FRIDAY, sha=OTHER_SHA, source_tag="foxfire")
         moved = plan(day=TODAY)
         git, gh = fake_services([moved])
         with self.assertRaisesRegex(rc.ReleaseError, "lineage mismatch"):

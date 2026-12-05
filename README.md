@@ -41,8 +41,8 @@ Den → Foxfire → Trail → Hearth 分别用于开发验证、每日 Edge、�
 | 渠道 | 来源与用途 | 获取方式 |
 | --- | --- | --- |
 | Den | PR 构建验证；master 推送或手动构建提供开发 APK | Actions artifact，按 ABI 分开，保留 3 天；PR 不上传产物 |
-| Foxfire | 每日 UTC+8 01:17 选前一完整日的最后一个 master first-parent 提交，无提交则跳过；发布到固定 Tag `foxfire` 的单一滚动 Release，每日整体替换附件 | GitHub 滚动 prerelease，全程仅一个条目；分发 artifact 保留 30 天 |
-| Trail | 周一等待同次 Foxfire 结束，读取滚动 Foxfire Release 当前清单（即目标周内最后一次成功日更）的同一 SHA 重建；整周没有 Foxfire 更新或取消运行则跳过 | GitHub prerelease，逐周不可变；分发 artifact 保留 30 天 |
+| Foxfire | 每日 UTC+8 23:30 选前一完整自然日最后一个 master first-parent 提交，无提交则跳过 | 固定 Tag `foxfire` 的滚动 prerelease，分发 artifact 保留 30 天 |
+| Trail | 每周六 UTC+8 09:30 独立运行，以最近已结束的周五命名。读取滚动 Foxfire 清单，按上周五至本周四内最新成功日更的同一 SHA 重建 | GitHub prerelease，逐周不可变；分发 artifact 保留 30 天 |
 | Hearth | 手动授权，在准备时冻结当前 origin/master SHA；构建与重跑使用该 SHA，输入版本必须匹配其 VERSION_NAME | 正式 GitHub Release，唯一可标为 Latest 的渠道；artifact 保留 30 天 |
 
 上述 artifact 天数是工作流请求的保留上限，实际可能因仓库或组织策略缩短；原运行 Re-run 另受原始运行起 30 天的窗口限制。具体恢复方式见 [发布操作手册](./docs/RELEASING.md#9-失败重跑草稿修复与补发)。
@@ -51,7 +51,7 @@ Releases 页面预期形态：Foxfire 全程只有一个固定 Tag `foxfire` 上
 
 四包可共存。Den 使用新的 `.den` 包名、固定版本号 3 和首次自动生成的独立开发密钥，作为独立应用安装，不覆盖旧 Debug，也不自动迁移其数据。Hearth 沿用原正式包名和签名身份，签名配置名称为 `hearth`。Foxfire / Trail 使用 `.foxfire` / `.trail`，不会覆盖旧 `.alpha` / `.beta`，也不会静默迁移旧包数据。覆盖升级须满足相同包名、相同签名及版本检查，单凭更大版本号不能覆盖旧 `.beta`；Trail 不改回旧包名。渠道变更不要求卸载旧应用或删除其数据，历史已分发 Beta 的数据库兼容责任继续保留。
 
-从 **Actions → Release channels → Run workflow** 选择 `master` 和目标渠道。首次选源以原始运行的 `created_at` 转为 UTC+8 后的日期为基准：`date` 留空时，Foxfire 选基准日的前一天、Trail 选此前最近已结束的周日、Hearth 选基准日；周一判定也使用该基准。Hearth 必填 `version`，点击运行即授权本次正式发布，`1.0.0` 另须用户明确批准。
+从 **Actions → Release channels → Run workflow** 选择 `master` 和目标渠道。`date` 留空时，以原始运行 `created_at` 的 UTC+8 日期为基准，Foxfire 选前一天，Trail 选最近已结束的周五，Hearth 选基准日。Hearth 必填 `version`，点击运行即授权本次正式发布，`1.0.0` 另须用户明确批准。
 
 工作流在构建前保存 `release-plan-<channel>` artifact，保留 30 天。**Re-run jobs 恢复原计划**的 SHA、日期、来源 Foxfire Tag 和版本号；master 前进不改变已冻结的 Hearth 来源，但仍须通过祖先关系校验。计划过期、有歧义或重跑时缺失均拒绝继续，包括初次运行在保存计划前失败的情况。**新的 Run workflow 会重新选源**，补发必须显式填写 `date`，不能替代原计划恢复。
 
