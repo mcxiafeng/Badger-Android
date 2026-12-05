@@ -125,8 +125,9 @@ internal fun AddPlatformScreen(
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
             contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = BadgerSize.contentMaxWidth).fillMaxSize()
-                .padding(horizontal = BadgerSpacing.lg),
+            // The column stays full-bleed horizontally so the manual step's letter rail can
+            // hug the screen edge like the contacts tab; every step pads its own content.
+            Column(Modifier.widthIn(max = BadgerSize.contentMaxWidth).fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
                 PlatformStepContent(state, Modifier.weight(1f)) { snapshot ->
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
@@ -134,10 +135,11 @@ internal fun AddPlatformScreen(
                             AddPlatformBody(snapshot, onInputChange, onManual, onQueryChange, onSelect,
                                 onRemovePending, onAccountChange, onAuxiliaryChange, onNameChange, onCustomNameChange)
                         }
-                        snapshot.error?.let { PlatformInputError(it) }
+                        snapshot.error?.let { PlatformInputError(it, Modifier.padding(horizontal = BadgerSpacing.lg)) }
                     }
                 }
-                AddPlatformSubmitButton(state, onSubmit, Modifier.padding(bottom = BadgerSpacing.lg))
+                AddPlatformSubmitButton(state, onSubmit,
+                    Modifier.padding(start = BadgerSpacing.lg, end = BadgerSpacing.lg, bottom = BadgerSpacing.lg))
             }
         }
     }

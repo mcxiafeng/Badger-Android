@@ -52,7 +52,8 @@ internal fun AutomaticPlatformContent(
     onRemovePending: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(modifier.scrollTopFade(), contentPadding = PaddingValues(top = BadgerSpacing.lg + BadgerSpacing.scrollContentTopGap, bottom = BadgerSpacing.lg),
+    LazyColumn(modifier.scrollTopFade(), contentPadding = PaddingValues(start = BadgerSpacing.lg, end = BadgerSpacing.lg,
+        top = BadgerSpacing.lg + BadgerSpacing.scrollContentTopGap, bottom = BadgerSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(BadgerSpacing.cardGap)) {
         item(key = "input") { AutomaticPlatformInput(state, onInputChange) }
         item(key = "manual") {
@@ -189,7 +190,8 @@ internal fun ManualPlatformForm(
     modifier: Modifier = Modifier
 ) {
     val def = FIELD_DEF_MAP[state.selectedKey]
-    LazyColumn(modifier.scrollTopFade(), contentPadding = PaddingValues(top = BadgerSpacing.lg + BadgerSpacing.scrollContentTopGap, bottom = BadgerSpacing.lg),
+    LazyColumn(modifier.scrollTopFade(), contentPadding = PaddingValues(start = BadgerSpacing.lg, end = BadgerSpacing.lg,
+        top = BadgerSpacing.lg + BadgerSpacing.scrollContentTopGap, bottom = BadgerSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(BadgerSpacing.lg)) {
         item {
             if (def == null) {

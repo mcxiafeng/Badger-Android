@@ -65,10 +65,13 @@ internal fun ManualPlatformList(
                     Icon(Icons.Default.Close, contentDescription = "清除搜索")
                 } }
             } else null,
-            modifier = Modifier.fillMaxWidth())
-        Card { ArrowPreference(title = "自定义平台", onClick = { onSelect("") }) }
+            modifier = Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg))
+        Card(Modifier.padding(horizontal = BadgerSpacing.lg)) {
+            ArrowPreference(title = "自定义平台", onClick = { onSelect("") })
+        }
         if (state.platforms.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().padding(horizontal = BadgerSpacing.lg),
+                contentAlignment = Alignment.Center) {
                 Text("没有找到匹配的平台", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
         } else {
@@ -129,10 +132,12 @@ private fun IndexedPlatformRows(
         verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
         groups.forEach { (initial, platforms) ->
             item(key = "heading_$initial", contentType = "heading") {
-                PlatformSectionTitle(initial, platformItemMotion().padding(top = BadgerSpacing.md))
+                PlatformSectionTitle(initial, platformItemMotion()
+                    .padding(start = BadgerSpacing.lg, top = BadgerSpacing.md))
             }
             items(platforms, key = { it.definition.fieldKey }, contentType = { "platform" }) { item ->
-                ManualPlatformRow(item, item.definition.fieldKey in pendingKeys, onSelect, platformItemMotion())
+                ManualPlatformRow(item, item.definition.fieldKey in pendingKeys, onSelect,
+                    platformItemMotion().padding(start = BadgerSpacing.lg))
             }
         }
     }

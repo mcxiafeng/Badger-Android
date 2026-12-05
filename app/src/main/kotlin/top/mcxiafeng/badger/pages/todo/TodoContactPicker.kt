@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -28,10 +29,11 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -47,19 +49,7 @@ internal fun TodoContactPicker(
     val tagFlow = remember(selected, viewModel) { viewModel.observeContactTags(selected) }
     val tags by tagFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
     Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("关联联系人", modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.subtitle)
-            // The full picker page owns search and multi-select; this row only opens it.
-            TextButton(text = "添加联系人", enabled = enabled,
-                minHeight = BadgerSize.minimumTouchTarget, onClick = {
-                    Log.d(TAG, "Opened the contact picker page; preselected=${selected.size}")
-                    onPickContacts()
-                })
-        }
-        if (associated.isEmpty()) {
-            Text("未关联联系人", color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                style = MiuixTheme.textStyles.body2)
-        }
+        Text("关联联系人", style = MiuixTheme.textStyles.subtitle)
         associated.forEach { contact ->
             key(contact.id) {
                 TodoAssociatedContact(contact, tags[contact.id].orEmpty(), enabled, onContactClick) {
@@ -67,6 +57,15 @@ internal fun TodoContactPicker(
                     onChange(selected - contact.id)
                 }
             }
+        }
+        // The entry trails the list, where its picks appear — same pattern as the contact
+        // detail page's trailing "添加社交平台" row. When nothing is associated yet it is the
+        // only row and doubles as the empty state's action, so no separate hint is needed.
+        Card(cornerRadius = BadgerRadius.surface, insideMargin = PaddingValues()) {
+            ArrowPreference(title = "添加联系人", summary = "从已有联系人中选择", enabled = enabled, onClick = {
+                Log.d(TAG, "Opened the contact picker page; preselected=${selected.size}")
+                onPickContacts()
+            })
         }
     }
 }
