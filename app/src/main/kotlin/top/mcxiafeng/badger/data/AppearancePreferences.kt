@@ -24,26 +24,18 @@ enum class AppearanceMode(val label: String) {
 }
 
 /**
- * Accent colours are specified in HSV so lightness and saturation can be tuned independently.
- * Both were raised for the current palette: the previous values read as muddy on neutral surfaces.
+ * 强调色保存为不透明 ARGB；深色主题使用同一色相推导出的浅色变体，由主题层负责。
  */
-enum class AppearanceAccent(
-    val label: String,
-    val lightArgb: Long,
-    val darkArgb: Long,
-) {
-    Badger("鸢尾蓝", 0xFF6A7BD6L, 0xFFC6CEFFL),
-    Forest("森林绿", 0xFF3E8A66L, 0xFFAEE3C4L),
-    Ocean("海洋蓝", 0xFF2F86A8L, 0xFFACE0F5L),
-    Rose("玫瑰粉", 0xFFC0506FL, 0xFFFFC2D4L),
-    Amber("琥珀橙", 0xFFAD6B1EL, 0xFFFFD39AL),
-}
-
 @Immutable
 data class AppearanceState(
     val mode: AppearanceMode = AppearanceMode.System,
-    val accent: AppearanceAccent = AppearanceAccent.Badger,
-)
+    val accent: Long = DEFAULT_ACCENT,
+) {
+    companion object {
+        /** 鸢尾蓝，与旧版首个预设的浅色值一致。 */
+        const val DEFAULT_ACCENT = 0xFF6A7BD6L
+    }
+}
 
 @Singleton
 class AppearancePreferences @Inject constructor(@ApplicationContext context: Context) {
@@ -52,7 +44,7 @@ class AppearancePreferences @Inject constructor(@ApplicationContext context: Con
 
     fun read(): AppearanceState = AppearanceState(
         mode = readOption(KEY_MODE, AppearanceMode.System),
-        accent = readOption(KEY_ACCENT, AppearanceAccent.Badger),
+        accent = readAccent(),
     )
 
     /** 先注册再读取，避免首次订阅丢更新；停止订阅时释放监听器。 */
@@ -77,9 +69,12 @@ class AppearancePreferences @Inject constructor(@ApplicationContext context: Con
         save(KEY_MODE, mode.name)
     }
 
-    suspend fun setAccent(accent: AppearanceAccent) {
-        save(KEY_ACCENT, accent.name)
+    suspend fun setAccent(accent: Long) {
+        save(KEY_ACCENT, formatAccent(accent))
     }
+
+    private fun formatAccent(accent: Long): String =
+        ACCENT_HEX_PREFIX + (accent and MAX_RGB).toString(16).uppercase().padStart(6, '0')
 
     private suspend fun save(key: String, value: String) = writeMutex.withLock {
         withContext(Dispatchers.IO) {
@@ -93,6 +88,30 @@ class AppearancePreferences @Inject constructor(@ApplicationContext context: Con
                 throw e
             }
         }
+    }
+
+    private fun readAccent(): Long {
+        val value = try {
+            preferences.getString(KEY_ACCENT, null)
+        } catch (e: ClassCastException) {
+            Log.e(TAG, "强调色偏好类型错误，使用默认值", e)
+            return AppearanceState.DEFAULT_ACCENT
+        }
+        if (value == null) return AppearanceState.DEFAULT_ACCENT
+        return parseAccent(value) ?: AppearanceState.DEFAULT_ACCENT.also {
+            Log.w(TAG, "未知强调色，使用默认值：$value")
+        }
+    }
+
+    /** 兼容旧版枚举名（如 Forest），新值统一存 #RRGGBB。 */
+    private fun parseAccent(value: String): Long? {
+        if (value.startsWith(ACCENT_HEX_PREFIX)) {
+            return value.removePrefix(ACCENT_HEX_PREFIX)
+                .toLongOrNull(16)
+                ?.takeIf { it in 0..MAX_RGB }
+                ?.let { OPAQUE_MASK or it }
+        }
+        return LEGACY_ACCENTS[value]
     }
 
     private inline fun <reified T : Enum<T>> readOption(key: String, fallback: T): T {
@@ -113,5 +132,17 @@ class AppearancePreferences @Inject constructor(@ApplicationContext context: Con
         const val PREFS_NAME = "badger_appearance"
         const val KEY_MODE = "color_mode"
         const val KEY_ACCENT = "accent"
+        const val ACCENT_HEX_PREFIX = "#"
+        const val OPAQUE_MASK = 0xFF000000L
+        const val MAX_RGB = 0xFFFFFFL
+
+        /** 旧版以枚举名保存强调色，升级后映射到对应浅色值。 */
+        val LEGACY_ACCENTS = mapOf(
+            "Badger" to 0xFF6A7BD6L,
+            "Forest" to 0xFF3E8A66L,
+            "Ocean" to 0xFF2F86A8L,
+            "Rose" to 0xFFC0506FL,
+            "Amber" to 0xFFAD6B1EL,
+        )
     }
 }

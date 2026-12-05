@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import top.mcxiafeng.badger.data.AppearanceAccent
 import top.mcxiafeng.badger.data.AppearanceMode
 import top.mcxiafeng.badger.ui.LocalFloatingBarBottomPadding
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
@@ -80,7 +79,7 @@ internal fun MyPage(
     onAbout: () -> Unit,
     appearanceState: AppearanceUiState = AppearanceUiState(),
     onAppearanceModeChange: (AppearanceMode) -> Unit = {},
-    onAppearanceAccentChange: (AppearanceAccent) -> Unit = {},
+    onAppearanceAccentChange: (Long) -> Unit = {},
 ) {
     Scaffold(topBar = { MyTopBar(appearanceState, onAppearanceModeChange, onSettings) }) { innerPadding ->
         Box(

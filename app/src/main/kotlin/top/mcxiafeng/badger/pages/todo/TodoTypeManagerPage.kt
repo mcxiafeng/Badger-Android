@@ -1,5 +1,8 @@
 package top.mcxiafeng.badger.pages.todo
 
+import top.mcxiafeng.badger.ui.components.BadgerColorHexState
+import top.mcxiafeng.badger.ui.components.BadgerColorPicker
+import top.mcxiafeng.badger.ui.components.BadgerColorPreset
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
 
@@ -37,11 +40,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.gson.Gson
 import top.mcxiafeng.badger.data.todo.TodoType
+import top.mcxiafeng.badger.pages.settings.toArgbLong
 import top.mcxiafeng.badger.ui.components.mergePagePadding
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
@@ -51,7 +54,6 @@ import top.mcxiafeng.badger.ui.glass.DeleteIconButton
 import top.mcxiafeng.badger.ui.glass.GlassActionGroup
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.TopAppBar
-import top.yukonga.miuix.kmp.basic.ColorPicker
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -231,17 +233,22 @@ private fun TodoTypeEditor(
     onSave: (TodoType?, String, Long) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf(type?.name.orEmpty()) }
-    var color by rememberSaveable { mutableStateOf(type?.color ?: TodoType.presets.first().color) }
+    val color = rememberSaveable(saver = BadgerColorHexState.Saver) {
+        BadgerColorHexState(Color(type?.color ?: TodoType.presets.first().color))
+    }
     TextEditingWindowDialog(show = true, title = if (type == null) "新建类型" else "编辑类型", onDismissRequest = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
             TextField(cornerRadius = BadgerRadius.surface, value = name, onValueChange = { name = it }, label = "类型名称", enabled = !state.saving,
                 singleLine = true, modifier = Modifier.fillMaxWidth())
-            ColorPicker(color = Color(color), onColorChanged = { color = it.copy(alpha = 1f).toArgb().toLong() and ARGB_MASK })
+            BadgerColorPicker(
+                state = color,
+                presets = TodoType.presets.map { BadgerColorPreset(it.name, it.color) },
+            )
             state.error?.let { Text(it) }
         }
-        TodoDialogActions("保存", onDismiss, enabled = !state.saving && name.isNotBlank(), onConfirm = {
+        TodoDialogActions("保存", onDismiss, enabled = !state.saving && name.isNotBlank() && color.isValid, onConfirm = {
             Log.d(TAG, "Saving task type; create=${type == null}")
-            onSave(type, name, color)
+            onSave(type, name, color.color.toArgbLong())
         })
     }
 }
@@ -252,5 +259,4 @@ internal fun TodoTypeSwatch(type: TodoType) {
 }
 
 private val typeSnapshotGson = Gson()
-private const val ARGB_MASK = 0xFFFFFFFFL
 private const val TAG = "TodoTypeManagerPageTester"
