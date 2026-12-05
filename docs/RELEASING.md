@@ -133,16 +133,16 @@ Den artifact 请求最多保留 3 天。PR 页面没有 artifact 是正常行为
 
 ### 6.2 首次 Trail
 
-1. 等待一个完整的周一至周日结束，且该周至少有一次成功的 Foxfire 日更（滚动 Release 清单日期落在该周内）。
-2. 同一入口选择 `channel=trail`，`date` 填该周周日（例如 `2026-12-06`），`version` 留空。
-3. 查看计划的 `source_tag`（固定 Tag `foxfire`）和 SHA，应指向滚动 Foxfire Release 的当前清单，即目标周内最后一次成功日更；按同一 SHA 重建 `.trail` 包，不复制 Foxfire APK。
-4. 预期得到 `v<基础版本>-trail.YYYYMMDD` 预发布，日期为周日；整周没有合格 Foxfire 则正常跳过。
+1. 确认目标周五已结束。检查固定 Tag `foxfire` 的公开清单，源码日期应落在上周五至本周四（含首尾），对应上周六至本周五的七次晚间日更。
+2. 同一入口选择 `channel=trail`，`date` 填目标周五，`version` 留空。例如 2026-12-05（周六）运行时填 `2026-12-04`，对应的源码日期为 `2026-11-27` 至 `2026-12-03`。
+3. 核对计划的 `source_tag` 为 `foxfire`，SHA 与窗口内最后一次成功日更的清单一致。Trail 用该 SHA 重建 `.trail` 包。
+4. 示例的预发布 Tag 为 `v1.0.0-trail.20261204`。清单早于源码窗口时跳过，晚于窗口说明来源已被覆盖，须用已保存的原计划重跑。
 
 ### 6.3 自动运行
 
-每天 UTC+8 01:17 计划处理前一完整日，整体更新固定 Tag `foxfire` 的滚动 Release；周一等待当次 Foxfire 结束后处理前一完整周，取消运行则跳过 Trail。Foxfire 日更中断会把滚动 Release 留在草稿态，先按第 9 节同日重跑修复，期间不要手工公开。
+按 UTC+8，Foxfire 每日 23:30（UTC cron `30 15 * * *`）处理前一完整自然日。Trail 每周六 09:30（UTC cron `30 1 * * 6`）独立运行，读取周五晚日更后的滚动清单。若日更中断使 Release 停在草稿态，先按第 9 节同日重跑修复。
 
-日期默认值和周一判断以原始运行 `created_at` 的 UTC+8 日期为准；GitHub 可能延迟、漏跑，公共仓库长期无活动还可能停用 schedule。检查 Actions 状态并按需重新启用工作流；补发用新的 **Run workflow** 显式填写目标日期，不能假定下一次计划会自动补齐。
+默认选期使用原始运行 `created_at` 的 UTC+8 日期。GitHub 可能延迟、漏跑，公共仓库长期无活动还可能停用 schedule。检查 Actions 状态并按需重新启用工作流；补发用新的 **Run workflow** 显式填写目标日期。
 
 不要连续提交多个发布请求。并发组只有一个运行中和一个 pending 槽，`cancel-in-progress: false` 不阻止后来的请求替换 pending 运行。先检查 Actions 中等待、成功或取消状态；确实遗漏的期次再用明确日期补发。
 
@@ -180,7 +180,7 @@ Den artifact 请求最多保留 3 天。PR 页面没有 artifact 是正常行为
 - `release-manifest.json`：来源 SHA、渠道、选期、版本及产物记录，Trail 另含 `source_tag`。
 - `SHA256SUMS`：三个 APK 与 `mapping.txt` 的文件 SHA-256。
 
-核对 Tag/SHA 与原计划一致（Foxfire 的 Tag 固定为 `foxfire`，指向当日源码 SHA），APK 包名属于正确渠道；Foxfire/Trail 为 prerelease，只有 Hearth 为 Latest。APK 的 `BUILD_DATE` 是实际构建日，可能不同于 Foxfire 源码日或 Trail 周日，这是正常的。
+核对 Tag/SHA 与原计划一致（Foxfire 的 Tag 固定为 `foxfire`，指向源码 SHA），APK 包名属于正确渠道；Foxfire/Trail 为 prerelease，只有 Hearth 为 Latest。APK 的 `BUILD_DATE` 记录实际构建日，可能不同于 Foxfire 源码日或 Trail 选期。
 
 下载适合设备的 APK，并下载同一 Release 的 `SHA256SUMS`。在 PowerShell 检查文件哈希：
 
@@ -205,7 +205,7 @@ Trail / Hearth Release 的 `mapping.txt` 与其他附件须永久保留，不随
 
 原运行重跑还受 GitHub 自身限制：只能在原始运行起 30 天内发起 Re-run，重跑不会重置这个窗口。计划 artifact 请求最多保留 30 天且可能更早消失，两项条件都要满足；计划缺失、过期或同名候选有歧义就停止。即使第一次在保存计划之前失败，也要新建运行并明确选期。
 
-周一部分失败时，Foxfire 与 Trail 各有独立计划。缺少 `release-plan-trail` 不能借用 Foxfire 计划：新建 `channel=trail` 运行，显式填写目标周日。若原 Trail 计划已记录无来源跳过，即使后来 Foxfire 成功，原计划重跑仍然跳过；要重新选择也须新建明确日期的 Trail 运行。
+旧 Trail 周日计划和清单按原日期重验。新建 Trail 补发运行须显式填写已结束的周五，重新检查滚动清单。原计划已记录无来源跳过时，重跑仍会跳过。
 
 工作流运行期间，人工不得编辑或公开同一个草稿，也不要同时启动针对它的发布。代码检查无法单独阻止人工并发修改造成的竞态；先确认对应运行已结束，再调查或处理草稿。
 
@@ -224,7 +224,7 @@ Trail / Hearth 公开后不可覆盖或改写附件，精确重试只校验一�
 | SDK 安装或验证失败 | 检查 JDK 21、Platform 37、Build Tools 36.0.0 及 SDK channel 3 安装日志；不要忽略安装错误 |
 | keystore 密码/别名错误 | 用第 3 节 `keytool` 在本机验证实际文件与别名；更新对应密码，不在聊天中提供密码 |
 | 签名证书不匹配 | 对照实际 keystore 和可信历史 APK；确认上传了正确密钥，禁止直接把预期指纹改为失败 APK 的值 |
-| 当日/整周没有来源 | 正常跳过；确认目标期与滚动 Foxfire Release 当前清单是否属于目标周，不能用前一天源码冒充 |
+| 当日或整周没有来源 | Foxfire 核对前一完整自然日的主线提交；Trail 核对滚动清单的源码日期是否落在目标周五之前的七天内 |
 | 滚动 Foxfire 停在草稿 / 附件不全 | 日更中断：原运行同日 Re-run 修复并完成发布，期间不要手工编辑或公开草稿 |
 | 更早日期 Foxfire 补发被拒 | 预期行为：旧日期 versionCode 低于滚动 Release 当前编号；改为发布更新的日期，需要旧构建从 Git 历史自行构建 |
 | 日更无法移动 Tag / 替换附件 | 检查 Settings → General → Releases 是否误启用 Enable release immutability；与滚动 Foxfire 互斥，关闭后重试 |

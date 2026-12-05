@@ -9,10 +9,10 @@
 ### 新增
 
 - 定义 Den、Foxfire、Trail、Hearth 四个真实 Gradle buildType：`den`、`foxfire`、`trail`、`hearth`，`BuildConfig.BUILD_TYPE` 与渠道名一致。Den 用于开发验证；Foxfire 为每日 Edge；Trail 为每周精选；Hearth 为手动授权的稳定版。
-- 增加 Foxfire 每日 UTC+8 01:17 选取前一完整日 master first-parent 最后提交的流程，无提交则跳过，构建失败不回退更早源码。
+- Foxfire 改为每日 UTC+8 23:30 选取前一完整自然日最后一个 master first-parent 提交，无提交则跳过，构建失败不回退更早源码。
 - 增加 Foxfire 滚动发布：固定 Tag `foxfire` 上全程只有一个 Release 条目，每日按「转回草稿 → 移动 Tag 到当日源码 → `--clobber` 整体替换三个 APK、`mapping.txt`、`release-manifest.json`、`SHA256SUMS` → 校验 → 保持 prerelease、非 Latest 重新公开」更新。APK 内 `versionName` 仍为 `<基础版本>-foxfire.YYYYMMDD`、`versionCode` 仍为 `YYYYMMDD×10+1`，`.foxfire` 安装升级不受影响。Releases 页面预期形态为 Foxfire 仅 1 个滚动条目、Trail 每周 1 条、Hearth 每版本 1 条。
-- 增加 Trail 周一等待同次 Foxfire 结束后，读取滚动 Foxfire Release 当前来源清单（即目标周内最后一次成功日更）并以同一 SHA 重新构建 `.trail` 包的流程，记录来源 Foxfire Tag（固定 Tag `foxfire`）。清单日期不在目标周内（整周没有 Foxfire 更新）或取消运行则跳过 Trail。
-- 增加构建前保存的 `release-plan-<channel>` artifact，保留 30 天；Actions 原运行重跑恢复原 SHA、日期、来源 Tag 和版本号。尚无保存计划时，首次选期与周一判断使用原始运行 `created_at` 的 UTC+8 日期，默认选期通过 `--as-of` 固定。
+- Trail 改为每周六 UTC+8 09:30 独立运行，以最近已结束的周五命名。周六至周五的七次晚间 Foxfire 对应上周五至本周四的源码日期，按窗口内最新成功日更的 SHA 重建 `.trail` 包并记录来源 Tag `foxfire`。旧周日计划和清单仍可重验。
+- 构建前保存 `release-plan-<channel>` artifact，保留 30 天。首次默认选期以原始运行 `created_at` 的 UTC+8 日期为基准，原运行重跑恢复已保存的 SHA、日期、来源 Tag 和版本号。
 - 增加三个 ABI APK 的固定签名证书、文件名、包名、版本、非调试属性和原生 ABI 检查；公开发布 CLI 同样要求并校验预期证书指纹。
 - 增加永久 Release 附件 `mapping.txt`，在 `release-manifest.json` 中记录映射信息，`SHA256SUMS` 同时覆盖三个 APK 与混淆映射，便于按具体版本还原崩溃。
 - 新增 [发布操作手册](docs/RELEASING.md)，说明密钥核对、GitHub 配置、首次发布、下载验收、重跑与排障。
@@ -64,7 +64,7 @@
 
 - Den 包名改为 `.den`，固定版本号仍为 3，使用首次自动生成的独立开发密钥。Den 独立安装，不覆盖旧 Debug，也不自动迁移旧包数据；此次变更不授权卸载旧应用或删除其数据。Hearth 保留原正式安装身份。Foxfire / Trail 不覆盖历史 `.alpha` / `.beta`，不执行静默跨包数据迁移，历史数据库兼容规则继续有效。
 - 同渠道旧日期补发若版本号低于已公开版本则拒绝；跨渠道互不阻断。同一天不能发布第二个不同版本的 Hearth；Trail / Hearth 公开产物不可覆盖，Foxfire 滚动 Release 由日更整体替换。
-- Re-run jobs 恢复原计划；计划过期、有歧义或缺失时拒绝重新选源，包括计划被手动删除或首次运行在保存前失败。新的 Run workflow 是一次新选择，补发须显式填写原目标日期，不能视为原计划恢复。
+- Re-run jobs 恢复原计划。计划过期、有歧义或缺失时拒绝重新选源，包括首次运行在保存前失败。新的 Run workflow 会重新选源，补发须显式填写有效选期，Trail 新计划只接受已结束的周五。
 - GitHub 定时任务可能延迟、漏跑或因公共仓库长期无活动而停用，需从 Actions 检查并手动补跑；本地验证不能替代远端发布验收。
 - 历史基准校正不代表新版本分发；`1.0.0` Hearth 正式发布仍需用户明确批准。旧 `.beta` 只有在包名与签名一致且通过版本检查时才能覆盖升级，不能只靠更大版本号；本次不改变 Trail 包名，也不迁移或删除旧数据。
 - 滚动覆盖会丢失更早日期日更的 `mapping.txt` 与 `SHA256SUMS`：被覆盖后无法还原旧日更的混淆堆栈。预览渠道接受该取舍，用户应更新到最新日更；需要保留最近 N 天映射时另行扩展。

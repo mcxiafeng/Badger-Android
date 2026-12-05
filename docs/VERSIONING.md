@@ -23,9 +23,9 @@ Releases 页面预期形态：Foxfire 全程只有固定 Tag `foxfire` 上的一
 
 ## 2. 时间、版本名与来源选择
 
-所有发布日、自然周和调度均按 `Asia/Shanghai`（UTC+8）解释。日期输入使用 `YYYY-MM-DD`，版本名与 Tag 日期使用 `YYYYMMDD`。不要求午夜存在提交。APK 的 `BuildConfig.BUILD_DATE` 记录实际 UTC+8 构建日，不使用 Foxfire 源码日或 Trail 目标周日替代。
+发布日和选期按 `Asia/Shanghai`（UTC+8）解释，GitHub Actions cron 使用 UTC。日期输入使用 `YYYY-MM-DD`，版本名与 Tag 日期使用 `YYYYMMDD`。APK 的 `BuildConfig.BUILD_DATE` 记录实际 UTC+8 构建日。
 
-Actions 使用原始 workflow run 的 `created_at` 转为 UTC+8 后的日期判断是否周一。尚未保存发布计划时，也以这个日期作为 `prepare --as-of` 的基准，计算空 `date` 的默认选期；不使用作业实际开始或重跑当天的日期。已有计划时直接恢复原计划，不重新计算选期。
+首次选源以原始 workflow run 的 `created_at` 转为 UTC+8 后的日期作为 `prepare --as-of` 基准，计算空 `date` 的默认选期。已有计划时直接恢复，保留原选期。
 
 ### 2.1 Den 构建标识
 
@@ -33,7 +33,7 @@ Den 使用构建时的 UTC+8 本地时间、7 位 Git SHA 和可选 `.dirty` 后
 
 ### 2.2 Foxfire 每日选源与滚动发布
 
-每日计划在 UTC+8 **01:17** 运行，对应 GitHub Actions cron `17 17 * * *`。
+Foxfire 每日 UTC+8 **23:30** 运行，对应 UTC cron `30 15 * * *`。
 
 - 默认选取上一个完整本地日，区间为当天 00:00（含）到次日 00:00（不含）。
 - 沿 `origin/master` 的 first-parent 历史选择该日最后一个提交，以 committer time 判断日期归属；不按 author time，也不选尚未合入主线的侧分支提交。
@@ -51,13 +51,13 @@ Den 使用构建时的 UTC+8 本地时间、7 位 Git SHA 和可选 `.dirty` 后
 
 ### 2.3 Trail 每周选源
 
-原始运行的 UTC+8 日期为周一时，Trail 等待同次运行的 Foxfire 作业结束后执行。Foxfire 正常跳过不阻止 Trail 继续判断来源；工作流被取消时跳过 Trail。日历作业必须成功。
+Trail 每周六 UTC+8 **09:30** 独立运行，对应 UTC cron `30 1 * * 6`。新计划默认选最近已结束的周五。以该周五为 D，上周六至本周五的七次晚间 Foxfire 各选前一自然日，因此合格源码日期为 D−7 至 D−1（上周五至本周四，含首尾）。
 
-Trail 默认处理上一个完整的周一至周日自然周。来源读取固定 Tag `foxfire` 滚动 Release 的来源清单：其当前构建即目标周内最后一次成功的每日更新（周一当日 Foxfire 最多选到周日，滚动清单不会超前于目标周）。清单日期必须落在目标周内；早于目标周说明整周没有 Foxfire 更新，正常跳过。清单缺失或损坏时失败，不能猜测。草稿状态（日更中断）的滚动 Release 不能作为来源，先按 8.2 修复再重跑或补发 Trail。补发目标周时，若滚动 Release 已被后续日更覆盖（清单日期晚于目标周日），无法重新选源，只能原计划重跑（保存了来源 SHA 与日期）。
+读取固定 Tag `foxfire` 的滚动 Release 当前清单。清单的源码日期在窗口内时，使用该窗口最后一次成功日更的 SHA；早于窗口则跳过。清单晚于窗口说明目标来源已被覆盖，只能恢复已保存的原计划。清单缺失或损坏时失败；Release 处于草稿态时先按 8.2 修复。
 
 Trail 使用该来源的**完整同一 SHA**执行 `:app:assembleTrail`，为 `.trail` 包名和 Trail 版本信息重新构建。不能直接复制或重新命名 Foxfire 二进制作为 Trail。发布清单和说明记录来源 Foxfire Tag（`source_tag`，即固定 Tag `foxfire`）及 SHA。
 
-Tag 为 `v<基础版本>-trail.YYYYMMDD`，日期固定为目标周的周日，即使选中的来源来自周内更早一天。
+版本名为 `<基础版本>-trail.YYYYMMDD`，Tag 在版本名前加 `v`，日期取目标周五。例如 2026-12-05（周六）运行时，源码日期窗口为 11 月 27 日至 12 月 3 日，版本名为 `1.0.0-trail.20261204`。旧周日计划和清单保留原日期与原周一至周日的源码窗口，可按原规则重验。
 
 ### 2.4 Hearth 正式发布
 
@@ -94,9 +94,9 @@ Hearth 只通过 Actions 的手动入口发布，在准备计划时冻结当前 
 
 ## 4. 分发 versionCode 与重试
 
-Foxfire、Trail、Hearth 使用 `YYYYMMDD × 10 + 渠道序位`：Foxfire 为 `1`，Trail 为 `2`，Hearth 为 `3`。日期分别是 Foxfire 目标日、Trail 目标周的周日、Hearth 选定发布日。结果必须高于历史下限，且不超过 Android 上限 `2100000000`。三个 ABI 共用同一版本名与版本号。
+Foxfire、Trail、Hearth 使用 `YYYYMMDD × 10 + 渠道序位`。Foxfire 为 `1`，取目标源码日；Trail 为 `2`，取目标周五；Hearth 为 `3`，取选定发布日。结果必须高于历史下限，且不超过 Android 上限 `2100000000`。三个 ABI 共用同一版本名与版本号。
 
-例如日期 `2026-12-06` 对应 Foxfire `202612061`、Trail `202612062`、Hearth `202612063`。这些是规则示例，不是已发布版本。
+例如 2026-12-04（周五）晚的 Foxfire 选 12 月 3 日源码，编号为 `202612031`。次日上午的 Trail 以 12 月 4 日命名，编号为 `202612042`。这些是规则示例。
 
 **新公开发布的版本号按渠道 / Application ID 分别严格递增，不再使用旧的全局递增计数器。** 各包独立安装，其他渠道已发布的较大编号不阻止本渠道发布。因此，当天先发布 Hearth，不会阻止次日发布以当天为源码日的 Foxfire，也不会阻止补发上一完整周的 Trail。
 
@@ -169,8 +169,8 @@ Environment 必填变量 **`SIGNING_CERT_SHA256`** 固定预期发布证书身�
 | 输入 | Foxfire | Trail | Hearth |
 | --- | --- | --- | --- |
 | `channel` | `foxfire` | `trail` | `hearth` |
-| `date` 留空 | 原始运行 UTC+8 日期的前一天 | 该基准日期之前最近一个已结束的周日 | 原始运行的 UTC+8 日期 |
-| `date` 显式填写 | 已结束的目标日 | 已结束自然周的周日 | 本次发布固定日期，不得为未来日 |
+| `date` 留空 | 原始运行 UTC+8 日期的前一天 | 该基准日期之前最近已结束的周五 | 原始运行的 UTC+8 日期 |
+| `date` 显式填写 | 已结束的目标日 | 已结束的目标周五 | 本次发布固定日期，不得为未来日 |
 | `version` | 留空，读取来源基础版本 | 留空，读取来源基础版本 | 必填，精确匹配准备时 master 的 `VERSION_NAME` |
 
 上述默认值以原始运行 `created_at` 为基准，通过 `--as-of` 传入首次选源；跨日排队或 Re-run 不会把默认日期推进到执行当天。首次运行前确认所选源码已经包含新渠道配置。Foxfire 补发只接受比滚动 Release 当前编号更新的日期，更早日期因 versionCode 更低被拒绝（第 4 节）。
@@ -184,11 +184,11 @@ Environment 必填变量 **`SIGNING_CERT_SHA256`** 固定预期发布证书身�
 
 原计划过期、同名候选不唯一或重跑时找不到计划，必须停止，不能自动重新选择。手动删除 artifact 后的缺失也适用；即使初次运行尚未成功保存计划，也须新建运行并显式指定选期。新运行仍受已存在 Tag、草稿、同渠道版本号和语义化版本检查约束，不能借此覆盖 Trail / Hearth 公开版本，也不能把 Foxfire 回退到更早日期。
 
-计划按渠道独立。周一部分失败且缺少 Trail 计划时，不能借用 Foxfire 计划，须新建显式目标周日的 Trail 运行；原 Trail 无来源跳过计划不会因后来 Foxfire 成功而改选。GitHub Re-run 还限制在原始运行起 30 天内，重跑不重置该窗口。
+旧周日 Trail 计划可在原运行中重验。缺少计划时，新建 Trail 运行须显式填写已结束的周五。GitHub Re-run 限制在原始运行起 30 天内，重跑不重置该窗口。
 
 分发 APK artifact 按三个 ABI 分开，请求最多保留 **30 天**；仓库或组织的 artifact/log retention 策略可能缩短实际保留期。首次配置须核对 Settings → Actions → General 的实际限制。计划与 APK artifact 的保留期都不等于 Release 附件保留期。
 
-GitHub 定时任务可能延迟、漏跑；公共仓库长期无活动时，计划任务还可能被停用。cron 表达式不是准点发布保证。检查 Actions 运行记录，必要时恢复计划任务并新建运行，以显式 `date` 补发。手动 Trail 可独立执行，但来源仍是滚动 Foxfire Release 中属于目标周的当前构建；被后续日更覆盖的目标周无法重新选源，只能原计划重跑。
+GitHub 定时任务可能延迟、漏跑；公共仓库长期无活动时，计划任务还可能被停用。检查 Actions 运行记录，必要时恢复定时任务并新建运行，以显式 `date` 补发。手动 Trail 同样检查滚动 Foxfire 清单的源码日期是否落在目标周五之前的七天内。
 
 ### 8.3 Agent 执行与验证记录
 
@@ -207,8 +207,8 @@ APK 命名为 `Badger-<版本名>-<versionCode>-<对外渠道>-<abi>.apk`，对�
 | 示例用途（非发布记录） | 文件名示例 |
 | --- | --- |
 | Den | `Badger-1.0.0-den.20261202.011700.a1b2c3d.dirty-3-den-arm64-v8a.apk` |
-| Foxfire | `Badger-1.0.0-foxfire.20261206-202612061-foxfire-arm64-v8a.apk` |
-| Trail | `Badger-1.0.0-trail.20261206-202612062-trail-arm64-v8a.apk` |
+| Foxfire | `Badger-1.0.0-foxfire.20261203-202612031-foxfire-arm64-v8a.apk` |
+| Trail | `Badger-1.0.0-trail.20261204-202612042-trail-arm64-v8a.apk` |
 | Hearth | `Badger-1.0.0-202612073-hearth-arm64-v8a.apk` |
 
 输出目录与渠道一致：`app/build/outputs/apk/den/`、`app/build/outputs/apk/foxfire/`、`app/build/outputs/apk/trail/`、`app/build/outputs/apk/hearth/`。禁止使用 `app-release.apk`、`latest.apk` 等含糊名称。
