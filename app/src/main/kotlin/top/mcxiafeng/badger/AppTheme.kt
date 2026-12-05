@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -22,6 +23,8 @@ import top.mcxiafeng.badger.pages.settings.AppearanceViewModel
 import top.mcxiafeng.badger.ui.components.ProvideTextEditingToolbar
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.glass.LocalAppDarkTheme
+import top.yukonga.miuix.kmp.color.api.toHsv
+import top.yukonga.miuix.kmp.color.space.Hsv
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.LocalContentColor
@@ -29,11 +32,33 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
+import kotlin.math.max
 
 private const val TAG = "AppThemeTester"
 private const val LIGHT_ACCENT_CONTAINER_BLEND = 0.94f
 private const val DARK_ACCENT_CONTAINER_BLEND = 0.78f
 private const val DISABLED_ACCENT_BLEND = 0.60f
+
+/** 自定义强调色的深色变体：沿用同一色相，降低饱和度并抬高明度，得到浅色强调。 */
+private const val DARK_ACCENT_SATURATION_SCALE = 0.45f
+private const val DARK_ACCENT_MIN_VALUE = 0.9f
+
+/** 浅色主题下强调色同时用作前景文字，亮度过高会失去对比，按需压暗到该上限。 */
+private const val LIGHT_ACCENT_MAX_LUMINANCE = 0.25f
+private const val LIGHT_ACCENT_SEARCH_STEPS = 12
+
+/** 超过该亮度视为浅色强调，前景改用深色，避免白字与浅底对比不足。 */
+private const val DARK_FOREGROUND_LUMINANCE_THRESHOLD = 0.35f
+private val DARK_ACCENT_FOREGROUND = Color(0xFF1C1B1F)
+
+/** 旧版预设的深色值，保证已选预设的用户升级后外观不变。 */
+private val LEGACY_DARK_ACCENTS = mapOf(
+    0xFF6A7BD6L to 0xFFC6CEFFL,
+    0xFF3E8A66L to 0xFFAEE3C4L,
+    0xFF2F86A8L to 0xFFACE0F5L,
+    0xFFC0506FL to 0xFFFFC2D4L,
+    0xFFAD6B1EL to 0xFFFFD39AL,
+)
 
 /** 正式入口通过 Hilt 观察外观；预览和独立 UI 宿主可直接使用默认主题。 */
 @Composable
@@ -98,9 +123,12 @@ private fun SyncSystemBarAppearance(dark: Boolean) {
 /** 保留 Miuix 中性表面与正文，仅覆盖强调色角色，供导航、表单及其他主题组件共用。 */
 internal fun appearanceColors(state: AppearanceState, dark: Boolean): Colors {
     val base = if (dark) darkColorScheme() else lightColorScheme()
-    val primary = Color(if (dark) state.accent.darkArgb else state.accent.lightArgb)
-    // 深色强调色为浅色，使用库的深色中性表面作前景，避免白字与浅色底对比不足。
-    val onPrimary = if (dark) base.surface else Color.White
+    val accent = Color(state.accent)
+    val primary = when {
+        dark -> LEGACY_DARK_ACCENTS[state.accent]?.let { Color(it) } ?: accent.forDarkTheme()
+        else -> accent.forLightTheme()
+    }
+    val onPrimary = if (primary.luminance() > DARK_FOREGROUND_LUMINANCE_THRESHOLD) DARK_ACCENT_FOREGROUND else Color.White
     val container = lerp(primary, base.surface, if (dark) DARK_ACCENT_CONTAINER_BLEND else LIGHT_ACCENT_CONTAINER_BLEND)
     val disabled = lerp(primary, base.surface, DISABLED_ACCENT_BLEND)
     return base.copy(
@@ -122,4 +150,25 @@ internal fun appearanceColors(state: AppearanceState, dark: Boolean): Colors {
         sliderKeyPointForeground = onPrimary,
         sliderBackground = container,
     )
+}
+
+private fun Color.forDarkTheme(): Color {
+    val hsv = toHsv()
+    val saturation = (hsv.s / 100f) * DARK_ACCENT_SATURATION_SCALE
+    val value = max(hsv.v / 100f, DARK_ACCENT_MIN_VALUE)
+    return Hsv(hsv.h, saturation * 100f, value * 100f).toColor()
+}
+
+/** 浅色主题把过亮强调色压暗到可读范围，保持原色相与饱和度。 */
+private fun Color.forLightTheme(): Color {
+    if (luminance() <= LIGHT_ACCENT_MAX_LUMINANCE) return this
+    val hsv = toHsv()
+    var low = 0f
+    var high = hsv.v / 100f
+    repeat(LIGHT_ACCENT_SEARCH_STEPS) {
+        val mid = (low + high) / 2f
+        val candidate = Hsv(hsv.h, hsv.s, mid * 100f).toColor()
+        if (candidate.luminance() > LIGHT_ACCENT_MAX_LUMINANCE) high = mid else low = mid
+    }
+    return Hsv(hsv.h, hsv.s, low * 100f).toColor()
 }

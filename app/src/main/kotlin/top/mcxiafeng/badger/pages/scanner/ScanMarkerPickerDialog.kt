@@ -38,10 +38,12 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.pages.settings.toArgbLong
+import top.mcxiafeng.badger.ui.components.BadgerColorHexState
+import top.mcxiafeng.badger.ui.components.BadgerColorPicker
+import top.mcxiafeng.badger.ui.components.BadgerColorPresets
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.ColorPalette
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -80,7 +82,7 @@ internal fun ScanMarkerPickerDialog(
     var isLoading by remember { mutableStateOf(true) }
     var showCreateField by remember { mutableStateOf(false) }
     var newTagName by remember { mutableStateOf("") }
-    var newTagColor by remember { mutableStateOf(0xFF1976D2L) }
+    val newTagColor = remember { BadgerColorHexState(Color(0xFF1976D2L)) }
     // 「临时选中」用于 UI 高亮;点 chip 后才通过 onPicked 回传
     var selectedId by remember(currentTagId) { mutableStateOf(currentTagId) }
 
@@ -188,13 +190,7 @@ internal fun ScanMarkerPickerDialog(
                             imeAction = ImeAction.Done,
                         ),
                     )
-                    ColorPalette(
-                        color = Color(newTagColor),
-                        onColorChanged = {
-                            newTagColor = it.toArgbLong()
-                            Log.d("ScanMarkerPickerDialogTester", "扫描标记颜色选择已更新")
-                        },
-                    )
+                    BadgerColorPicker(state = newTagColor, presets = BadgerColorPresets)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -211,12 +207,12 @@ internal fun ScanMarkerPickerDialog(
                             text = "创建",
                             onClick = {
                                 val name = newTagName.trim()
-                                if (name.isNotBlank()) {
+                                if (name.isNotBlank() && newTagColor.isValid) {
                                     scope.launch {
                                         try {
-                                            val newId = viewModel.upsertTag(name, newTagColor, source = "manual")
+                                            val newId = viewModel.upsertTag(name, newTagColor.color.toArgbLong(), source = "manual")
                                             Log.d(TAG, "新建标记 Tag: id=$newId name=$name")
-                                            onPicked(newId, name, newTagColor)
+                                            onPicked(newId, name, newTagColor.color.toArgbLong())
                                             newTagName = ""
                                             showCreateField = false
                                             onDismiss()

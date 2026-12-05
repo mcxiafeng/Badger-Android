@@ -1,7 +1,6 @@
 package top.mcxiafeng.badger.ui.components
 
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
-import top.yukonga.miuix.kmp.basic.ColorPalette
 import top.yukonga.miuix.kmp.basic.TextField
 
 import android.util.Log
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,8 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Tag
@@ -109,7 +105,7 @@ fun TagColorChangeDialog(
     onSave: (colorArgb: Long) -> Unit,
 ) {
     if (!show) return
-    var draftColor by remember(tag.id) { mutableStateOf(Color(tag.color)) }
+    val draftColor = remember(tag.id) { BadgerColorHexState(Color(tag.color)) }
 
     WindowDialog(
         show = true,
@@ -118,34 +114,14 @@ fun TagColorChangeDialog(
         onDismissRequest = onDismiss,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(72.dp)
-                    .clip(BadgerShapes.Surface)
-                    .background(draftColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "色点",
-                    style = MiuixTheme.textStyles.body1,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Spacer(Modifier.size(12.dp))
-            // [修复防御]: 原实现用 (value shr 32).toLong() and 0xFFFFFFFFL 提取 ARGB，
-            // 在 Compose 1.6+ 上 ULong 处理有溢出风险。改用 Color.toArgb() 安全转换。
-            ColorPalette(
-                color = draftColor,
-                onColorChanged = { draftColor = it },
-            )
+            BadgerColorPicker(state = draftColor, presets = BadgerColorPresets)
             Spacer(Modifier.size(16.dp))
             DialogButtonRow(
                 negativeText = "取消",
                 positiveText = "确定",
+                positiveEnabled = draftColor.isValid,
                 onNegative = onDismiss,
-                onPositive = { onSave(draftColor.toArgbLong()) },
+                onPositive = { onSave(draftColor.color.toArgbLong()) },
             )
         }
     }
@@ -339,14 +315,7 @@ fun TagCreateDialog(
 ) {
     if (!show) return
     var name by remember { mutableStateOf("") }
-    val presetColors = remember {
-        listOf(
-            0xFF1976D2L, 0xFF388E3CL, 0xFFD32F2FL, 0xFFF57C00L,
-            0xFF7B1FA2L, 0xFF00838FL, 0xFF5D4037L, 0xFF455A64L,
-            0xFFC2185BL, 0xFFAFB42BL, 0xFFE64A19L, 0xFF424242L,
-        )
-    }
-    var selectedColor by remember { mutableStateOf(presetColors.first()) }
+    val colorState = remember { BadgerColorHexState(Color(BadgerColorPresets.first().argb)) }
 
     TextEditingWindowDialog(
         show = true,
@@ -363,17 +332,14 @@ fun TagCreateDialog(
                 singleLine = true,
             )
             Spacer(Modifier.size(12.dp))
-            ColorPalette(
-                color = Color(selectedColor),
-                onColorChanged = { selectedColor = it.toArgbLong() },
-            )
+            BadgerColorPicker(state = colorState, presets = BadgerColorPresets)
             Spacer(Modifier.size(16.dp))
             DialogButtonRow(
                 negativeText = "取消",
                 positiveText = "创建",
-                positiveEnabled = name.trim().isNotEmpty(),
+                positiveEnabled = name.trim().isNotEmpty() && colorState.isValid,
                 onNegative = onDismiss,
-                onPositive = { onCreate(name, selectedColor) },
+                onPositive = { onCreate(name, colorState.color.toArgbLong()) },
             )
         }
     }
@@ -388,7 +354,7 @@ fun BatchColorPickerDialog(
     onPick: (colorArgb: Long) -> Unit,
 ) {
     if (!show) return
-    var draftColor by remember { mutableStateOf(Color(0xFF1976D2L)) }
+    val draftColor = remember { BadgerColorHexState(Color(0xFF1976D2L)) }
 
     WindowDialog(
         show = true,
@@ -397,32 +363,14 @@ fun BatchColorPickerDialog(
         onDismissRequest = onDismiss,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(72.dp)
-                    .clip(BadgerShapes.Surface)
-                    .background(draftColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "新颜色预览",
-                    style = MiuixTheme.textStyles.body1,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Spacer(Modifier.size(12.dp))
-            ColorPalette(
-                color = draftColor,
-                onColorChanged = { draftColor = it },
-            )
+            BadgerColorPicker(state = draftColor, presets = BadgerColorPresets)
             Spacer(Modifier.size(16.dp))
             DialogButtonRow(
                 negativeText = "取消",
                 positiveText = "应用",
+                positiveEnabled = draftColor.isValid,
                 onNegative = onDismiss,
-                onPositive = { onPick(draftColor.toArgbLong()) },
+                onPositive = { onPick(draftColor.color.toArgbLong()) },
             )
         }
     }

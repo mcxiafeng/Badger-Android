@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import top.mcxiafeng.badger.data.AppearanceAccent
 import top.mcxiafeng.badger.data.AppearanceMode
 import top.mcxiafeng.badger.data.AppearancePreferences
 import top.mcxiafeng.badger.data.AppearanceState
@@ -41,7 +40,7 @@ class AppearanceViewModel @Inject constructor(
 
     fun setMode(mode: AppearanceMode) = save("深浅模式") { preferences.setMode(mode) }
 
-    fun setAccent(accent: AppearanceAccent) = save("强调色") { preferences.setAccent(accent) }
+    fun setAccent(accent: Long) = save("强调色") { preferences.setAccent(accent) }
 
     private fun save(label: String, action: suspend () -> Unit) {
         Log.d(TAG, "请求保存$label")

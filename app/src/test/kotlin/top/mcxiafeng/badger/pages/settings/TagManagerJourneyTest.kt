@@ -157,7 +157,7 @@ class TagManagerJourneyTest {
         showPage()
         compose.onNodeWithText("已有标签").performClick()
         compose.onNodeWithText("自定义颜色").performScrollTo().performClick()
-        val error = "请输入 8 位十六进制颜色值"
+        val error = "请输入 6 或 8 位十六进制颜色值"
         listOf("+1234567", "-1234567", "#FF11223344").forEach { input ->
             val field = compose.onNodeWithContentDescription("颜色值").performScrollTo()
             field.performTextReplacement(input)

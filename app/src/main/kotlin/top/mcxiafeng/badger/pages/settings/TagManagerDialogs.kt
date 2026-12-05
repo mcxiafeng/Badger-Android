@@ -24,9 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.ui.semantics.error
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +40,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import top.mcxiafeng.badger.data.Tag
+import top.mcxiafeng.badger.ui.components.BadgerColorHexState
+import top.mcxiafeng.badger.ui.components.BadgerColorPicker
+import top.mcxiafeng.badger.ui.components.BadgerColorPresets
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
@@ -50,7 +50,6 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.designsystem.continuousClip
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.ColorPalette
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -65,7 +64,10 @@ internal fun TagManagerEditorDialog(
     onSave: (String, Long, Boolean) -> Unit,
 ) {
     var name by rememberSaveable(tag?.id) { mutableStateOf(tag?.name.orEmpty()) }
-    val color = rememberSaveable(tag?.id, saver = TagColorDraft.Saver) { TagColorDraft(tag?.color ?: TAG_DEFAULT_COLOR) }
+    val color = rememberSaveable(tag?.id, saver = BadgerColorHexState.Saver) {
+        BadgerColorHexState(Color(tag?.color ?: TAG_DEFAULT_COLOR))
+    }
+    var customExpanded by rememberSaveable(tag?.id) { mutableStateOf(false) }
     var showDot by rememberSaveable(tag?.id) { mutableStateOf(tag?.showDot ?: true) }
     val dismiss = { if (!busy) onDismiss() }
     BackHandler(enabled = busy) {}
@@ -77,7 +79,7 @@ internal fun TagManagerEditorDialog(
                 TextField(value = name, onValueChange = { name = it }, label = "标签名称",
                     singleLine = true, enabled = !busy, cornerRadius = BadgerRadius.surface,
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "标签名称" })
-                TagManagerColors(color, enabled = !busy)
+                TagManagerColors(color, customExpanded, { customExpanded = it }, enabled = !busy)
                 TagManagerDotSwitch(showDot, !busy) { showDot = it }
                 if (error != null) Text(error, color = MiuixTheme.colorScheme.error,
                     style = MiuixTheme.textStyles.body2,
@@ -85,7 +87,7 @@ internal fun TagManagerEditorDialog(
             }
             DialogButtonRow(positiveText = if (busy) "保存中…" else if (tag == null) "创建" else "保存",
                 positiveEnabled = name.isNotBlank() && color.isValid && !busy,
-                onNegative = dismiss, onPositive = { onSave(name.trim(), color.value, showDot) })
+                onNegative = dismiss, onPositive = { onSave(name.trim(), color.color.toArgbLong(), showDot) })
         }
     }
 }
@@ -185,44 +187,47 @@ internal fun TagManagerMergeConfirmation(
 
 @Composable
 internal fun TagManagerColorDialog(onDismiss: () -> Unit, onPick: (Long) -> Unit) {
-    val color = rememberSaveable(saver = TagColorDraft.Saver) { TagColorDraft(TAG_DEFAULT_COLOR) }
+    val color = rememberSaveable(saver = BadgerColorHexState.Saver) { BadgerColorHexState(Color(TAG_DEFAULT_COLOR)) }
+    var customExpanded by rememberSaveable { mutableStateOf(false) }
     TextEditingWindowDialog(show = true, title = "修改标签颜色", onDismissRequest = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.lg)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                TagManagerColors(color)
+                TagManagerColors(color, customExpanded, { customExpanded = it })
             }
             DialogButtonRow(positiveText = "应用", positiveEnabled = color.isValid,
-                onNegative = onDismiss, onPositive = { onPick(color.value) })
+                onNegative = onDismiss, onPositive = { onPick(color.color.toArgbLong()) })
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TagManagerColors(draft: TagColorDraft, enabled: Boolean = true) {
+private fun TagManagerColors(
+    draft: BadgerColorHexState,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("标签颜色", style = MiuixTheme.textStyles.body2, modifier = Modifier.weight(1f))
-            TextButton(text = if (draft.expanded) "收起自定义颜色" else "自定义颜色", enabled = enabled,
+            TextButton(text = if (expanded) "收起自定义颜色" else "自定义颜色", enabled = enabled,
                 onClick = {
-                    draft.expanded = !draft.expanded
-                    Log.d("TagManagerDialogsTester", "Custom color expanded=${draft.expanded}")
+                    onExpandedChange(!expanded)
+                    Log.d("TagManagerDialogsTester", "Custom color expanded=${!expanded}")
                 })
         }
         FlowRow(Modifier.fillMaxWidth().selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
-            TAG_PRESET_COLORS.forEach { (name, value) ->
-                TagManagerSwatch(name, value, draft.isValid && draft.value == value, enabled) {
-                    draft.select(value)
-                    draft.expanded = false
+            BadgerColorPresets.forEach { (name, value) ->
+                TagManagerSwatch(name, value, draft.color.toArgbLong() == value, enabled) {
+                    draft.select(Color(value))
+                    onExpandedChange(false)
                 }
             }
         }
-        if (draft.expanded) TagManagerCustomColor(draft, enabled)
-        if (!draft.isValid) Text(COLOR_INPUT_ERROR, color = MiuixTheme.colorScheme.error,
-            style = MiuixTheme.textStyles.footnote1,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (expanded) BadgerColorPicker(state = draft, enabled = enabled)
     }
 }
 
@@ -237,66 +242,6 @@ private fun TagManagerSwatch(name: String, value: Long, selected: Boolean, enabl
     }
 }
 
-@Composable
-private fun TagManagerCustomColor(draft: TagColorDraft, enabled: Boolean) {
-    val preview = remember(draft.value) { Color(draft.value) }
-    ColorPalette(color = preview, onColorChanged = { if (enabled) draft.select(it.toArgbLong()) })
-    TextField(value = draft.input, enabled = enabled, singleLine = true, label = "颜色值（8 位 ARGB）",
-        modifier = Modifier.fillMaxWidth().semantics {
-            contentDescription = "颜色值"
-            if (!draft.isValid) error(COLOR_INPUT_ERROR)
-        },
-        cornerRadius = BadgerRadius.surface, onValueChange = draft::edit)
-}
-
-@Stable
-private class TagColorDraft(initial: Long, input: String = formatTagColor(initial), expanded: Boolean = false) {
-    var value by mutableStateOf(initial)
-        private set
-    var input by mutableStateOf(input)
-        private set
-    var expanded by mutableStateOf(expanded)
-    val isValid: Boolean get() = parseTagColor(input) != null
-
-    fun edit(text: String) {
-        val wasValid = isValid
-        input = text
-        parseTagColor(text)?.let { value = it }
-        if (wasValid != isValid) Log.d("TagManagerDialogsTester", "Color input valid=$isValid")
-    }
-
-    fun select(color: Long) {
-        value = color
-        input = formatTagColor(color)
-        Log.d("TagManagerDialogsTester", "Selected color")
-    }
-
-    companion object {
-        val Saver = listSaver<TagColorDraft, Any>(
-            save = { listOf(it.value, it.input, it.expanded) },
-            restore = { TagColorDraft(it[0] as Long, it[1] as String, it[2] as Boolean) },
-        )
-    }
-}
-
-private fun parseTagColor(input: String): Long? {
-    val hex = input.removePrefix("#")
-    return if (hex.length == ARGB_DIGITS && hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
-        hex.toLong(COLOR_RADIX) else null
-}
-
-private fun formatTagColor(color: Long): String =
-    (color and ARGB_MASK).toString(COLOR_RADIX).uppercase().padStart(ARGB_DIGITS, '0')
-
 private const val TAG_DEFAULT_COLOR = 0xFF1976D2L
 // 黑白对比度相等时的相对亮度；选择对比度更高的勾号前景。
 private const val COLOR_LIGHT_THRESHOLD = 0.179f
-private const val COLOR_RADIX = 16
-private const val ARGB_DIGITS = 8
-private const val ARGB_MASK = 0xFFFFFFFFL
-private const val COLOR_INPUT_ERROR = "请输入 8 位十六进制颜色值"
-private val TAG_PRESET_COLORS = listOf(
-    "蓝色" to TAG_DEFAULT_COLOR, "绿色" to 0xFF388E3CL, "红色" to 0xFFD32F2FL,
-    "橙色" to 0xFFF57C00L, "紫色" to 0xFF7B1FA2L, "青色" to 0xFF00838FL,
-    "粉色" to 0xFFC2185BL, "灰色" to 0xFF455A64L,
-)

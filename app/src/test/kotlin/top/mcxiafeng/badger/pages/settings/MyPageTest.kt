@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -35,7 +34,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.AppTheme
 import top.mcxiafeng.badger.network.ShortLinkService
-import top.mcxiafeng.badger.data.AppearanceAccent
 import top.mcxiafeng.badger.data.AppearanceMode
 import top.mcxiafeng.badger.data.AppearancePreferences
 import top.mcxiafeng.badger.data.AppearanceState
@@ -90,7 +88,7 @@ class MyPageTest {
 
     @Test
     fun myPage_exposesAppearanceEntryAndOptionsWithConsistentTouchTargets() {
-        val appearance = mutableStateOf(AppearanceState(AppearanceMode.System, AppearanceAccent.Badger))
+        val appearance = mutableStateOf(AppearanceState(AppearanceMode.System, AppearanceState.DEFAULT_ACCENT))
         val modes = mutableListOf<AppearanceMode>()
         compose.setContent {
             MiuixTheme {
@@ -126,7 +124,9 @@ class MyPageTest {
             .assertWidthIsAtLeast(BadgerSize.minimumTouchTarget)
             .assertHeightIsAtLeast(BadgerSize.minimumTouchTarget)
         compose.onNodeWithText("强调色").performClick()
-        compose.onNodeWithText("森林绿").assertIsDisplayed().performClick()
+        compose.onNodeWithText("确定").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("确定").assertDoesNotExist()
         compose.onNodeWithText("深浅模式").assertDoesNotExist()
     }
 
@@ -146,16 +146,16 @@ class MyPageTest {
             compose.runOnIdle { appearance.value = appearance.value.copy(mode = mode) }
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("强调色"))
             compose.onNodeWithText("强调色").performClick()
-            compose.onNodeWithText("森林绿").assertIsDisplayed()
-            compose.onNodeWithText("森林绿").performClick()
-            compose.onNodeWithText("森林绿").assertDoesNotExist()
+            compose.onNodeWithText("确定").assertIsDisplayed()
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("确定").assertDoesNotExist()
         }
     }
 
     @Test
-    fun appearanceOptions_preserveSelectionAndCloseBeforeReopening() {
+    fun appearanceDialog_confirmsCurrentAccentAndClosesBeforeReopening() {
         val appearance = mutableStateOf(AppearanceState())
-        val accents = mutableListOf<AppearanceAccent>()
+        val accents = mutableListOf<Long>()
         compose.setContent {
             MiuixTheme {
                 AppearanceSettings(AppearanceUiState(appearance.value), onAccentChange = {
@@ -165,14 +165,14 @@ class MyPageTest {
             }
         }
         compose.onNodeWithText("强调色").performClick()
-        compose.onNodeWithText("鸢尾蓝").assertIsSelected()
-        compose.onNodeWithText("森林绿").performClick()
-        compose.onNodeWithText("森林绿").assertDoesNotExist()
+        compose.onNodeWithText("确定").assertIsDisplayed().performClick()
+        compose.onNodeWithText("确定").assertDoesNotExist()
         compose.onNodeWithText("强调色").performClick()
-        compose.onNodeWithText("森林绿").assertIsSelected().performClick()
-        compose.onNodeWithText("森林绿").assertDoesNotExist()
+        compose.onNodeWithText("确定").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("确定").assertDoesNotExist()
         compose.runOnIdle {
-            assertThat(accents).containsExactly(AppearanceAccent.Forest, AppearanceAccent.Forest).inOrder()
+            assertThat(accents).containsExactly(AppearanceState.DEFAULT_ACCENT)
         }
     }
 
