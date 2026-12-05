@@ -6,6 +6,9 @@ on:
       channel:
         type: string
         required: true
+      first_trail:
+        type: boolean
+        default: false
       date:
         type: string
         default: ''
@@ -71,13 +74,16 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           RELEASE_DATE: ${{ inputs.date }}
           RELEASE_VERSION: ${{ inputs.version }}
+          FIRST_TRAIL: ${{ inputs.first_trail }}
           RESTORED: ${{ steps.restore.outputs.restored }}
           AS_OF: ${{ steps.restore.outputs.as_of }}
         run: |
           if [ "$RESTORED" = true ]; then
             python3 tools/release_channels.py resume --plan "$PLAN_FILE" --output "$PLAN_FILE"
           else
-            python3 tools/release_channels.py prepare --channel "$CHANNEL" --date "$RELEASE_DATE" --version "$RELEASE_VERSION" --as-of "$AS_OF" --output "$PLAN_FILE"
+            args=()
+            if [ "$FIRST_TRAIL" = true ]; then args+=(--first-trail); fi
+            python3 tools/release_channels.py prepare "${args[@]}" --channel "$CHANNEL" --date "$RELEASE_DATE" --version "$RELEASE_VERSION" --as-of "$AS_OF" --output "$PLAN_FILE"
           fi
           python3 - <<'PY'
           import json

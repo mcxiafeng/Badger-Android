@@ -18,10 +18,28 @@ SATURDAY = date(2026, 12, 5)
 FRIDAY = date(2026, 12, 4)
 THURSDAY = date(2026, 12, 3)
 BASE = "0.1.0"
+FIRST_TRAIL_SHA = "fcdf1a3d6aa94eea00a590109fcf78b93db84ca5"
+FIRST_TRAIL_SOURCE = "first-trail-master"
 
 
 def plan(channel="foxfire", day=SUNDAY, sha=SHA, source_tag=None):
     return rc.build_plan(channel, day, sha, BASE, source_tag=source_tag)
+
+
+def first_trail_plan(channel="trail", day=SATURDAY):
+    return dict(rc.build_plan(channel, day, FIRST_TRAIL_SHA, "1.0.0"), source_kind=FIRST_TRAIL_SOURCE)
+
+
+def forged_first_trail_plans():
+    item = first_trail_plan()
+    return {
+        "different commit": dict(item, sha=OTHER_SHA),
+        "different period": first_trail_plan(day=FRIDAY),
+        "different channel": first_trail_plan(channel="hearth"),
+        "missing source kind": {key: value for key, value in item.items() if key != "source_kind"},
+        "unknown source kind": dict(item, source_kind="master"),
+        "conflicting sources": dict(item, source_tag="foxfire"),
+    }
 
 
 def public_manifest(item):
@@ -360,6 +378,79 @@ class PrepareTests(unittest.TestCase):
         git.properties.return_value = ("0.2.0", 3)
         with self.assertRaisesRegex(rc.ReleaseError, "Backfill"):
             rc.prepare("hearth", None, "0.2.0", git, gh, TODAY)
+
+
+class FirstTrailTests(unittest.TestCase):
+    def setUp(self):
+        self.git, self.gh = fake_services()
+        self.git.head.return_value = OTHER_SHA
+        self.git.properties.return_value = ("1.0.0", 3)
+
+    def prepare_first(self, channel="trail", supplied_date=None, requested_version=None):
+        return rc.prepare(channel, supplied_date, requested_version, self.git, self.gh,
+                          today=SATURDAY, first_trail=True)
+
+    def test_opt_in_selects_authorized_saturday_without_foxfire(self):
+        ordinary = rc.prepare("trail", None, None, self.git, self.gh, today=SATURDAY)
+        self.assertFalse(ordinary["publish"])
+        self.assertEqual(ordinary["date"], FRIDAY.isoformat())
+        self.assertNotIn("source_kind", ordinary)
+
+        item = self.prepare_first()
+        self.assertEqual(item, first_trail_plan())
+        self.assertEqual(item["version_code"], 202612052)
+        self.assertNotIn("source_tag", item)
+        self.git.ancestor.assert_any_call(FIRST_TRAIL_SHA)
+
+    def test_rejects_other_channels_and_explicit_inputs_even_when_values_match(self):
+        for channel, day, version in (("foxfire", None, None), ("hearth", None, "1.0.0"),
+                                      ("trail", SATURDAY.isoformat(), None),
+                                      ("trail", FRIDAY.isoformat(), None), ("trail", None, "1.0.0")):
+            with self.subTest(channel=channel, day=day, version=version), self.assertRaises(rc.ReleaseError):
+                self.prepare_first(channel, day, version)
+
+    def test_other_trail_blocks_prepare_and_resume_even_when_older(self):
+        other = plan("trail", FRIDAY, source_tag="foxfire")
+        for draft in (False, True):
+            self.gh.releases.return_value = [release(other, draft=draft)]
+            self.gh.manifest.side_effect = lambda entry: public_manifest(other)
+            self.git.tag_sha.side_effect = lambda tag: other["sha"] if tag == other["tag"] else None
+            with self.subTest(draft=draft, entry="prepare"), self.assertRaises(rc.ReleaseError):
+                self.prepare_first()
+            with self.subTest(draft=draft, entry="resume"), self.assertRaises(rc.ReleaseError):
+                rc.resume(first_trail_plan(), self.git, self.gh, TODAY)
+
+    def test_matching_draft_resumes_and_matching_public_release_skips_after_master_moves(self):
+        item = first_trail_plan()
+        self.assertEqual(rc.validate_metadata(public_manifest(item), self.git, TODAY), item)
+        self.gh.manifest.side_effect = lambda entry: public_manifest(item)
+        for draft in (True, False):
+            with self.subTest(draft=draft):
+                self.gh.releases.return_value = [release(item, draft=draft)]
+                self.git.tag_sha.side_effect = None
+                self.git.tag_sha.return_value = None if draft else FIRST_TRAIL_SHA
+                self.assertEqual(rc.resume(item, self.git, self.gh, TODAY), dict(item, publish=draft))
+        self.gh.release_call.assert_not_called()
+
+    def test_metadata_and_resume_reject_forged_saved_plans(self):
+        for case, item in forged_first_trail_plans().items():
+            with self.subTest(case=case, entry="validate_metadata"), self.assertRaises(rc.ReleaseError):
+                rc.validate_metadata(public_manifest(item), self.git, TODAY)
+            with self.subTest(case=case, entry="resume"), self.assertRaises(rc.ReleaseError):
+                rc.resume(item, self.git, self.gh, TODAY)
+
+    def test_matching_remote_tag_cannot_hide_forged_manifest_source(self):
+        item = first_trail_plan()
+        self.git.tag_sha.side_effect = None
+        self.git.tag_sha.return_value = FIRST_TRAIL_SHA
+        self.gh.manifest.side_effect = None
+        manifest = public_manifest(item)
+        del manifest["source_kind"]
+        self.gh.manifest.return_value = manifest
+        for draft in (True, False):
+            self.gh.releases.return_value = [release(item, draft=draft)]
+            with self.subTest(draft=draft), self.assertRaises(rc.ReleaseError):
+                rc.resume(item, self.git, self.gh, TODAY)
 
 
 class PublicReleaseIntegrityTests(unittest.TestCase):

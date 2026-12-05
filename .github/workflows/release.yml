@@ -11,7 +11,7 @@ on:
         description: '发布渠道（Hearth 为明确授权的正式发布）'
         type: choice
         required: true
-        options: [foxfire, trail, hearth]
+        options: [foxfire, trail, hearth, first-trail]
       date:
         description: '留空自动选期；Trail 补发填已结束周五（YYYY-MM-DD）；Foxfire 滚动条目已存在时旧日期回填会被拒绝，仅在无滚动条目时可指定起点日期；Hearth 正常留空'
         type: string
@@ -39,11 +39,13 @@ jobs:
     secrets: inherit
 
   trail:
-    if: github.ref == 'refs/heads/master' && (github.event.schedule == '30 1 * * 6' || inputs.channel == 'trail')
+    if: github.ref == 'refs/heads/master' && (github.event.schedule == '30 1 * * 6' || inputs.channel == 'trail' || inputs.channel == 'first-trail')
     uses: ./.github/workflows/publish-channel.yml
     with:
       channel: trail
+      first_trail: ${{ github.event_name == 'workflow_dispatch' && inputs.channel == 'first-trail' }}
       date: ${{ inputs.date || '' }}
+      version: ${{ inputs.channel == 'first-trail' && inputs.version || '' }}
     secrets: inherit
 
   hearth:
