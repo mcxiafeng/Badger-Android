@@ -83,7 +83,7 @@ class TodoContactPickerPageTest {
         compose.runOnIdle { assertThat(confirmed).containsExactly(1L, 2L).inOrder() }
     }
 
-    @Test @Config(sdk = [26]) fun hardwareKeyboardCanActivateTheCollapsedSearchOnAndroidEight() {
+    @Test @Config(sdk = [26], application = Application::class) fun hardwareKeyboardCanActivateTheCollapsedSearchOnAndroidEight() {
         mount(selected = emptyList(), rows = false)
         awaitText("还没有联系人")
         val focusedSearch = hasContentDescription("搜索姓名、账号或标签") and isFocused()

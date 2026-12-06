@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,7 +50,7 @@ import top.mcxiafeng.badger.domain.ParsePlatformInputUseCase
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "w411dp-h891dp-mdpi")
+@Config(sdk = [28], application = Application::class, qualifiers = "w411dp-h891dp-mdpi")
 class AddPlatformScreenTest {
     @get:Rule val composeRule = createComposeRule()
     private val repository = mockk<ContactRepository>()
@@ -161,7 +162,7 @@ class AddPlatformScreenTest {
     }
 
     @Test
-    @Config(sdk = [28], qualifiers = "w1000dp-h900dp-mdpi")
+    @Config(sdk = [28], application = Application::class, qualifiers = "w1000dp-h900dp-mdpi")
     fun wideScreenKeepsInputAndSaveCenteredAtAReadableWidth() {
         mount()
         val input = composeRule.onAllNodes(hasSetTextAction())[0].fetchSemanticsNode().boundsInRoot

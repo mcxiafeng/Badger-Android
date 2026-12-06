@@ -18,6 +18,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import coil3.ImageLoader
+import io.mockk.mockk
+import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
+import top.mcxiafeng.badger.data.account.AccountStore
+import top.mcxiafeng.badger.data.backup.LocalBackupManager
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import coil3.serviceLoaderEnabled
@@ -208,6 +212,8 @@ class AboutPageTest {
     ) {
         setDeveloperMode(application, initialDevMode)
         val devMode = mutableStateOf(initialDevMode)
+        val manager = LocalBackupManager(application, AccountStore(application), AccountDatabaseProvider(application))
+        val backupViewModel = AboutBackupViewModel(application, manager, mockk(relaxed = true))
         compose.setContent {
             MiuixTheme {
                 AboutPage(
@@ -215,6 +221,7 @@ class AboutPageTest {
                     onNavigateToSubPage = onNavigate,
                     devMode = devMode.value,
                     onDevModeChange = { devMode.value = it },
+                    backupViewModel = backupViewModel,
                 )
             }
         }

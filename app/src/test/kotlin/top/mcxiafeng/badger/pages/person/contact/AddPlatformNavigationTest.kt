@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -31,7 +32,7 @@ import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "w411dp-h1000dp-mdpi")
+@Config(sdk = [28], application = Application::class, qualifiers = "w411dp-h1000dp-mdpi")
 class AddPlatformNavigationTest {
     @get:Rule val composeRule = createComposeRule()
     private val repository = mockk<ContactRepository>()

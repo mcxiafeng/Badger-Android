@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import android.app.Application
 import android.content.Intent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.ViewModel
@@ -53,7 +54,7 @@ import top.mcxiafeng.badger.data.repository.UserProfileTicker
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "w411dp-h1000dp-mdpi")
+@Config(sdk = [28], application = Application::class, qualifiers = "w411dp-h1000dp-mdpi")
 class ContactDetailInteractionTest {
     @get:Rule val composeRule = createComposeRule()
     private lateinit var viewModel: ContactDetailViewModel

@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import android.app.Application
 import android.content.Intent
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,7 +22,7 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "w411dp-h891dp-mdpi")
+@Config(sdk = [28], application = Application::class, qualifiers = "w411dp-h891dp-mdpi")
 class ContactDetailToolbarTest {
     @get:Rule val composeRule = createComposeRule()
     private var copyCount = 0

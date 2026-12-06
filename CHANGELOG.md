@@ -8,6 +8,7 @@
 
 ### 新增
 
+- 关于页新增「备份与恢复」：在 Den / Foxfire / Trail / Hearth 四个渠道包之间完整迁移当前账号数据。导出内容按需勾选（联系人与名片数据、待办、应用设置、API 密钥），密钥默认不选；导出前选择加密范围——不加密、仅加密 API 密钥或加密整个备份（PBKDF2 + AES-256-GCM，密码独立弹窗设置并支持显示/隐藏切换）；导入前展示备份来源、内容概要与影响范围并经破坏性确认，含加密内容时先验证密码，密码错误不触碰任何数据。旧 schema 备份经 Room 迁移链自动升级；备份来自其他账号时拒绝导入已登录账号。
 - 定义 Den、Foxfire、Trail、Hearth 四个真实 Gradle buildType：`den`、`foxfire`、`trail`、`hearth`，`BuildConfig.BUILD_TYPE` 与渠道名一致。Den 用于开发验证；Foxfire 为每日 Edge；Trail 为每周精选；Hearth 为手动授权的稳定版。
 - Foxfire 改为每日 UTC+8 23:30 选取前一完整自然日最后一个 master first-parent 提交，无提交则跳过，构建失败不回退更早源码。
 - 增加 Foxfire 滚动发布：固定 Tag `foxfire` 上全程只有一个 Release 条目，每日按「转回草稿 → 移动 Tag 到当日源码 → `--clobber` 整体替换三个 APK、`mapping.txt`、`release-manifest.json`、`SHA256SUMS` → 校验 → 保持 prerelease、非 Latest 重新公开」更新。APK 内 `versionName` 仍为 `<基础版本>-foxfire.YYYYMMDD`、`versionCode` 仍为 `YYYYMMDD×10+1`，`.foxfire` 安装升级不受影响。Releases 页面预期形态为 Foxfire 仅 1 个滚动条目、Trail 每周 1 条、Hearth 每版本 1 条。
