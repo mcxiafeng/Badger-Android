@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
@@ -78,6 +79,7 @@ internal fun AboutPage(
     onNavigateToSubPage: (SettingsPageRoute) -> Unit,
     devMode: Boolean = false,
     onDevModeChange: (Boolean) -> Unit = {},
+    backupViewModel: AboutBackupViewModel = hiltViewModel(),
 ) {
     val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
     LaunchedEffect(Unit) {
@@ -97,6 +99,7 @@ internal fun AboutPage(
             devMode = devMode,
             onDevModeChange = onDevModeChange,
             onNavigate = onNavigateToSubPage,
+            backupViewModel = backupViewModel,
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             chromePadding = innerPadding,
         )
@@ -108,6 +111,7 @@ private fun AboutContent(
     devMode: Boolean,
     onDevModeChange: (Boolean) -> Unit,
     onNavigate: (SettingsPageRoute) -> Unit,
+    backupViewModel: AboutBackupViewModel,
     modifier: Modifier = Modifier,
     chromePadding: PaddingValues = PaddingValues(),
 ) {
@@ -132,6 +136,7 @@ private fun AboutContent(
                 BasicComponent(title = "构建日期", summary = BuildConfig.BUILD_DATE)
             }
         }
+        item(key = "about_backup") { AboutBackupSection(backupViewModel) }
         if (devMode) {
             item(key = "about_developer") {
                 AboutDeveloperOptions(onDevModeChange, onNavigate)
@@ -164,7 +169,7 @@ private fun AboutBrand() {
 }
 
 @Composable
-private fun AboutSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun AboutSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
         Text(
             text = title,

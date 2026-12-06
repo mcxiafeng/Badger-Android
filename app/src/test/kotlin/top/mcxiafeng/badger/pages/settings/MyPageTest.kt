@@ -24,6 +24,7 @@ import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import org.junit.After
@@ -36,6 +37,9 @@ import top.mcxiafeng.badger.AppTheme
 import top.mcxiafeng.badger.network.ShortLinkService
 import top.mcxiafeng.badger.data.AppearanceMode
 import top.mcxiafeng.badger.data.AppearancePreferences
+import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
+import top.mcxiafeng.badger.data.account.AccountStore
+import top.mcxiafeng.badger.data.backup.LocalBackupManager
 import top.mcxiafeng.badger.data.AppearanceState
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.glass.GlassStyle
@@ -231,6 +235,11 @@ class MyPageTest {
         lateinit var controller: NavController
         val appContext = ApplicationProvider.getApplicationContext<Context>()
         val uiSettings = UiSettingsViewModel(appContext, AppearancePreferences(appContext))
+        val backupViewModel = AboutBackupViewModel(
+            appContext,
+            LocalBackupManager(appContext, AccountStore(appContext), AccountDatabaseProvider(appContext)),
+            mockk(relaxed = true),
+        )
         compose.setContent {
             MiuixTheme {
                 val nav = rememberNavController<Route>(Route.MainTabs)
@@ -252,7 +261,7 @@ class MyPageTest {
                     entry<Route.SettingsSubPage> { route ->
                         // This plain ComponentActivity has no Hilt graph; inject the real settings VM.
                         if (route.page == SettingsPageRoute.UiSettings) UiSettingsPage({ nav.pop() }, uiSettings)
-                        else SettingsSubPage(route.page, { nav.pop() }, {})
+                        else SettingsSubPage(route.page, { nav.pop() }, {}, backupViewModel = backupViewModel)
                     }
                 }
             }

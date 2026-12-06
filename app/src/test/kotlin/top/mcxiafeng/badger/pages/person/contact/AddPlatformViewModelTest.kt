@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import android.app.Application
 import androidx.lifecycle.SavedStateHandle
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
@@ -37,7 +38,7 @@ import top.mcxiafeng.badger.utils.PinyinUtils
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [28], application = Application::class)
 class AddPlatformViewModelTest {
     @get:Rule val dispatcherRule = MainDispatcherRule()
     private val repository = mockk<ContactRepository>()
