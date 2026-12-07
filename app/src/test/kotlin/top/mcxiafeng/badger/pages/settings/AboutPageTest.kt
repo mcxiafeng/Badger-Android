@@ -38,6 +38,8 @@ import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.BuildConfig
 import top.mcxiafeng.badger.data.isDeveloperMode
 import top.mcxiafeng.badger.data.setDeveloperMode
+import top.mcxiafeng.badger.domain.AppUpdateEnvironment
+import top.mcxiafeng.badger.pages.update.AppUpdateViewModel
 import top.mcxiafeng.badger.ui.navigation.SettingsPage as SettingsPageRoute
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -79,6 +81,10 @@ class AboutPageTest {
         compose.onNodeWithText("构建日期").assertHasNoClickAction()
         compose.onNodeWithText(BuildConfig.BUILD_DATE).assertExists()
         compose.onNodeWithText("数据库版本").assertDoesNotExist()
+        // 测试跑在 den 变体上：检查更新仅说明不支持，更新提醒总开关不出现
+        compose.onNodeWithText("检查更新").assertHasNoClickAction()
+        compose.onNodeWithText("开发渠道不支持检查更新").assertExists()
+        compose.onNodeWithText("更新提醒").assertDoesNotExist()
         scrollTo("夏枫大笨喵w")
         compose.onNodeWithText("请输入文本").assertDoesNotExist()
     }
@@ -214,6 +220,10 @@ class AboutPageTest {
         val devMode = mutableStateOf(initialDevMode)
         val manager = LocalBackupManager(application, AccountStore(application), AccountDatabaseProvider(application))
         val backupViewModel = AboutBackupViewModel(application, manager, mockk(relaxed = true))
+        val updateViewModel = AppUpdateViewModel(
+            mockk(relaxed = true),
+            AppUpdateEnvironment(BuildConfig.CHANNEL, BuildConfig.VERSION_CODE.toLong(), listOf("arm64-v8a")),
+        )
         compose.setContent {
             MiuixTheme {
                 AboutPage(
@@ -222,6 +232,7 @@ class AboutPageTest {
                     devMode = devMode.value,
                     onDevModeChange = { devMode.value = it },
                     backupViewModel = backupViewModel,
+                    updateViewModel = updateViewModel,
                 )
             }
         }

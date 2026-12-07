@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
@@ -44,6 +45,8 @@ import kotlinx.coroutines.delay
 import top.mcxiafeng.badger.BuildConfig
 import top.mcxiafeng.badger.R
 import top.mcxiafeng.badger.data.setDeveloperMode
+import top.mcxiafeng.badger.domain.AppUpdateChannels
+import top.mcxiafeng.badger.pages.update.AppUpdateViewModel
 import top.mcxiafeng.badger.ui.LocalFloatingBarBottomPadding
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
@@ -80,6 +83,8 @@ internal fun AboutPage(
     devMode: Boolean = false,
     onDevModeChange: (Boolean) -> Unit = {},
     backupViewModel: AboutBackupViewModel = hiltViewModel(),
+    // 必须显式传入 App 根创建的实例，页面内 hiltViewModel() 拿不到 App 根的更新弹窗宿主
+    updateViewModel: AppUpdateViewModel,
 ) {
     val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
     LaunchedEffect(Unit) {
@@ -100,6 +105,7 @@ internal fun AboutPage(
             onDevModeChange = onDevModeChange,
             onNavigate = onNavigateToSubPage,
             backupViewModel = backupViewModel,
+            updateViewModel = updateViewModel,
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             chromePadding = innerPadding,
         )
@@ -112,6 +118,7 @@ private fun AboutContent(
     onDevModeChange: (Boolean) -> Unit,
     onNavigate: (SettingsPageRoute) -> Unit,
     backupViewModel: AboutBackupViewModel,
+    updateViewModel: AppUpdateViewModel,
     modifier: Modifier = Modifier,
     chromePadding: PaddingValues = PaddingValues(),
 ) {
@@ -134,6 +141,7 @@ private fun AboutContent(
             AboutSection("版本与构建") {
                 AboutVersionRow(devMode, onDevModeChange)
                 BasicComponent(title = "构建日期", summary = BuildConfig.BUILD_DATE)
+                AboutCheckUpdateRow(updateViewModel)
             }
         }
         item(key = "about_backup") { AboutBackupSection(backupViewModel) }
@@ -227,6 +235,34 @@ private fun AboutVersionNumber(devMode: Boolean, tapCount: Int, onClick: () -> U
         },
         onClick = onClick,
     )
+}
+
+/** 检查更新行：den 开发渠道仅说明不支持，其余渠道点击手动检查（更新弹窗由 App 级宿主统一挂载）。 */
+@Composable
+private fun AboutCheckUpdateRow(viewModel: AppUpdateViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    if (BuildConfig.CHANNEL == AppUpdateChannels.DEN) {
+        BasicComponent(title = "检查更新", summary = "开发渠道不支持检查更新")
+        return
+    }
+    ArrowPreference(
+        title = "检查更新",
+        summary = if (state.manualChecking) {
+            "正在检查更新…"
+        } else {
+            updateChannelSummary(BuildConfig.CHANNEL)
+        },
+        onClick = { viewModel.checkForUpdateManually() },
+    )
+}
+
+/** 更新提醒总开关位于设置页；弹窗内的「不再提醒更新」勾选与其同步同一状态。 */
+
+private fun updateChannelSummary(channel: String): String = when (channel) {
+    AppUpdateChannels.FOXFIRE -> "Foxfire · 每日前沿预览"
+    AppUpdateChannels.TRAIL -> "Trail · 每周测试版"
+    AppUpdateChannels.HEARTH -> "Hearth · 正式版"
+    else -> channel
 }
 
 @Composable

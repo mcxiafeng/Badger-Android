@@ -33,9 +33,13 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.TopAppBar
 import top.mcxiafeng.badger.ui.components.mergePagePadding
+import top.mcxiafeng.badger.BuildConfig
+import top.mcxiafeng.badger.domain.AppUpdateEnvironment
+import top.mcxiafeng.badger.pages.update.AppUpdateViewModel
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import io.mockk.mockk
 
 /** Layout and touch evidence only; no screen capture or claims about GPU-rendered pixels. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,11 +47,18 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 class SettingsScrollEffectsTest {
     @get:Rule val compose = createComposeRule()
 
+    private fun newUpdateViewModel() = AppUpdateViewModel(
+        mockk(relaxed = true),
+        AppUpdateEnvironment(BuildConfig.CHANNEL, BuildConfig.VERSION_CODE.toLong(), listOf("arm64-v8a")),
+    )
+
     @Test
     fun shortSettingsListOwnsTheWholeViewportIncludingTheBlankLowerHalf() {
         compose.setContent {
             MiuixTheme {
-                Box(Modifier.fillMaxSize().testTag(SCREEN)) { SettingsPage({}, {}, {}) }
+                Box(Modifier.fillMaxSize().testTag(SCREEN)) {
+                    SettingsPage({}, {}, {}, updateViewModel = newUpdateViewModel())
+                }
             }
         }
         val screen = compose.onNodeWithTag(SCREEN).fetchSemanticsNode().boundsInRoot
@@ -67,7 +78,7 @@ class SettingsScrollEffectsTest {
         compose.setContent {
             MiuixTheme {
                 expectedOffsetPx = with(LocalDensity.current) { 5.dp.toPx() }
-                if (settings.value) SettingsPage({}, {}, {}) else {
+                if (settings.value) SettingsPage({}, {}, {}, updateViewModel = newUpdateViewModel()) else {
                     // Same chrome and first real row, with only the shared page padding applied.
                     Scaffold(topBar = {
                         TopAppBar(title = "设置", navigationIcon = {
