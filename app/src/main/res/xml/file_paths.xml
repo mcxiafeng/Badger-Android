@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="shared_files" path="shared/" />
+    <!-- 软件更新模块下载的 APK 缓存目录（cache/updates/），经系统安装器读取 -->
+    <cache-path name="app_updates" path="updates/" />
 </paths>

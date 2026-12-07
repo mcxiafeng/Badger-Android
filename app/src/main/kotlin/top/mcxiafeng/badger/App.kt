@@ -62,6 +62,8 @@ import top.mcxiafeng.badger.pages.person.contact.CreateContactPage
 import top.mcxiafeng.badger.pages.person.ContactSearchRoute
 import top.mcxiafeng.badger.pages.person.PersonRoute
 import top.mcxiafeng.badger.pages.person.QAuxvImportPage
+import top.mcxiafeng.badger.pages.update.AppUpdateHost
+import top.mcxiafeng.badger.pages.update.AppUpdateViewModel
 import top.mcxiafeng.badger.pages.todo.TodoContactPickResults
 import top.mcxiafeng.badger.pages.todo.TodoContactPickerPage
 import top.mcxiafeng.badger.pages.todo.TodoEditorPage
@@ -164,6 +166,9 @@ fun App() {
 
     val appViewModel: AppViewModel = hiltViewModel()
     val accountSync: AccountViewModel = hiltViewModel()
+    // 更新弹窗宿主与关于页共用同一实例：Miuix NavDisplay 为每个 entry 提供独立 ViewModelStore，
+    // 页面内 hiltViewModel() 拿不到 App 根的 VM，必须在根创建后逐层传入
+    val appUpdateViewModel: AppUpdateViewModel = hiltViewModel()
     val appContext = LocalContext.current
     var devMode by remember { mutableStateOf(isDeveloperMode(appContext)) }
 
@@ -177,11 +182,15 @@ fun App() {
         materialEnabled = liquidEnabled, floatingNavigation = floatingEnabled)
     LaunchedEffect(glassStyle) { logGlassStyle(glassStyle) }
     CompositionLocalProvider(LocalGlassStyle provides glassStyle) {
+        // 软件更新模块的 App 级宿主：启动自动检查 + 更新弹窗 + 安装意图分发
+        AppUpdateHost(onboardingCompleted = onboardingCompleted, viewModel = appUpdateViewModel)
         RetainedPopupHost {
-            AppRoutes(navController, pagerState, scope, appViewModel, accountSync, onboardingCompleted, {
-                onboardingCompleted = true
-                Log.d("AppTester", "引导完成，显示主页面")
-            }, devMode, { devMode = it })
+            AppRoutes(
+                navController, pagerState, scope, appViewModel, accountSync, appUpdateViewModel, onboardingCompleted, {
+                    onboardingCompleted = true
+                    Log.d("AppTester", "引导完成，显示主页面")
+                }, devMode, { devMode = it },
+            )
         }
     }
 }
@@ -194,6 +203,7 @@ private fun AppRoutes(
     scope: CoroutineScope,
     appViewModel: AppViewModel,
     accountSync: AccountViewModel,
+    updateViewModel: AppUpdateViewModel,
     onboardingCompleted: Boolean,
     onOnboardingComplete: () -> Unit,
     devMode: Boolean,
@@ -357,6 +367,7 @@ private fun AppRoutes(
                 onNavigateToSubPage = { page -> navController.pushUnique(Route.SettingsSubPage(page)) },
                 onNavigateToServerAddresses = { navController.pushUnique(Route.ServerAddresses) },
                 configuredServerUrl = configuredServerUrl,
+                updateViewModel = updateViewModel,
             )
         }
 
@@ -367,6 +378,7 @@ private fun AppRoutes(
                 onNavigateToSubPage = { subPage -> navController.pushUnique(Route.SettingsSubPage(subPage)) },
                 devMode = devMode,
                 onDevModeChange = onDevModeChange,
+                updateViewModel = updateViewModel,
             )
         }
 

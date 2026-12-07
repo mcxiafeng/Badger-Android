@@ -10,8 +10,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import top.mcxiafeng.badger.BuildConfig
+import top.mcxiafeng.badger.domain.AppUpdateChannels
+import top.mcxiafeng.badger.pages.update.AppUpdateViewModel
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.navigation.SettingsPage as SettingsPageRoute
@@ -25,6 +30,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 private const val TAG = "SettingsPageTester"
 
@@ -34,6 +40,8 @@ fun SettingsPage(
     onNavigateToSubPage: (SettingsPageRoute) -> Unit,
     onNavigateToServerAddresses: () -> Unit,
     configuredServerUrl: String? = null,
+    // 必须显式传入 App 根创建的实例：entry 内 hiltViewModel() 拿不到 App 根的更新弹窗宿主
+    updateViewModel: AppUpdateViewModel,
 ) {
     val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
     LaunchedEffect(Unit) {
@@ -53,6 +61,7 @@ fun SettingsPage(
             onNavigateToSubPage = onNavigateToSubPage,
             onNavigateToServerAddresses = onNavigateToServerAddresses,
             configuredServerUrl = configuredServerUrl,
+            updateViewModel = updateViewModel,
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             chromePadding = innerPadding,
         )
@@ -64,6 +73,7 @@ private fun SettingsList(
     onNavigateToSubPage: (SettingsPageRoute) -> Unit,
     onNavigateToServerAddresses: () -> Unit,
     configuredServerUrl: String?,
+    updateViewModel: AppUpdateViewModel,
     modifier: Modifier = Modifier,
     chromePadding: PaddingValues = PaddingValues(),
 ) {
@@ -96,9 +106,23 @@ private fun SettingsList(
         item(key = "general_card") {
             Card(insideMargin = PaddingValues()) {
                 SettingsEntry("UI 设置", "导航栏样式与效果", SettingsPageRoute.UiSettings, onNavigateToSubPage)
+                UpdateReminderSwitch(updateViewModel)
             }
         }
     }
+}
+
+/** 更新提醒总开关：关闭后启动时不再自动检查与弹窗提醒（连网络请求一并跳过），手动检查不受影响。 */
+@Composable
+private fun UpdateReminderSwitch(viewModel: AppUpdateViewModel) {
+    if (BuildConfig.CHANNEL == AppUpdateChannels.DEN) return
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    SwitchPreference(
+        title = "更新提醒",
+        summary = "关闭后不再自动提醒，仍可手动检查",
+        checked = !state.muted,
+        onCheckedChange = { enabled -> viewModel.setReminderMuted(!enabled) },
+    )
 }
 
 @Composable
@@ -113,3 +137,4 @@ private fun SettingsEntry(
         onNavigate(page)
     })
 }
+

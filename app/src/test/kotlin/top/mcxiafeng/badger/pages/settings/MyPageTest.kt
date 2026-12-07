@@ -41,6 +41,9 @@ import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.backup.LocalBackupManager
 import top.mcxiafeng.badger.data.AppearanceState
+import top.mcxiafeng.badger.BuildConfig
+import top.mcxiafeng.badger.domain.AppUpdateEnvironment
+import top.mcxiafeng.badger.pages.update.AppUpdateViewModel
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.glass.GlassStyle
 import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
@@ -208,8 +211,16 @@ class MyPageTest {
         var serverOpened = false
         val pages = mutableListOf<SettingsPageRoute>()
         val serverUrl = mutableStateOf<String?>(null)
+        val updateViewModel = AppUpdateViewModel(
+            mockk(relaxed = true),
+            AppUpdateEnvironment(BuildConfig.CHANNEL, BuildConfig.VERSION_CODE.toLong(), listOf("arm64-v8a")),
+        )
         compose.setContent {
-            MiuixTheme { SettingsPage({}, { pages += it }, { serverOpened = true }, serverUrl.value) }
+            MiuixTheme {
+                SettingsPage(
+                    {}, { pages += it }, { serverOpened = true }, serverUrl.value, updateViewModel,
+                )
+            }
         }
         compose.onNodeWithText("尚未配置服务器").assertIsDisplayed()
         val configuredUrl = "https://badger.example.com:51026"
@@ -228,6 +239,8 @@ class MyPageTest {
         compose.onNodeWithText("关于 Badger").assertDoesNotExist()
         compose.onNodeWithText("标签管理").assertDoesNotExist()
         compose.onNodeWithText("本地用户").assertDoesNotExist()
+        // den 测试变体：更新提醒开关不出现
+        compose.onNodeWithText("更新提醒").assertDoesNotExist()
     }
 
     @Test
@@ -239,6 +252,10 @@ class MyPageTest {
             appContext,
             LocalBackupManager(appContext, AccountStore(appContext), AccountDatabaseProvider(appContext)),
             mockk(relaxed = true),
+        )
+        val updateViewModel = AppUpdateViewModel(
+            mockk(relaxed = true),
+            AppUpdateEnvironment(BuildConfig.CHANNEL, BuildConfig.VERSION_CODE.toLong(), listOf("arm64-v8a")),
         )
         compose.setContent {
             MiuixTheme {
@@ -256,12 +273,18 @@ class MyPageTest {
                         )
                     }
                     entry<Route.Settings> {
-                        SettingsPage({ nav.pop() }, { nav.push(Route.SettingsSubPage(it)) }, {})
+                        SettingsPage(
+                            { nav.pop() }, { nav.push(Route.SettingsSubPage(it)) }, {},
+                            updateViewModel = updateViewModel,
+                        )
                     }
                     entry<Route.SettingsSubPage> { route ->
                         // This plain ComponentActivity has no Hilt graph; inject the real settings VM.
                         if (route.page == SettingsPageRoute.UiSettings) UiSettingsPage({ nav.pop() }, uiSettings)
-                        else SettingsSubPage(route.page, { nav.pop() }, {}, backupViewModel = backupViewModel)
+                        else SettingsSubPage(
+                            route.page, { nav.pop() }, {},
+                            backupViewModel = backupViewModel, updateViewModel = updateViewModel,
+                        )
                     }
                 }
             }
@@ -299,6 +322,18 @@ class MyPageTest {
     private fun verifyNfcNavigation() {
         val nfcRoute = Route.SettingsSubPage(SettingsPageRoute.NfcSettings)
         lateinit var controller: NavController
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        // 本测试宿主是普通 ComponentActivity，无 Hilt 图；SettingsSubPage 的
+        // backupViewModel 默认 hiltViewModel() 会在 per-entry store 上直接崩溃，需显式构造传入
+        val backupViewModel = AboutBackupViewModel(
+            appContext,
+            LocalBackupManager(appContext, AccountStore(appContext), AccountDatabaseProvider(appContext)),
+            mockk(relaxed = true),
+        )
+        val updateViewModel = AppUpdateViewModel(
+            mockk(relaxed = true),
+            AppUpdateEnvironment(BuildConfig.CHANNEL, BuildConfig.VERSION_CODE.toLong(), listOf("arm64-v8a")),
+        )
         compose.setContent {
             MiuixTheme {
                 val nav = rememberNavController<Route>(Route.MainTabs, Route.Settings)
@@ -310,11 +345,14 @@ class MyPageTest {
                             // Reproduce two navigation requests before the next frame.
                             nav.pushUnique(Route.SettingsSubPage(page))
                             nav.pushUnique(Route.SettingsSubPage(page))
-                        }, onNavigateToServerAddresses = {})
+                        }, onNavigateToServerAddresses = {}, updateViewModel = updateViewModel)
                     }
                     entry<Route.SettingsSubPage> { route ->
                         check(route == nfcRoute)
-                        SettingsSubPage(route.page, { nav.pop() }, {})
+                        SettingsSubPage(
+                            route.page, { nav.pop() }, {},
+                            backupViewModel = backupViewModel, updateViewModel = updateViewModel,
+                        )
                     }
                 }
             }
