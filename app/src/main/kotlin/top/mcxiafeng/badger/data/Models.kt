@@ -609,3 +609,53 @@ data class ContactTagJoin(
     val showDot: Boolean,
     val createTime: Long
 )
+
+/**
+ * 搜索历史关键词（v8 schema 新增）。
+ *
+ * 按 [scope] 区分搜索场景（contact/todo/tag）；(scope, keyword) 唯一索引，
+ * 重复搜索经 REPLACE 刷新 [updateTime]，"最近搜索"按时间倒序取前 N 条。
+ *
+ * @property id 自增主键
+ * @property scope 搜索场景标识（SearchHistoryScope 常量）
+ * @property keyword 关键词原文（trim 后非空才入库）
+ * @property updateTime 最近一次搜索时间（毫秒）
+ */
+@Entity(
+    tableName = "search_history",
+    indices = [Index(value = ["scope", "keyword"], unique = true)]
+)
+@Immutable
+data class SearchHistory(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val scope: String,
+    val keyword: String,
+    val updateTime: Long = System.currentTimeMillis()
+)
+
+/** [SearchHistory.scope] 取值常量：搜索场景标识集中定义，避免字符串散落各处。 */
+object SearchHistoryScope {
+    /** 联系人搜索（ContactSearchPage） */
+    const val CONTACT = "contact"
+    /** 待办搜索（TodoPage） */
+    const val TODO = "todo"
+    /** 标签管理搜索（TagManager） */
+    const val TAG = "tag"
+}
+
+/**
+ * 联系人最近查看记录（v8 schema 新增）。
+ *
+ * 独立表而非 contacts 加列：避免每次查看触发 FTS 外容表行级同步的开销。
+ * 进入联系人详情页时 upsert [lastViewedAt]，搜索建议面板按时间倒序取"最近查看"。
+ *
+ * @property contactId 联系人 ID（主键，与 contacts.id 对应但不设外键——
+ *   contacts 主键 AUTOINCREMENT 永不复用，联系人删除后的悬空行经 INNER JOIN 自然过滤，无害）
+ * @property lastViewedAt 最近一次查看时间（毫秒）
+ */
+@Entity(tableName = "contact_views")
+@Immutable
+data class ContactView(
+    @PrimaryKey val contactId: Long,
+    val lastViewedAt: Long
+)

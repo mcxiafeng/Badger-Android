@@ -3,7 +3,6 @@ package top.mcxiafeng.badger.pages.scanner
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
@@ -18,6 +17,7 @@ import top.mcxiafeng.badger.data.MergeChoice
 import top.mcxiafeng.badger.ocr.BARE_DIGIT_ACCOUNT
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
 import top.mcxiafeng.badger.ocr.MAINLAND_PHONE
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -365,14 +365,14 @@ internal fun ScanModeDialog(
                             )
                         }
                         if (resolution != MergeChoice.APPEND) {
-                            Text(
+                            BadgerTextAction(
                                 text = "全部保留",
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.clickable {
+                                onClick = {
                                     Log.d("ScanModeDialog", "冲突解决: field=$fieldKey, choice=APPEND")
                                     conflictResolutions[fieldKey] = MergeChoice.APPEND
-                                }.padding(vertical = 4.dp)
+                                },
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                style = MiuixTheme.textStyles.footnote1,
                             )
                         }
                     }

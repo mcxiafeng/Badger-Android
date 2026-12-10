@@ -22,7 +22,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +77,7 @@ import top.mcxiafeng.badger.utils.Methods
 import top.mcxiafeng.badger.data.CardCollection
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.ImportConflict
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.components.SkeletonBox
@@ -500,14 +500,7 @@ fun CollectionDetailPage(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("还没有联系人", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body1)
-                            Text(
-                                "点击添加",
-                                color = MiuixTheme.colorScheme.primary,
-                                style = MiuixTheme.textStyles.body1,
-                                modifier = Modifier
-                                    .clickable { showAddChoiceDialog = true }
-                                    .padding(BadgerSpacing.sm)
-                            )
+                            BadgerTextAction("点击添加", onClick = { showAddChoiceDialog = true })
                         }
                     }
                 }
@@ -720,7 +713,7 @@ fun CollectionDetailPage(
     // 添加联系人选择器
     if (showContactPicker) {
         ContactSelectDialog(
-            repository = viewModel.getContactRepository(),
+            viewModel = hiltViewModel(),
             existingContactIds = contacts.map { it.id }.toSet(),
             onDismiss = { showContactPicker = false },
             onContactSelected = { contact ->
@@ -769,11 +762,7 @@ fun CollectionDetailPage(
     if (showContactConflictDialog && importContactConflicts != null) {
         ImportConflictDialog(
             conflicts = importContactConflicts!!,
-            contactRepository = viewModel.getContactRepository(),
-            fieldRepository = viewModel.getFieldRepository(),
-            collectionRepository = viewModel.getCollectionRepository(),
-            tagRepository = viewModel.getTagRepository(),
-            scope = scope,
+            viewModel = viewModel,
             mergeChecked = mergeChecked,
             newStyleChecked = newStyleChecked,
             forceImportChecked = forceImportChecked,

@@ -344,7 +344,7 @@ fun ContactDetailPage(
     // [修复防御]: 提前到 Scaffold 之前,让 TopAppBar ⭐ IconButton 也能根据是否有名片夹切换 tint。
     // [性能优化]: 改用专门的 getContactCollectionIds,只返回 collectionId 列,避免下载完整 ScanResult。
     val contactCollectionIdsList by remember(contactId) {
-        viewModel.collectionRepository.getContactCollectionIds(contactId)
+        viewModel.observeContactCollectionIds(contactId)
     }.collectAsState(initial = emptyList())
     val contactCollectionIds by remember(contactCollectionIdsList) {
         mutableStateOf(contactCollectionIdsList.toSet())
@@ -645,7 +645,7 @@ fun ContactDetailPage(
     // ====== 标签 Dialogs（详情页直接编辑） ======
     TagPickerDialog(
         show = showTagPicker,
-        tagRepository = viewModel.tagRepository,
+        viewModel = viewModel,
         currentTagIds = tags.map { it.id }.toSet(),
         onDismiss = { showTagPicker = false },
         onConfirm = { addedIds, removedIds ->
@@ -662,7 +662,7 @@ fun ContactDetailPage(
     TagQuickManageDialog(
         show = showTagManager,
         contactId = contactId,
-        tagRepository = viewModel.tagRepository,
+        viewModel = viewModel,
         onDismiss = { showTagManager = false },
         onOpenFullManager = {
             // [修复防御]: 详情页暂不直接跳转到全局标签管理（路由透传未在所有调用点补全），

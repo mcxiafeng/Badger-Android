@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +71,7 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.components.BadgerFloatingActionButton
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.mcxiafeng.badger.ui.glass.GlassActionGroup
+import top.mcxiafeng.badger.ui.navigation.SearchEntryButton
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.mcxiafeng.badger.ui.glass.PageActionBar
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
@@ -155,14 +155,7 @@ private fun PersonTopBar(
     } else {
         PageActionBar(title = "联系人", subtitle = "共 $contactCount 位", actions = {
             GlassActionGroup {
-                IconButton(
-                    onClick = {
-                        Log.d("PersonPageTester", "Open contact search")
-                        onSearch()
-                    },
-                    minWidth = BadgerSize.minimumTouchTarget,
-                    minHeight = BadgerSize.minimumTouchTarget,
-                ) { Icon(Icons.Default.Search, "搜索联系人") }
+                SearchEntryButton("搜索联系人", onSearch)
                 PersonMoreMenu(
                     onSelect = viewModel::enterSelection,
                     onCreateContact = onCreateContact,

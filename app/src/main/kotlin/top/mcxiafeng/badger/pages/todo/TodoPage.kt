@@ -3,7 +3,6 @@ package top.mcxiafeng.badger.pages.todo
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -12,7 +11,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,8 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
@@ -31,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -52,6 +46,7 @@ import top.mcxiafeng.badger.data.todo.TodoSortMode
 import top.mcxiafeng.badger.pages.account.AccountViewModel
 import top.mcxiafeng.badger.pages.account.rememberSyncToastRefresh
 import top.mcxiafeng.badger.ui.LocalFloatingBarBottomPadding
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.SkeletonBox
 import top.mcxiafeng.badger.ui.components.WorkspacePullRefresh
 import top.mcxiafeng.badger.ui.components.rememberSkeletonDelayVisible
@@ -61,6 +56,7 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.glass.DeleteIconButton
 import top.mcxiafeng.badger.ui.glass.GlassActionGroup
+import top.mcxiafeng.badger.ui.navigation.SearchEntryButton
 import top.mcxiafeng.badger.ui.glass.PageActionBar
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.TopAppBar
@@ -70,32 +66,21 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun TodoRoute(
-    onEdit: (String) -> Unit, onManageTypes: () -> Unit, isActive: Boolean,
+    onEdit: (String) -> Unit, onManageTypes: () -> Unit, isActive: Boolean, onSearch: () -> Unit,
     accountSync: AccountViewModel? = null,
     viewModel: TodoViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val focusManager = LocalFocusManager.current
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
     var clearingCompleted by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
-    LaunchedEffect(searching) { if (searching) list.animateScrollToItem(0) }
-    LaunchedEffect(query, viewModel) { viewModel.search(query) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.reload() }
     LaunchedEffect(Unit) { Log.d(TAG, "Full viewport; title pinned with actions; top fade only") }
-    val closeSearch = { searching = false; query = ""; viewModel.search("") }
-    BackHandler(enabled = isActive && (state.selecting || state.reordering || searching)) {
-        when {
-            state.selecting -> viewModel.exitSelection()
-            state.reordering -> viewModel.cancelManualSort()
-            else -> closeSearch()
-        }
+    BackHandler(enabled = isActive && (state.selecting || state.reordering)) {
+        if (state.selecting) viewModel.exitSelection() else viewModel.cancelManualSort()
     }
     val title = if (state.reordering) "手动排序" else "待办"
     // Same subtitle slot the contact page uses for its count ("共 N 位联系人"); the total task
@@ -126,14 +111,11 @@ fun TodoRoute(
             } else {
                 // The count's bottom edge sits on the title's bottom edge rather than its centre.
                 PageActionBar(title = title, subtitle = pendingSummary, subtitleBottomAligned = true, actions = {
-                    TodoActions(state, onSearch = {
-                        if (searching) closeSearch() else searching = true
-                        Log.d(TAG, "Changed task search visibility; expanded=$searching")
-                    }, onCreate = { onEdit("") }, onManageTypes = onManageTypes,
-                        onSelect = { focusManager.clearFocus(); closeSearch(); viewModel.beginSelection() },
+                    TodoActions(state, onSearch = onSearch, onCreate = { onEdit("") }, onManageTypes = onManageTypes,
+                        onSelect = viewModel::beginSelection,
                         onCancel = { viewModel.cancelManualSort() }, onSort = { mode ->
                             if (mode == TodoSortMode.MANUAL) {
-                                focusManager.clearFocus(); closeSearch(); viewModel.beginManualSort()
+                                viewModel.beginManualSort()
                             } else viewModel.setSortMode(mode)
                         }, onClearCompleted = { clearingCompleted = true },
                         completedCount = state.items.count { it.completed })
@@ -151,13 +133,17 @@ fun TodoRoute(
         val refreshing = if (loggedIn) sync!!.refreshing else viewModel.refreshing
         val onRefresh: () -> Unit = if (loggedIn) rememberSyncToastRefresh(sync) else ({ viewModel.refreshFromLocal() })
         val pullEnabled = state.loaded && !state.selecting && !state.reordering && !state.saving
-        val content: @Composable () -> Unit = {
-            TodoContent(state, viewModel, onEdit, padding, list) {
-                TodoHeader(state, searching, query, { query = it }, viewModel::reload)
+        val error = state.error
+        Column(Modifier.fillMaxSize()) {
+            if (error != null) Box(Modifier.padding(top = padding.calculateTopPadding())) {
+                TodoError(error, viewModel::reload)
+            }
+            val listPadding = if (error == null) padding else PaddingValues(bottom = padding.calculateBottomPadding())
+            WorkspacePullRefresh(refreshing, onRefresh, Modifier.fillMaxSize(), enabled = pullEnabled,
+                topInset = listPadding.calculateTopPadding()) {
+                TodoContent(state, viewModel, onEdit, listPadding, list)
             }
         }
-        WorkspacePullRefresh(refreshing, onRefresh, Modifier.fillMaxSize(), enabled = pullEnabled,
-            topInset = padding.calculateTopPadding(), content = content)
     }
     val completedCount = state.items.count { it.completed }
     if (clearingCompleted && completedCount > 0) {
@@ -181,8 +167,7 @@ private fun TodoActions(
         TodoCancelButton(onCancel = onCancel, enabled = !state.saving)
     } else {
         GlassActionGroup {
-            IconButton(onClick = onSearch, minWidth = BadgerSize.minimumTouchTarget,
-                minHeight = BadgerSize.minimumTouchTarget) { Icon(Icons.Default.Search, "搜索待办") }
+            SearchEntryButton("搜索待办", onSearch)
             IconButton(onClick = onCreate, minWidth = BadgerSize.minimumTouchTarget,
                 minHeight = BadgerSize.minimumTouchTarget) { Icon(Icons.Default.Add, "新建待办") }
             TodoMoreMenu(state.sort, state.loaded && !state.saving, onSort, onManageTypes, onSelect,
@@ -233,26 +218,15 @@ internal fun TodoCancelButton(onCancel: () -> Unit, enabled: Boolean) {
 }
 
 @Composable
-private fun TodoHeader(state: TodoUiState, searching: Boolean, query: String, onQuery: (String) -> Unit, onRetry: () -> Unit) {
-    AnimatedVisibility(searching) {
-        TextField(cornerRadius = BadgerRadius.surface, value = query, onValueChange = onQuery, label = "搜索标题、说明、地点或类型", singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(vertical = BadgerSpacing.sm))
-    }
-    state.error?.let { TodoError(it, onRetry) }
-}
-
-@Composable
-private fun TodoContent(
+internal fun TodoContent(
     state: TodoUiState, viewModel: TodoViewModel, onEdit: (String) -> Unit, padding: PaddingValues, list: LazyListState,
-    header: @Composable () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().imePadding()) {
+    Box(Modifier.fillMaxSize()) {
         if (state.pending.isNotEmpty() || state.completed.isNotEmpty()) {
-            TodoList(state, viewModel, onEdit, padding, list, header)
+            TodoList(state, viewModel, onEdit, padding, list)
         } else {
             Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding(),
                 bottom = padding.calculateBottomPadding() + LocalFloatingBarBottomPadding.current)) {
-                Column(Modifier.padding(horizontal = BadgerSpacing.xl)) { header() }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     // ON_RESUME 的 reload 会短暂置 loading=true；此分支仅在列表确实为空时到达，
                     // 骨架不会覆盖已加载的列表（列表非空走上方 TodoList）
@@ -275,8 +249,9 @@ private fun TodoEmptyState(state: TodoUiState, onEdit: (String) -> Unit) {
         else -> Column(horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
             Text("还没有待办")
-            if (!state.reordering && !state.selecting) Text("新建待办", color = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.clickable { onEdit("") }.heightIn(min = BadgerSize.minimumTouchTarget).padding(BadgerSpacing.md))
+            if (!state.reordering && !state.selecting) {
+                BadgerTextAction("新建待办", onClick = { onEdit("") }, style = MiuixTheme.textStyles.main)
+            }
         }
     }
 }
@@ -285,7 +260,7 @@ private fun TodoEmptyState(state: TodoUiState, onEdit: (String) -> Unit) {
 internal fun TodoError(message: String, onRetry: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(BadgerSpacing.xl), verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
         Text(message, color = MiuixTheme.colorScheme.error)
-        Text("点击重试", color = MiuixTheme.colorScheme.primary, modifier = Modifier.clickable(onClick = onRetry))
+        BadgerTextAction("点击重试", onClick = onRetry, style = MiuixTheme.textStyles.main)
     }
 }
 

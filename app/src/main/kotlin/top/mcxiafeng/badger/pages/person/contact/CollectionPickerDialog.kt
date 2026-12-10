@@ -35,7 +35,6 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.CardCollection
-import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
@@ -54,9 +53,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
  *
  * 展示所有名片夹列表，支持多选（Checkbox），
  * 已加入的名片夹默认勾选，取消勾选则移除。
- * 底部支持新建名片夹。
+ * 底部支持新建名片夹。数据经 [ContactDetailViewModel]，UI 不直访仓库。
  *
- * @param collectionRepository 名片夹数据仓库
+ * @param viewModel 联系人详情 ViewModel
  * @param contactId 联系人 ID
  * @param currentCollectionIds 联系人当前所在的名片夹 ID 集合
  * @param onDismiss 关闭回调
@@ -64,7 +63,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
  */
 @Composable
 internal fun CollectionPickerDialog(
-    collectionRepository: CollectionRepository,
+    viewModel: ContactDetailViewModel,
     contactId: Long,
     currentCollectionIds: Set<Long>,
     onDismiss: () -> Unit,
@@ -83,7 +82,7 @@ internal fun CollectionPickerDialog(
     var newCollectionName by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        collectionRepository.getAllCollections().collect { list ->
+        viewModel.observePickerCollections().collect { list ->
             collections = list
             isLoading = false
         }
@@ -164,9 +163,7 @@ internal fun CollectionPickerDialog(
                     onClick = {
                         if (newCollectionName.isNotBlank()) {
                             scope.launch {
-                                val id = collectionRepository.insertCollection(
-                                    CardCollection(name = newCollectionName.trim())
-                                )
+                                val id = viewModel.createPickerCollection(newCollectionName.trim())
                                 checkedMap[id] = true
                                 newCollectionName = ""
                                 showCreateField = false

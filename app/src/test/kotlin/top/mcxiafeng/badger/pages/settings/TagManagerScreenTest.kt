@@ -37,13 +37,24 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import top.mcxiafeng.badger.data.SearchHistory
+import top.mcxiafeng.badger.data.SearchHistoryScope
 import top.mcxiafeng.badger.data.Tag
+import top.mcxiafeng.badger.pages.search.SearchSuggestionViewModel
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class TagManagerScreenTest {
     @get:Rule val compose = createComposeRule()
+    private val suggestions = mockk<SearchSuggestionViewModel>(relaxed = true) {
+        every { history(SearchHistoryScope.TAG) } returns MutableStateFlow((1..12).map {
+            SearchHistory(scope = SearchHistoryScope.TAG, keyword = "历史标签$it")
+        })
+    }
 
     @Test
     fun selectionRowHasOneCheckboxAndClickTogglesOnce() {
@@ -74,17 +85,23 @@ class TagManagerScreenTest {
                         else -> state
                     }
                     latest = state
-                }, {})
+                }, {}, suggestions)
             }
         }
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.onNodeWithText("历史标签12").performScrollTo().performClick()
+        assertThat(latest.query).isEqualTo("历史标签12")
         compose.onNode(hasSetTextAction()).performTextReplacement("摄影")
         compose.onNode(hasSetTextAction()).performImeAction()
         assertThat(latest.query).isEqualTo("摄影")
         compose.onNodeWithText("同好").assertDoesNotExist()
         compose.onNodeWithContentDescription("清除搜索").performClick()
+        compose.runOnIdle { assertThat(latest.query).isEmpty() }
         compose.onNodeWithText("手动").performClick()
         compose.onNodeWithText("摄影").assertDoesNotExist()
         compose.onNodeWithText("全部").performClick()
+        compose.runOnIdle { assertThat(latest.filterMode).isEqualTo(TagFilterMode.All) }
+        compose.onNodeWithText("最近搜索").assertDoesNotExist()
         compose.onNodeWithText("摄影").assertIsDisplayed()
     }
 
@@ -92,7 +109,7 @@ class TagManagerScreenTest {
     fun emptyListHasOneCreateActionAndNoScrollableContainer() {
         var opened: TagManagerDialog? = null
         compose.setContent {
-            MiuixTheme { TagManagerContent(TagManagerUiState.Success(emptyList()), {}, { opened = it }) }
+            MiuixTheme { TagManagerContent(TagManagerUiState.Success(emptyList()), {}, { opened = it }, suggestions) }
         }
         compose.onNodeWithText("还没有标签").assertIsDisplayed()
         compose.onAllNodes(hasScrollToNodeAction()).assertCountEquals(0)
@@ -221,7 +238,13 @@ class TagManagerScreenTest {
             MiuixTheme { TagManagerMergePicker(source, listOf(source, tag(2, "目标"), tag(3, "其他")),
                 {}, { target = it }) }
         }
-        compose.onNode(hasSetTextAction()).performTextReplacement("目标")
+        val search = compose.onNodeWithContentDescription("搜索目标标签")
+        search.performClick().performTextReplacement("不存在")
+        compose.onNodeWithText("没有匹配的标签").assertIsDisplayed()
+        compose.onNodeWithContentDescription("清除搜索").performClick()
+        compose.onNodeWithText("其他").assertIsDisplayed()
+        search.performTextReplacement("目标")
+        search.performImeAction()
         compose.onNode(hasText("目标") and !hasSetTextAction()).performClick()
         compose.onNodeWithText("重新选择").performClick()
         compose.onNode(hasSetTextAction() and hasText("目标")).assertExists()

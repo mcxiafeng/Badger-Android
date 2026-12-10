@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
+import top.mcxiafeng.badger.pages.search.SearchSuggestionViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.Tag
@@ -86,6 +87,7 @@ internal class TagManagerPresentation {
 fun TagManagerSettingsPage(
     onBack: () -> Unit,
     viewModel: TagManagerSettingsViewModel = hiltViewModel(),
+    searchSuggestions: SearchSuggestionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val editorError by viewModel.editorError.collectAsStateWithLifecycle()
@@ -112,7 +114,7 @@ fun TagManagerSettingsPage(
             snackbar.showSnackbar(it.text)
         }
     }
-    TagManagerScaffold(state, snackbar, back, onEvent, open)
+    TagManagerScaffold(state, snackbar, back, onEvent, open, searchSuggestions)
     TagManagerDialogHost(
         dialog = presentation.dialog, tags = success?.tags.orEmpty(),
         busy = success?.isWorking == true, error = editorError,
@@ -132,6 +134,7 @@ private fun TagManagerScaffold(
     onBack: () -> Unit,
     onEvent: (TagManagerEvent) -> Unit,
     onOpen: (TagManagerDialog) -> Unit,
+    searchSuggestions: SearchSuggestionViewModel,
 ) {
     val success = state as? TagManagerUiState.Success
     val pager = rememberPagerState(initialPage = success?.filterMode?.ordinal ?: TagFilterMode.All.ordinal) {
@@ -158,7 +161,7 @@ private fun TagManagerScaffold(
                     title = "标签加载失败", action = "重试",
                     onAction = { onEvent(TagManagerEvent.Refresh) },
                 )
-                is TagManagerUiState.Success -> TagManagerContent(state, onEvent, onOpen, pager)
+                is TagManagerUiState.Success -> TagManagerContent(state, onEvent, onOpen, searchSuggestions, pager)
             }
             }
         }

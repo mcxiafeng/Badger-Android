@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.PlatformIconPager
 import top.mcxiafeng.badger.ui.components.SkeletonBox
 import top.mcxiafeng.badger.ui.components.rememberSkeletonDelayVisible
@@ -210,19 +211,10 @@ private fun CardMenuItem(label: String, onClick: () -> Unit) {
 @Composable
 internal fun CardTextAction(label: String, onClick: () -> Unit, emphasized: Boolean = false, enabled: Boolean = true) {
     val colors = MiuixTheme.colorScheme
-    Box(
-        Modifier.sizeIn(minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = BadgerSpacing.sm),
-        contentAlignment = Alignment.Center,
-    ) {
-        val color = when {
-            !enabled -> colors.disabledOnSurface
-            emphasized -> colors.primary
-            else -> colors.onSurfaceVariantSummary
-        }
-        Text(label, style = MiuixTheme.textStyles.subtitle, color = color, textAlign = TextAlign.Center)
-    }
+    BadgerTextAction(
+        text = label, onClick = onClick, enabled = enabled, style = MiuixTheme.textStyles.subtitle,
+        color = if (emphasized) colors.primary else colors.onSurfaceVariantSummary,
+    )
 }
 
 @Composable

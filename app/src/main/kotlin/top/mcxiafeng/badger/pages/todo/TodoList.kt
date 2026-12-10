@@ -31,7 +31,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun TodoList(
     state: TodoUiState, viewModel: TodoViewModel, onEdit: (String) -> Unit, padding: PaddingValues, list: LazyListState,
-    header: @Composable () -> Unit,
 ) {
     val direction = LocalLayoutDirection.current
     val bottomInset = LocalFloatingBarBottomPadding.current + padding.calculateBottomPadding() +
@@ -60,7 +59,6 @@ internal fun TodoList(
             bottom = bottomInset + BadgerSpacing.xl),
         verticalArrangement = Arrangement.spacedBy(BadgerSpacing.cardGap),
     ) {
-        item(key = "todo_page_header", contentType = "page_header") { header() }
         todoGroup(state.pending, pending, drag, canEdit, viewModel, onEdit, state)
         if (state.completed.isNotEmpty()) {
             item(key = COMPLETED_HEADER_KEY) { SmallTitle("已完成") }

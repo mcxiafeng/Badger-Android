@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.ui.components.BadgerColorHexState
 import top.mcxiafeng.badger.ui.components.BadgerColorPicker
+import top.mcxiafeng.badger.ui.components.BadgerSearchField
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
@@ -132,10 +134,14 @@ internal fun TagManagerMergePicker(
         tags.filter { it.id != source.id && it.name.contains(query.trim(), ignoreCase = true) }
     }
     TextEditingWindowDialog(show = true, title = "合并到其他标签", onDismissRequest = onDismiss) {
+        val focus = LocalFocusManager.current
         Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
-            TextField(value = query, onValueChange = { query = it }, label = "搜索目标标签",
-                singleLine = true, modifier = Modifier.fillMaxWidth(), cornerRadius = BadgerRadius.surface)
-            if (candidates.isEmpty()) Text("没有可选的标签", style = MiuixTheme.textStyles.body2,
+            BadgerSearchField(query, { query = it }, onSearch = {
+                focus.clearFocus()
+                Log.d("TagManagerDialogsTester", "结束合并目标搜索输入，保留筛选")
+            }, label = "搜索目标标签")
+            if (candidates.isEmpty()) Text(if (query.isBlank()) "没有可选的标签" else "没有匹配的标签",
+                style = MiuixTheme.textStyles.body2,
                 modifier = Modifier.weight(1f, fill = false).padding(vertical = BadgerSpacing.lg))
             else LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = BadgerSize.avatarPageSize)) {
                 item {

@@ -48,6 +48,7 @@ import top.mcxiafeng.badger.data.ContactFieldDisplay
 import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.SkeletonBox
 import top.mcxiafeng.badger.ui.components.SkeletonListPlaceholder
 import top.mcxiafeng.badger.ui.components.rememberSkeletonDelayVisible
@@ -396,7 +397,7 @@ internal fun ContactDetailPageContent(
                                     style = MiuixTheme.textStyles.body2,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 )
-                                Text("点击添加", Modifier.clickable { onBioClick() }, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.primary)
+                                BadgerTextAction("点击添加", onClick = onBioClick, style = MiuixTheme.textStyles.body2)
                             }
                         } else {
                             Text(

@@ -25,6 +25,7 @@ import top.mcxiafeng.badger.data.MIGRATION_3_4
 import top.mcxiafeng.badger.data.MIGRATION_4_5
 import top.mcxiafeng.badger.data.MIGRATION_5_6
 import top.mcxiafeng.badger.data.MIGRATION_6_7
+import top.mcxiafeng.badger.data.MIGRATION_7_8
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountScope
@@ -333,7 +334,7 @@ class LocalBackupManager @Inject constructor(
             File(tempDir, ENTRY_DATABASE_WAL).takeIf { it.isFile }
                 ?.copyTo(File(dbFile.parentFile, "$tempName-wal"), overwrite = true)
             val tempDb = Room.databaseBuilder(context, AppDatabase::class.java, tempName)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build()
             try {
                 val sql = tempDb.openHelper.writableDatabase

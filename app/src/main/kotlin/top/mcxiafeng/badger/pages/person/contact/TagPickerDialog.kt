@@ -39,7 +39,6 @@ import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.Tag
-import top.mcxiafeng.badger.data.repository.TagRepository
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
@@ -56,7 +55,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
  *
  * 参考 [CollectionPickerDialog] 风格:WindowDialog + FlowRow + Checkbox 多选。
  *
- * @param tagRepository 标签仓库（注入以调用 upsertTag/createTag 等）
+ * @param viewModel 联系人详情 ViewModel（标签数据经其获取，UI 不直访仓库）
  * @param currentTagIds 联系人当前已关联的 Tag id 集合（dialog 默认勾选）
  * @param onConfirm 确认回调：(addedTagIds, removedTagIds) → 给 ViewModel 调 addTagToContact/removeTagFromContact
  * @param onManageTags 长按管理按钮触发,跳到 [TagManagerDialog]
@@ -65,7 +64,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 @Composable
 internal fun TagPickerDialog(
     show: Boolean,
-    tagRepository: TagRepository,
+    viewModel: ContactDetailViewModel,
     currentTagIds: Set<Long>,
     onDismiss: () -> Unit,
     onConfirm: (addedIds: Set<Long>, removedIds: Set<Long>) -> Unit,
@@ -84,7 +83,7 @@ internal fun TagPickerDialog(
     var newTagColor by remember { mutableStateOf(0xFF1976D2L) }
 
     LaunchedEffect(Unit) {
-        tagRepository.observeAllTags().collect { list ->
+        viewModel.observeAllTags().collect { list ->
             allTags = list
             // [修复防御]: 新建 Tag 后,新 Tag 不在 checkedMap 自动选中,需要手动勾,
             // 不会自动写入联系人(避免用户创建了一个 tag 立即被勾选导致意外关联)。
@@ -206,7 +205,7 @@ internal fun TagPickerDialog(
                         if (newTagName.isNotBlank()) {
                             scope.launch {
                                 try {
-                                    val id = tagRepository.upsertTag(newTagName.trim(), newTagColor, source = "manual")
+                                    val id = viewModel.createPickerTag(newTagName.trim(), newTagColor)
                                     // 创建后自动勾选新 Tag(用户体验:刚建的 tag 必然是想要的)
                                     checkedMap[id] = true
                                     Log.d("TagPickerDialog", "created new tag id=$id name=$newTagName")

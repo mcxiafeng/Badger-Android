@@ -21,6 +21,9 @@ interface ContactDao {
     fun observePersonSections(query: SupportSQLiteQuery): Flow<List<PersonContactSection>>
 
     @RawQuery
+    suspend fun getSuggestedContacts(query: SupportSQLiteQuery): List<Contact>
+
+    @RawQuery
     suspend fun getPersonContactIds(query: SupportSQLiteQuery): List<Long>
 
     @RawQuery
@@ -112,6 +115,10 @@ interface ContactDao {
     /** Name starts with prefix (for fuzzy matching) */
     @Query("SELECT * FROM contacts WHERE LOWER(name) LIKE LOWER(:prefix) || '%' ORDER BY name ASC LIMIT 20")
     fun searchContactsByName(prefix: String): Flow<List<Contact>>
+
+    /** 最近添加的联系人（搜索建议"最近添加"区），createTime 倒序，排除"我的名片" */
+    @Query("SELECT * FROM contacts WHERE id != -1 ORDER BY createTime DESC, id DESC LIMIT :limit")
+    fun recentAddedContacts(limit: Int): Flow<List<Contact>>
 
     /** 获取指定名片夹下的所有联系人 */
     @Query("""
@@ -530,6 +537,7 @@ interface ContactFtsDao {
         ) ORDER BY pinyinInitial ASC, name ASC
     """)
     fun searchContactsCombined(ftsQuery: String, likeQuery: String): Flow<List<Contact>>
+
 }
 
 /**
@@ -731,3 +739,65 @@ data class TagRow(
     val showDot: Boolean,
     val createTime: Long
 )
+
+/**
+ * 搜索历史 DAO（v8 schema）。
+ *
+ * (scope, keyword) 唯一索引 + REPLACE 冲突策略：重复搜索自动刷新时间戳，
+ * 由 [top.mcxiafeng.badger.data.repository.SearchSuggestionRepository] 统一调用。
+ */
+@Dao
+interface SearchHistoryDao {
+    @Query("SELECT * FROM search_history WHERE scope = :scope ORDER BY updateTime DESC, id DESC LIMIT :limit")
+    fun observeByScope(scope: String, limit: Int): Flow<List<SearchHistory>>
+
+    /** 记录一次搜索；同 (scope, keyword) 冲突时 REPLACE 刷新 updateTime */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(history: SearchHistory)
+
+    @Query("""DELETE FROM search_history WHERE scope = :scope AND id NOT IN (
+        SELECT id FROM search_history WHERE scope = :scope ORDER BY updateTime DESC, id DESC LIMIT :limit
+    )""")
+    suspend fun prune(scope: String, limit: Int)
+
+    @Transaction
+    suspend fun record(history: SearchHistory, limit: Int) {
+        upsert(history)
+        prune(history.scope, limit)
+    }
+
+    /** 删除单条历史（建议面板单条删除入口） */
+    @Query("DELETE FROM search_history WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    /** 清空某场景全部历史（建议面板"清空"入口） */
+    @Query("DELETE FROM search_history WHERE scope = :scope")
+    suspend fun clearScope(scope: String)
+}
+
+/** 联系人最近查看记录 DAO（v8 schema），供"最近查看"建议区使用。 */
+@Dao
+interface ContactViewDao {
+    @Query("SELECT * FROM contact_views WHERE contactId = :contactId")
+    suspend fun getView(contactId: Long): ContactView?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(view: ContactView)
+
+    @Transaction
+    suspend fun markIfDue(view: ContactView, cutoff: Long): Boolean {
+        val previous = getView(view.contactId)
+        if (previous != null && previous.lastViewedAt > cutoff) return false
+        upsert(view)
+        return true
+    }
+
+    /** 最近查看的联系人（JOIN contacts 取名称/头像），时间倒序，排除"我的名片" */
+    @Query("""
+        SELECT c.* FROM contacts c
+        INNER JOIN contact_views cv ON c.id = cv.contactId
+        WHERE c.id != -1
+        ORDER BY cv.lastViewedAt DESC LIMIT :limit
+    """)
+    fun observeRecentViewed(limit: Int): Flow<List<Contact>>
+}

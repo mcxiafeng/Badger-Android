@@ -22,10 +22,14 @@ import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.ContactFieldDisplay
 import top.mcxiafeng.badger.data.ContactPlatform
 import top.mcxiafeng.badger.data.ContactWithFields
+import top.mcxiafeng.badger.data.MY_CONTACT_ID
 import top.mcxiafeng.badger.data.PlatformEntry
+import top.mcxiafeng.badger.data.CardCollection
 import top.mcxiafeng.badger.data.Tag
+import kotlinx.coroutines.flow.Flow
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
+import top.mcxiafeng.badger.data.repository.SearchSuggestionRepository
 import top.mcxiafeng.badger.data.repository.FieldRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.repository.UserProfileTicker
@@ -53,12 +57,13 @@ sealed class ContactDetailEvent {
 
 @HiltViewModel
 class ContactDetailViewModel @Inject constructor(
-    val repository: ContactRepository,
-    val collectionRepository: CollectionRepository,
-    val fieldRepository: FieldRepository,
-    val tagRepository: TagRepository,
+    private val repository: ContactRepository,
+    private val collectionRepository: CollectionRepository,
+    private val fieldRepository: FieldRepository,
+    private val tagRepository: TagRepository,
     private val aiTagGenerator: AiTagGenerator,
     private val userProfileTicker: UserProfileTicker,
+    private val suggestionRepository: SearchSuggestionRepository,
 ) : ViewModel() {
 
     /** 更新基础信息后重新加载联系人，让详情和列表使用已提交的值。 */
@@ -145,6 +150,7 @@ class ContactDetailViewModel @Inject constructor(
             _contactWithFields.value = null
             _platformData.value = emptyList()
             _tags.value = emptyList()
+            markContactViewed(contactId)
         }
         if (!sameContact || tagsCollectJob?.isActive != true) observeContactTags(contactId)
         Log.d("ContactDetailViewModelTester", "加载详情: initial=${_isLoading.value}")
@@ -178,6 +184,21 @@ class ContactDetailViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 Log.e("ContactDetailViewModelTester", "观察联系人标签失败", e)
+            }
+        }
+    }
+
+    /** 进入联系人详情即记录查看时间（搜索建议「最近查看」数据源）；仓库内 60s 去抖防高频写库 */
+    private fun markContactViewed(contactId: Long) {
+        if (contactId == MY_CONTACT_ID) return
+        viewModelScope.launch {
+            try {
+                suggestionRepository.markContactViewed(contactId)
+                Log.d("ContactDetailViewModelTester", "已记录联系人查看: id=$contactId")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("ContactDetailViewModelTester", "记录联系人查看时间失败", e)
             }
         }
     }
@@ -592,6 +613,34 @@ class ContactDetailViewModel @Inject constructor(
     }
 
     // ========== 附加到已有联系人 ==========
+
+    // ========== 名片夹 / 标签 弹窗数据（替代 UI 直访仓库） ==========
+
+    /** 详情页 ⭐ 与名片夹弹窗：当前联系人所在名片夹 ID 流 */
+    fun observeContactCollectionIds(contactId: Long): Flow<List<Long>> =
+        collectionRepository.getContactCollectionIds(contactId)
+
+    /** 名片夹选择弹窗：观察全部名片夹 */
+    fun observePickerCollections(): Flow<List<CardCollection>> = collectionRepository.getAllCollections()
+
+    /** 名片夹选择弹窗：新建名片夹，返回新 ID 供勾选 */
+    suspend fun createPickerCollection(name: String): Long =
+        collectionRepository.insertCollection(CardCollection(name = name))
+
+    /** 标签选择弹窗：观察全部标签 */
+    fun observeAllTags(): Flow<List<Tag>> = tagRepository.observeAllTags()
+
+    /** 标签选择弹窗：新建标签，返回新 ID 供勾选 */
+    suspend fun createPickerTag(name: String, color: Long): Long = tagRepository.upsertTag(name, color)
+
+    /** 标签快捷管理弹窗：读取联系人当前标签（一次性快照） */
+    suspend fun getTagsByContactOnce(contactId: Long): List<Tag> = tagRepository.getTagsByContact(contactId)
+
+    /** 标签快捷管理弹窗：重命名 */
+    suspend fun renamePickerTag(tagId: Long, newName: String) = tagRepository.renameTag(tagId, newName)
+
+    /** 标签快捷管理弹窗：改色 */
+    suspend fun setPickerTagColor(tagId: Long, color: Long) = tagRepository.setTagColor(tagId, color)
 
     /** 将当前联系人的字段附加到已有联系人 */
     fun attachToExisting(

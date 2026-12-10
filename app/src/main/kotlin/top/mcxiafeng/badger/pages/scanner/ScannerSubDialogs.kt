@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
@@ -24,6 +26,7 @@ import top.mcxiafeng.badger.ocr.AiOcrConfig
 import top.mcxiafeng.badger.ocr.ALIAS_TO_KEY_MAP
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
+import top.mcxiafeng.badger.ui.components.BadgerSearchField
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -32,7 +35,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 
@@ -50,16 +52,20 @@ internal fun ContactPickerDialog(
     val contacts by viewModel.searchContacts(searchQuery)
         .collectAsState(initial = emptyList())
     Log.d("Tester", "ContactPickerDialog: 搜索查询='$searchQuery', 联系人数量=${contacts.size}")
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
     TextEditingWindowDialog(
         show = true,
         title = "选择联系人",
         onDismissRequest = onDismiss
     ) {
-        TextField(cornerRadius = BadgerRadius.surface,
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth(),
+        BadgerSearchField(
+            searchQuery, { searchQuery = it },
+            onSearch = {
+                focusManager.clearFocus()
+                keyboard?.hide()
+            },
             label = "搜索联系人"
         )
 

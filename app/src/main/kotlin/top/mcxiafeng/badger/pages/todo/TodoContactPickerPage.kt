@@ -138,7 +138,9 @@ private fun PickerContent(
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().scrollTopFade(),
                 userScrollEnabled = showRows) {
                 item(key = SEARCH_HEADER_KEY, contentType = "search") {
-                    Column(if (showRows) Modifier else Modifier.fillParentMaxHeight()) {
+                    // 横向 16dp：与全应用搜索框统一边距
+                    Column((if (showRows) Modifier else Modifier.fillParentMaxHeight())
+                        .padding(horizontal = BadgerSpacing.lg)) {
                         BadgerSearchField(query, onQuery, onSearch = { focus.clearFocus() }, label = "搜索姓名、账号或标签")
                         if (!showRows) PickerStatus(rows, pending, session.query.isNotEmpty(), Modifier.weight(1f))
                     }

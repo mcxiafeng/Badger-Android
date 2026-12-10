@@ -12,6 +12,11 @@ internal object PersonContactQueries {
 
     fun page(query: String): SupportSQLiteQuery = build(query, "SELECT * FROM person_rows ORDER BY $ORDER")
 
+    /** 快速建议复用分页的匹配范围；命中多个标签的联系人只占一个名额。 */
+    fun suggestions(query: String, limit: Int): SupportSQLiteQuery = build(query, """
+        SELECT * FROM person_rows GROUP BY id ORDER BY MIN(sectionOrder), sortLetter, name, id LIMIT ?
+    """.trimIndent(), listOf(limit))
+
     fun sections(query: String): SupportSQLiteQuery = build(query, """
         SELECT sectionOrder, groupId, groupName, groupColor, COUNT(*) AS count
         FROM person_rows GROUP BY sectionOrder, groupId, groupName, groupColor ORDER BY sectionOrder, groupId

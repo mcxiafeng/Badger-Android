@@ -16,10 +16,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.data.CardCollection
+import top.mcxiafeng.badger.data.CollectionConflictAction
 import top.mcxiafeng.badger.data.CollectionWithCount
 import top.mcxiafeng.badger.data.Contact
+import top.mcxiafeng.badger.data.ContactConflictAction
 import top.mcxiafeng.badger.data.ImportConflict
 import top.mcxiafeng.badger.data.analyzeImportConflicts as analyzeImportConflictsTopLevel
+import top.mcxiafeng.badger.data.executeImport as executeImportTopLevel
 import top.mcxiafeng.badger.data.exportToJson as exportToJsonTopLevel
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
@@ -42,7 +45,6 @@ class CardViewModel @Inject constructor(
     private val fieldRepository: FieldRepository,
     private val tagRepository: TagRepository
 ) : ViewModel() {
-
     private val _uiState = MutableStateFlow<CardUiState>(CardUiState.Loading)
     val uiState: StateFlow<CardUiState> = _uiState.asStateFlow()
     private var collectionObservation: Job? = null
@@ -154,24 +156,38 @@ class CardViewModel @Inject constructor(
         return exportToJsonTopLevel(contactRepository, fieldRepository, repository, tagRepository, ids)
     }
 
-    // Internal accessors for dialogs that need repository objects
-    internal fun getContactRepository(): ContactRepository {
-        Log.d("Tester", "CardViewModel.getContactRepository")
-        return contactRepository
-    }
-
-    internal fun getFieldRepository(): FieldRepository {
-        Log.d("Tester", "CardViewModel.getFieldRepository")
-        return fieldRepository
-    }
-
-    internal fun getCollectionRepository(): CollectionRepository {
-        Log.d("Tester", "CardViewModel.getCollectionRepository")
-        return repository
-    }
-
-    internal fun getTagRepository(): TagRepository {
-        Log.d("Tester", "CardViewModel.getTagRepository")
-        return tagRepository
+    /**
+     * 执行导入并回调结果消息，替代原先 Composable 拿仓库 + scope.launch 的红线违规。
+     */
+    fun executeImport(
+        conflicts: List<ImportConflict>,
+        collectionActions: Map<String, CollectionConflictAction>,
+        contactActions: Map<String, ContactConflictAction>,
+        renamedCollectionNames: Map<String, String>,
+        contactAddStyleMap: Map<String, Boolean>,
+        onSuccess: (String) -> Unit,
+        onError: (String?) -> Unit,
+    ) {
+        viewModelScope.launch {
+            try {
+                val result = executeImportTopLevel(
+                    contactRepository, fieldRepository, repository, tagRepository,
+                    conflicts, collectionActions, contactActions, renamedCollectionNames, contactAddStyleMap,
+                )
+                Log.d("Tester", "CardViewModel.executeImport: collections=${result.importedCollections}, new=${result.importedContacts}, merged=${result.mergedContacts}")
+                onSuccess(
+                    if (result.importedCollections > 0) {
+                        "导入完成：${result.importedCollections}个名片夹，${result.importedContacts}个新联系人，${result.mergedContacts}位已合并"
+                    } else {
+                        "导入完成：${result.importedContacts}位新联系人，${result.mergedContacts}位已合并"
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Tester", "CardViewModel.executeImport failed", e)
+                onError(e.message)
+            }
+        }
     }
 }

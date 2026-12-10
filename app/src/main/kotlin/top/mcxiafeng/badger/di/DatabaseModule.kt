@@ -19,11 +19,13 @@ import top.mcxiafeng.badger.data.ContactPlatformDao
 import top.mcxiafeng.badger.data.ContactTagDao
 import top.mcxiafeng.badger.data.CustomFieldDao
 import top.mcxiafeng.badger.data.ScanResultDao
+import top.mcxiafeng.badger.data.SearchHistoryDao
 import top.mcxiafeng.badger.data.SyncStateDao
 import top.mcxiafeng.badger.data.TagDao
 import top.mcxiafeng.badger.data.TagFtsDao
 import top.mcxiafeng.badger.data.TodoDao
 import top.mcxiafeng.badger.data.UserProfileDao
+import top.mcxiafeng.badger.data.ContactViewDao
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountScope
@@ -31,6 +33,8 @@ import top.mcxiafeng.badger.data.account.AccountScopedContext
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.repository.TagRepositoryImpl
+import top.mcxiafeng.badger.data.repository.SearchSuggestionRepository
+import top.mcxiafeng.badger.data.repository.SearchSuggestionRepositoryImpl
 
 @Module
 @InstallIn(ViewModelComponent::class)
@@ -66,6 +70,8 @@ object DatabaseModule {
     @Provides fun provideTagFtsDao(db: AppDatabase): TagFtsDao = db.tagFtsDao()
     @Provides fun provideSyncStateDao(db: AppDatabase): SyncStateDao = db.syncStateDao()
     @Provides fun provideTodoDao(db: AppDatabase): TodoDao = db.todoDao()
+    @Provides fun provideSearchHistoryDao(db: AppDatabase): SearchHistoryDao = db.searchHistoryDao()
+    @Provides fun provideContactViewDao(db: AppDatabase): ContactViewDao = db.contactViewDao()
 }
 
 @Module
@@ -74,4 +80,8 @@ abstract class RepositoryModule {
     @Binds
     @ViewModelScoped
     abstract fun bindTagRepository(impl: TagRepositoryImpl): TagRepository
+
+    @Binds
+    @ViewModelScoped
+    abstract fun bindSearchSuggestionRepository(impl: SearchSuggestionRepositoryImpl): SearchSuggestionRepository
 }

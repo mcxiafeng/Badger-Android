@@ -6,16 +6,13 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import android.content.Intent
 import android.graphics.Color
 import android.os.Looper
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -32,6 +29,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -45,6 +43,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
@@ -93,10 +92,13 @@ import top.mcxiafeng.badger.data.ContactPlatform
 import top.mcxiafeng.badger.data.LetterCount
 import top.mcxiafeng.badger.data.PersonContactRow
 import top.mcxiafeng.badger.data.PersonContactSection
+import top.mcxiafeng.badger.data.SearchHistory
+import top.mcxiafeng.badger.data.SearchHistoryScope
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
+import top.mcxiafeng.badger.pages.search.SearchSuggestionViewModel
 import top.mcxiafeng.badger.data.repository.UserProfileRepository
 import top.mcxiafeng.badger.pages.person.contact.ContactDraftUiState
 import top.mcxiafeng.badger.pages.person.contact.CreateContactPage
@@ -104,8 +106,8 @@ import top.mcxiafeng.badger.pages.person.contact.CreateContactViewModel
 import top.mcxiafeng.badger.ui.components.renderQrShareBitmap
 import top.mcxiafeng.badger.ui.designsystem.BadgerDesignColors
 import top.mcxiafeng.badger.ui.navigation.Route
+import top.mcxiafeng.badger.ui.navigation.SearchNavDisplay
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.rememberNavController
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -121,6 +123,7 @@ class PersonSearchInputTest {
     private val draftState = MutableStateFlow(ContactDraftUiState(isLoading = false, targetInitialized = true))
     private val accountScope = AccountScope.local("avatar-test")
     private val scopedAvatarLoads = AtomicInteger()
+    private val searchHistory = MutableStateFlow(emptyList<SearchHistory>())
 
     @OptIn(DelicateCoilApi::class)
     @Before fun setup() {
@@ -179,16 +182,16 @@ class PersonSearchInputTest {
     @Composable
     private fun ContactTestNavigation(newViewModel: () -> PersonViewModel) {
         val nav = rememberNavController<Route>(Route.MainTabs)
-        NavDisplay(navController = nav, onBack = { nav.pop() }) {
+        SearchNavDisplay(navController = nav) { searchTransition ->
             entry<Route.MainTabs> {
                 val mainViewModel = entryViewModel { newViewModel() }
                 contactsViewModel = mainViewModel
                 PersonScreen(
                     viewModel = mainViewModel,
+                    onSearch = { nav.push(Route.ContactSearch) },
                     onScan = { nav.push(Route.Scanner()) },
                     onCreateContact = { nav.push(Route.CreateContact()) },
-                    onContactClick = {},
-                    onSearch = { nav.push(Route.ContactSearch) },
+                    onContactClick = { nav.push(Route.ContactDetail(it)) },
                     onImport = {},
                 )
             }
@@ -203,13 +206,17 @@ class PersonSearchInputTest {
             entry<Route.Scanner> {
                 TextButton(text = "返回联系人列表", onClick = { nav.pop() })
             }
-            entry<Route.ContactSearch> {
-                val searchViewModel = entryViewModel { newViewModel() }
-                viewModel = searchViewModel
-                Box(Modifier.testTag(SEARCH_PAGE)) {
-                    ContactSearchScreen(viewModel = searchViewModel, onBack = { nav.pop() },
-                        onContactClick = { nav.push(Route.ContactDetail(it)) })
+            entry<Route.ContactSearch>(transition = searchTransition) {
+                val suggestions = entryViewModel {
+                    SearchSuggestionViewModel(mockk(relaxed = true) {
+                        every { observeHistory(any()) } returns searchHistory
+                        every { observeRecentViewed(any()) } returns flowOf(emptyList())
+                        every { observeRecentAdded(any()) } returns flowOf(listOf(ROW.contact.copy(name = "最近添加的测试联系人")))
+                        coEvery { instantMatches(any(), any()) } returns emptyList()
+                    })
                 }
+                PersonSearchOverlay(onClose = { nav.pop() }, onContactClick = { nav.push(Route.ContactDetail(it)) },
+                    resultsViewModel = { entryViewModel { newViewModel() }.also { viewModel = it } }, suggestions = suggestions)
             }
             entry<Route.ContactDetail> { route ->
                 TextButton(text = "联系人详情 ${route.contactId}", onClick = { nav.pop() })
@@ -267,12 +274,38 @@ class PersonSearchInputTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(CONTACT_NAME)))
             .assertIsNotFocused()
 
-        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("取消").performClick()
         composeRule.onNode(hasSetTextAction()).assertDoesNotExist()
         composeRule.onNodeWithText(CONTACT_NAME).assertIsDisplayed()
         composeRule.onNodeWithText("长按联系人可多选删除").assertDoesNotExist()
         openSearch()
         assertEditor("")
+    }
+
+    @Test fun offscreenHistoryIsComposedOnScrollAndCanStartASearch() {
+        val history = (1L..20L).map { SearchHistory(id = it, scope = SearchHistoryScope.CONTACT, keyword = "历史词$it") }
+        searchHistory.value = history
+        openSearch()
+        composeRule.onNodeWithText(history.first().keyword).assertIsDisplayed()
+        check(!::viewModel.isInitialized) { "只查看最近搜索时不应启动联系人分页模型" }
+        val last = history.last().keyword
+        composeRule.onNodeWithText(last).assertDoesNotExist()
+        composeRule.onNode(inSearch and hasScrollToNodeAction()).performScrollToNode(hasText(last))
+        composeRule.onNodeWithText(last).assertIsDisplayed().performClick()
+        composeRule.onNode(hasSetTextAction()).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(last)),
+        )
+    }
+
+    @Test fun recentSuggestionOpensDetailAndBackReturnsToSearchWithoutRefocusing() {
+        openSearch()
+        composeRule.onNodeWithText("最近添加").assertIsDisplayed()
+        composeRule.onNodeWithText("最近添加的测试联系人").performClick()
+        composeRule.onNodeWithText("联系人详情 ${ROW.contact.id}").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("最近添加的测试联系人").assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).assertIsNotFocused()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.onNodeWithContentDescription("搜索联系人").assertIsDisplayed()
     }
 
     @Test fun systemBackConfirmsBeforeDiscardingAContactDraft() {
@@ -500,13 +533,13 @@ class PersonSearchInputTest {
         awaitApplied(CONTACT_NAME)
         val row = searchResult()
         composeRule.waitUntil(WAIT_TIMEOUT_MS) { row.isDisplayed() }
-        composeRule.onNode(hasAnyAncestor(hasTestTag(SEARCH_PAGE)) and hasContentDescription("更多")).performClick()
+        composeRule.onNode(inSearch and hasContentDescription("更多")).performClick()
         composeRule.onNodeWithText("多选").performClick()
 
         assertSelectedCount(0)
         row.assert(!SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
         row.performClick().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
-        composeRule.onNodeWithContentDescription("取消").performClick()
+        composeRule.onNodeWithContentDescription("退出多选").performClick()
         composeRule.onNode(hasSetTextAction())
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(CONTACT_NAME)))
         row.assertIsDisplayed()
@@ -521,8 +554,10 @@ class PersonSearchInputTest {
         }
     }
 
+    private val inSearch = hasAnyAncestor(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "搜索联系人"))
+
     private fun searchResult(): SemanticsNodeInteraction = composeRule.onNode(
-        hasAnyAncestor(hasTestTag(SEARCH_PAGE)) and hasText(CONTACT_NAME) and hasClickAction() and !hasSetTextAction(),
+        inSearch and hasText(CONTACT_NAME) and hasClickAction() and !hasSetTextAction(),
     )
 
     private fun openSearch() {
@@ -559,8 +594,7 @@ class PersonSearchInputTest {
         const val QQ_LINK = "https://tool.gljlw.com/qq/?qq=$QQ_ID"
         const val WECHAT_LINK = "https://u.wechat.com/test-contact"
         const val CONTACT_NAME = "Cap000001"
-        const val SEARCH_PAGE = "contact_search_page"
-        const val DEBOUNCE_STEP_MS = 350L
+        const val DEBOUNCE_STEP_MS = 400L
         const val WAIT_TIMEOUT_MS = 5_000L
         val ROW = PersonContactRow(Contact(id = 1, name = CONTACT_NAME, pinyinInitial = "C"), "C", "", 0, "", 0)
     }

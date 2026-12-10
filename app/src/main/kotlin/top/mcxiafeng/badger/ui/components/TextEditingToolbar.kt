@@ -3,11 +3,9 @@ package top.mcxiafeng.badger.ui.components
 import android.os.Build
 import android.util.Log
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,14 +25,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -45,10 +41,8 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.CompletableDeferred
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
-import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
@@ -166,14 +160,10 @@ private fun TextEditingActions(items: List<TextContextMenuItem>, onAction: (Text
     Card(cornerRadius = BadgerRadius.surface) {
         FlowRow(Modifier.padding(horizontal = BadgerSpacing.xs)) {
             items.forEach { item ->
-                Box(
-                    modifier = Modifier.heightIn(min = BadgerSize.minimumTouchTarget)
-                        .clickable(role = Role.Button, onClick = { onAction(item) })
-                        .padding(horizontal = BadgerSpacing.md, vertical = BadgerSpacing.sm),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(item.label, style = MiuixTheme.textStyles.body2)
-                }
+                BadgerTextAction(
+                    text = item.label, onClick = { onAction(item) },
+                    color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2,
+                )
             }
         }
     }

@@ -1,8 +1,5 @@
 package top.mcxiafeng.badger.pages.card
 
-import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
-import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
-
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
@@ -29,7 +26,6 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,15 +38,22 @@ import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.CardCollection
 import top.mcxiafeng.badger.data.Contact
-import top.mcxiafeng.badger.data.repository.ContactRepository
+import top.mcxiafeng.badger.pages.person.contact.ContactPickerViewModel
+import top.mcxiafeng.badger.ui.components.BadgerSearchField
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.mcxiafeng.badger.ui.components.CropConfig
 import top.mcxiafeng.badger.ui.components.CropMode
 import top.mcxiafeng.badger.ui.components.ImageCropDialog
+import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
+import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.utils.Methods
 import top.mcxiafeng.badger.utils.extractDominantColor
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -361,25 +364,31 @@ fun EditCollectionDialog(
 
 @Composable
 fun ContactSelectDialog(
-    repository: ContactRepository,
+    viewModel: ContactPickerViewModel,
     existingContactIds: Set<Long>,
     onDismiss: () -> Unit,
     onContactSelected: (Contact) -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    val contacts by repository.searchContacts(searchQuery).collectAsState(initial = emptyList())
+    // 弹窗每次打开重置查询，保持旧实现「打开即全量、上次筛选不残留」的行为
+    LaunchedEffect(Unit) { viewModel.updateQuery("") }
+    val searchQuery by viewModel.query.collectAsStateWithLifecycle()
+    val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val available = contacts.filter { it.id !in existingContactIds }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
     TextEditingWindowDialog(
         show = true,
         title = "添加联系人",
         onDismissRequest = onDismiss
     ) {
-        TextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
+        BadgerSearchField(
+            searchQuery, viewModel::updateQuery,
+            onSearch = {
+                focusManager.clearFocus()
+                keyboard?.hide()
+            },
             label = "搜索",
-            modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(8.dp))
         LazyColumn(

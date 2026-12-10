@@ -11,22 +11,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import top.mcxiafeng.badger.ui.components.BadgerSearchField
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
-import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.ui.components.AvatarPlaceholder
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 
@@ -34,36 +33,42 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
  * 联系人选择器对话框（附加到已有联系人专用）
  *
  * 从已有联系人列表中搜索并选择目标联系人。
+ * 搜索经 [ContactPickerViewModel] 走 ViewModel，UI 不直访仓库（架构红线）。
  *
- * @param repository 数据仓库
+ * @param viewModel 联系人选择搜索 ViewModel
  * @param excludeContactId 需要排除的联系人ID（当前联系人自己）
  * @param onDismiss 关闭回调
  * @param onContactSelected 选中联系人回调
  */
 @Composable
 internal fun ContactDetailPickerDialog(
-    repository: ContactRepository,
+    viewModel: ContactPickerViewModel,
     excludeContactId: Long,
     onDismiss: () -> Unit,
     onContactSelected: (Contact) -> Unit
 ) {
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    val allContacts by repository.searchContacts(searchQuery)
-        .collectAsState(initial = emptyList())
+    // 弹窗每次打开重置查询，保持旧实现「打开即全量、上次筛选不残留」的行为
+    LaunchedEffect(Unit) { viewModel.updateQuery("") }
+    val searchQuery by viewModel.query.collectAsStateWithLifecycle()
+    val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
     // 排除当前联系人自己
     val contacts = remember(allContacts, excludeContactId) {
         allContacts.filter { it.id != excludeContactId }
     }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
     TextEditingWindowDialog(
         show = true,
         title = "选择联系人",
         onDismissRequest = onDismiss
     ) {
-        TextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth(),
+        BadgerSearchField(
+            searchQuery, viewModel::updateQuery,
+            onSearch = {
+                focusManager.clearFocus()
+                keyboard?.hide()
+            },
             label = "搜索联系人"
         )
 
