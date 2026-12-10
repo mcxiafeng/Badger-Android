@@ -198,6 +198,7 @@ android {
     }
 
     testBuildType = "den"
+    sourceSets.getByName("test").resources.directories.add("schemas")
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -206,6 +207,10 @@ android {
     }
     // miuix-nav 0.9.5-rc01 的 inline 函数为 JVM 21 字节码，项目 target 必须对齐（构建机 JDK 21）
     compileSdkMinor = 0
+}
+
+tasks.withType<Test>().configureEach {
+    inputs.property("publishedRoomVersions", providers.environmentVariable("BADGER_PUBLISHED_ROOM_VERSIONS").orElse(""))
 }
 
 ksp {

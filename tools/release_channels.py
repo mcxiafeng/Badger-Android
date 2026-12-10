@@ -21,8 +21,10 @@ import tempfile
 from datetime import date, datetime, time, timedelta, timezone
 
 if __package__:
+    from . import room_schema
     from .verify_release_apks import resolve_sdk, verify_apks
 else:
+    import room_schema
     from verify_release_apks import resolve_sdk, verify_apks
 
 LOCAL_TZ = timezone(timedelta(hours=8))
@@ -187,7 +189,8 @@ class Git:
 
     def show(self, sha, path):
         require(SHA_RE.fullmatch(sha), "Invalid source SHA")
-        require(path in ("version.properties", "CHANGELOG.md"), "Unsupported source file")
+        require(path in ("version.properties", "CHANGELOG.md", room_schema.DATABASE)
+                or room_schema.SCHEMA_PATH.fullmatch(path), "Unsupported source file")
         return self.call("show", f"{sha}:{path}")
 
     def properties(self, sha):
@@ -204,6 +207,17 @@ class Git:
             if int(start.timestamp()) <= stamp < int(end.timestamp()):
                 return sha
         return None
+
+    def room_schema_refs(self):
+        prefix = f"refs/tags/{room_schema.TAG_PREFIX}"
+        rows = self.call("ls-remote", "--tags", "--refs", "origin", prefix + "*")
+        refs = {}
+        for row in rows.splitlines():
+            sha, ref = row.split()
+            match = room_schema.TAG_PATTERN.fullmatch(ref.removeprefix("refs/tags/"))
+            require(match is not None and SHA_RE.fullmatch(sha), f"Invalid Room schema reference: {ref}")
+            refs[int(match[1])] = sha
+        return refs
 
     def tag_sha(self, tag):
         require(isinstance(tag, str) and TAG_RE.fullmatch(tag), f"Invalid release tag: {tag!r}")
@@ -613,12 +627,12 @@ def resume(plan, git, gh, today=None):
     git.check()
     validated = validate_metadata(plan, git, today)
     releases = gh.releases()
-    if plan["channel"] == "trail":
-        verify_trail_lineage(validated, releases, git, gh, today)
     existing = verify_release(validated, exact_release(releases, plan["tag"]), git, gh)
     if existing:
         validated["publish"] = False
     else:
+        if plan["channel"] == "trail":
+            verify_trail_lineage(validated, releases, git, gh, today)
         require(plan["publish"], "Saved immutable skip no longer has its published release")
         monotonic(validated, releases, gh)
     debug(f"Resumed original {validated['tag']} from {validated['sha']}; publish={validated['publish']}")
@@ -705,11 +719,11 @@ def stage_rolling_update(plan, release, git, gh, common):
             gh.release_call("delete-asset", plan["tag"], asset["name"])
 
 
-def upload_draft(plan, paths, records, mapping, notes, release, git, gh):
+def upload_draft(plan, paths, records, mapping, notes, release, git, gh, schema):
     with tempfile.TemporaryDirectory(prefix="badger-publish-") as directory:
         root = Path(directory)
         mapping_record = file_record(mapping)
-        manifest = dict(plan, apks=records, mapping=mapping_record)
+        manifest = dict(plan, apks=records, mapping=mapping_record, room_schema=schema)
         write_json(root / MANIFEST, manifest)
         sums = "".join(f"{item['sha256']}  {item['name']}\n" for item in [*records, mapping_record])
         (root / CHECKSUMS).write_text(sums, encoding="utf-8")
@@ -730,30 +744,80 @@ def upload_draft(plan, paths, records, mapping, notes, release, git, gh):
                         f"--latest={'true' if plan['channel'] == 'hearth' else 'false'}")
 
 
+def record_published_room_schema(schema, git, gh):
+    if room_schema.match_schema(schema, room_schema.published_schemas(git)):
+        return
+    ref = f"refs/tags/{room_schema.TAG_PREFIX}{schema['version']}"
+    try:
+        gh.call("api", "-X", "POST", f"repos/{gh.repo}/git/refs",
+                "-f", "ref", ref, "-f", "sha", schema["sha"])
+    except (ReleaseError, subprocess.TimeoutExpired):
+        # A retry can observe a ref created before the previous request timed out.
+        if not room_schema.match_schema(schema, room_schema.published_schemas(git)):
+            raise
+    debug(f"Registered {ref} from published source {schema['sha']}")
+
+
+def visible_room_schemas(git, gh, releases):
+    published = room_schema.published_schemas(git)
+    for release in sorted(releases, key=lambda item: item.get("published_at") or ""):
+        tag = release.get("tag_name")
+        if release.get("draft") is not False or tag_channel(tag) is None:
+            continue
+        sha = git.tag_sha(tag)
+        require(sha is not None, f"Public release {tag} has no source tag")
+        schema = room_schema.source_schema(git, sha)
+        if room_schema.match_schema(schema, published):
+            continue
+        manifest = gh.manifest(release)
+        require(isinstance(manifest, dict) and manifest.get("tag") == tag and manifest.get("sha") == sha,
+                f"Cannot identify the Room schema of the public release {tag}")
+        declared = manifest.get("room_schema")
+        require(declared is None or declared == schema, f"Public release {tag} has mismatched Room metadata")
+        published[schema["version"]] = schema
+    return published
+
+
+def protect_rolling_room_schema(release, git, gh, published):
+    if release is not None and release.get("draft") is False:
+        previous = room_schema.source_schema(git, git.tag_sha(release["tag_name"]))
+        record_published_room_schema(published[previous["version"]], git, gh)
+
+
 def publish(plan, directory, git, gh, today=None, *, mapping=None, expected_cert_sha256=None, sdk=None):
     require(isinstance(plan, dict) and type(plan.get("publish")) is bool, "Plan requires boolean publish")
-    if not plan["publish"]:
+    if not plan["publish"] and plan.get("sha") is None:
         if plan.get("source_kind") == FIRST_TRAIL_SOURCE_KIND:
             resume(plan, git, gh, today)
-        debug("Plan requests no publication; skipping")
+        debug("Plan has no release source; skipping")
         return
     git.check()
     validated = validate_metadata(plan, git, today)
     releases = gh.releases()
     release = exact_release(releases, plan["tag"])
+    schema = room_schema.source_schema(git, validated["sha"])
     if verify_release(validated, release, git, gh):
+        published = visible_room_schemas(git, gh, releases)
+        record_published_room_schema(published[schema["version"]], git, gh)
         return
+    require(plan["publish"], "Saved skip no longer has a verified public release")
     if plan["channel"] == "trail":
         verify_trail_lineage(plan, releases, git, gh, today)
     monotonic(plan, releases, gh)
+    published = visible_room_schemas(git, gh, releases)
+    if room_schema.match_schema(schema, published):
+        record_published_room_schema(published[schema["version"]], git, gh)
+    if plan["channel"] == "foxfire":
+        protect_rolling_room_schema(release, git, gh, published)
     paths, records = apk_assets(directory, plan)
     require(mapping is not None and Path(mapping).name == MAPPING, "--mapping must reference mapping.txt")
     mapping = Path(mapping)
     verify_apks(validated, Path(directory), resolve_sdk(sdk), expected_cert_sha256)
     debug(f"Verified APK signer, identity and ABI before publishing {plan['tag']}")
     notes = release_notes(plan, git)
-    upload_draft(validated, paths, records, mapping, notes, release, git, gh)
+    upload_draft(validated, paths, records, mapping, notes, release, git, gh, schema)
     require(git.tag_sha(plan["tag"]) == plan["sha"], "Published tag does not resolve to source SHA")
+    record_published_room_schema(schema, git, gh)
     debug(f"Published {plan['tag']} with three ABI APKs")
 
 
@@ -781,9 +845,25 @@ def main(argv=None):
     publish_parser.add_argument("--mapping", type=Path, required=True)
     publish_parser.add_argument("--expected-cert-sha256", required=True)
     publish_parser.add_argument("--sdk", type=Path, help="Android SDK root; defaults to ANDROID_HOME")
+    check_room_parser = commands.add_parser("check-room")
+    check_room_parser.add_argument("--output", type=Path, required=True)
+    check_room_parser.add_argument("--include-public-releases", action="store_true")
+    exports_parser = commands.add_parser("verify-room-exports")
+    exports_parser.add_argument("--source", type=Path, default=Path("."))
     args = parser.parse_args(argv)
     try:
-        git, gh = Git(), GitHub()
+        git = Git()
+        if args.command == "check-room":
+            published = None
+            if args.include_public_releases:
+                gh = GitHub()
+                published = visible_room_schemas(git, gh, gh.releases())
+            write_json(args.output, room_schema.check_worktree(git, published=published))
+            return 0
+        if args.command == "verify-room-exports":
+            room_schema.verify_built_exports(git, args.source)
+            return 0
+        gh = GitHub()
         if args.command == "prepare":
             if args.first_trail:
                 require_first_trail_dispatch()

@@ -1,0 +1,72 @@
+name: Room migration compatibility
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'app/schemas/**'
+      - 'app/build.gradle.kts'
+      - 'app/src/main/kotlin/top/mcxiafeng/badger/data/**'
+      - 'app/src/test/kotlin/top/mcxiafeng/badger/data/account/**'
+      - 'app/src/test/kotlin/top/mcxiafeng/badger/data/backup/**'
+      - 'app/src/test/kotlin/top/mcxiafeng/badger/stress/MigrationChainStressTest.kt'
+      - 'app/src/test/kotlin/top/mcxiafeng/badger/testutil/HistoricalDatabaseFixture.kt'
+      - 'app/src/test/resources/account/**'
+      - 'tools/room_schema.py'
+      - 'tools/release_channels.py'
+      - 'tools/tests/test_release_*.py'
+      - 'tools/tests/test_room_schema.py'
+      - '.github/workflows/publish-channel.yml'
+      - '.github/actions/setup-android/**'
+      - '.github/workflows/room-migrations.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify published Room upgrades
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check published schemas and report intermediate versions
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export ROOM_REPORT="$RUNNER_TEMP/room-schema-report.json"
+          python3 tools/release_channels.py check-room --include-public-releases --output "$ROOM_REPORT"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(Path(os.environ["ROOM_REPORT"]).read_text())
+          published = report["published_versions"]
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.write("BADGER_PUBLISHED_ROOM_VERSIONS=" + ",".join(map(str, published)) + "\n")
+
+          def display(versions):
+              return ", ".join(f"v{version}" for version in versions) or "无"
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("### Room 迁移检查\n\n")
+              summary.write(f"- 当前数据库版本：v{report['current_version']}\n")
+              summary.write(f"- 必须保留的升级入口：{display(published)}\n")
+              summary.write(f"- 当前迁移链中的收敛候选：{display(report['intermediate_versions'])}\n")
+          PY
+      - name: Test release registration and recovery
+        run: python3 -m unittest tools.tests.test_room_schema tools.tests.test_release_publication -q
+      - uses: ./.github/actions/setup-android
+      - name: Test historical database upgrades and restore
+        run: >-
+          bash ./gradlew :app:testDenUnitTest --console=plain
+          --tests '*PublishedRoomMigrationTest'
+          --tests '*AccountMigrationTest'
+          --tests '*MigrationChainStressTest'
+          --tests '*LocalBackupManagerTest'
+      - name: Verify Room schema exports from the PR source
+        run: python3 tools/release_channels.py verify-room-exports

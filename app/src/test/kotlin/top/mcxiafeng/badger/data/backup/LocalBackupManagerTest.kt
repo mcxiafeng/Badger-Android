@@ -24,6 +24,7 @@ import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.utils.EncryptedPrefs
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import top.mcxiafeng.badger.testutil.createHistoricalDatabase
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -226,6 +227,37 @@ class LocalBackupManagerTest {
         val archive = zipOf("manifest.json" to fullManifestJson(currentVersion + 1).toByteArray())
 
         assertPreviewRejected(archive, "备份来自更新版本的 Badger，请先升级本应用")
+    }
+
+    @Test
+    fun restoresHistoricalDatabaseThroughSharedMigrationChain() = runTest {
+        val file = File(context.cacheDir, "restore-v3-fixture.db")
+        val version = 3
+        try {
+            createHistoricalDatabase(file, version) {
+                execSQL("INSERT INTO contacts (id,name,pinyinInitial,createTime,updateTime) VALUES (42,'Legacy','L',1,1)")
+                execSQL("INSERT INTO card_collections (id,name,createTime) VALUES (7,'Archive',1)")
+                execSQL("INSERT INTO scan_results (id,contactId,collectionId,scannedTime,sourceType,styleColor,confidence) VALUES (9,42,7,1,'scan',1122867,1)")
+            }
+            val archive = zipOf(
+                ENTRY_MANIFEST to fullManifestJson(version).toByteArray(),
+                ENTRY_DATABASE to file.readBytes(),
+            )
+            manager.restore(ByteArrayInputStream(archive))
+
+            val sql = sqlOf()
+            sql.query("SELECT name FROM contacts WHERE id = 42").use { rows ->
+                assertThat(rows.moveToFirst()).isTrue()
+                assertThat(rows.getString(0)).isEqualTo("Legacy")
+            }
+            sql.query("SELECT t.name FROM tags t JOIN contact_tag ref ON ref.tagId = t.id WHERE ref.contactId = 42").use { rows ->
+                assertThat(rows.moveToFirst()).isTrue()
+                assertThat(rows.getString(0)).isEqualTo("遗留样式_112233_Legacy")
+            }
+            sql.query("PRAGMA foreign_key_check").use { assertThat(it.moveToFirst()).isFalse() }
+        } finally {
+            context.deleteDatabase(file.absolutePath)
+        }
     }
 
     @Test
