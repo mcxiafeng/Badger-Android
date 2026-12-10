@@ -56,7 +56,8 @@ internal fun PersonSearchOverlay(
     }
     if (viewModel != null) BackHandler(enabled = selection?.enabled == true, onBack = viewModel::exitSelection)
     SearchPage("搜索联系人", "姓名、账号或标签", query, { query = it },
-        onSubmit = { suggestions.recordQuery(SearchHistoryScope.CONTACT, term) }, onCancel = onClose,
+        onSubmit = { suggestions.recordQuery(SearchHistoryScope.CONTACT, term) },
+        onCancel = { if (selection?.applying != true) onClose() },
         selectionHeader = if (viewModel != null && selection?.enabled == true) ({ SearchSelectionHeader(viewModel, selection) }) else null,
     ) { hideKeyboard, openResult ->
         val openContact: (Long) -> Unit = { id -> openResult { onContactClick(id) } }
@@ -117,9 +118,10 @@ private fun InstantContactSuggestions(term: String, suggestions: SearchSuggestio
 @Composable
 private fun SearchSelectionHeader(viewModel: PersonViewModel, selection: PersonSelectionState) {
     Row(Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = viewModel::exitSelection, minWidth = BadgerSize.minimumTouchTarget,
+        IconButton(onClick = viewModel::exitSelection, enabled = !selection.applying, minWidth = BadgerSize.minimumTouchTarget,
             minHeight = BadgerSize.minimumTouchTarget) { Icon(Icons.Default.Close, "退出多选") }
-        Text("已选择 ${selection.ids.size} 项", Modifier.weight(1f), style = MiuixTheme.textStyles.title4)
+        Text(if (selection.applying) "正在添加…" else "已选择 ${selection.ids.size} 项",
+            Modifier.weight(1f), style = MiuixTheme.textStyles.title4)
         PersonSelectAllButton(viewModel, selection)
     }
 }

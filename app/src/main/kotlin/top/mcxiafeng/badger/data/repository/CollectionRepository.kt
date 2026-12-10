@@ -57,6 +57,9 @@ interface CollectionRepository {
 
     suspend fun existsContactInCollection(contactId: Long, collectionId: Long): Boolean
 
+    /** 原子补齐指定联系人在所选名片夹中的关联，返回新增条数。 */
+    suspend fun addContactsToCollections(contactIds: List<Long>, collectionIds: List<Long>): Int
+
     suspend fun removeContactFromCollection(contactId: Long, collectionId: Long)
 
     suspend fun removeContactsFromCollection(contactIds: List<Long>, collectionId: Long)

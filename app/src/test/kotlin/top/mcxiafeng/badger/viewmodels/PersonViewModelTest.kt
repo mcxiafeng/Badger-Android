@@ -23,6 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import top.mcxiafeng.badger.data.ContactPlatform
 import top.mcxiafeng.badger.data.LetterCount
+import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.repository.UserProfileRepository
@@ -35,12 +36,14 @@ class PersonViewModelTest {
     private lateinit var repository: ContactRepository
     private lateinit var userProfileRepository: UserProfileRepository
     private lateinit var tagRepository: TagRepository
+    private lateinit var collectionRepository: CollectionRepository
     private val store = ViewModelStore()
 
     @Before fun setup() {
         repository = mockk(relaxed = true)
         userProfileRepository = mockk(relaxed = true)
         tagRepository = mockk(relaxed = true)
+        collectionRepository = mockk(relaxed = true)
         every { repository.getLetterIndex() } returns flowOf(listOf(LetterCount("Z", 1), LetterCount("L", 1)))
         every { repository.observeContactById(any()) } returns flowOf(null)
         every { repository.observePersonSections(any()) } returns flowOf(emptyList())
@@ -49,7 +52,7 @@ class PersonViewModelTest {
     }
 
     @After fun close() { store.clear() }
-    private fun viewModel() = PersonViewModel(repository, userProfileRepository, tagRepository).also { store.put("person", it) }
+    private fun viewModel() = PersonViewModel(repository, userProfileRepository, tagRepository, collectionRepository).also { store.put("person", it) }
 
     @Test fun updateSearchQuery_updatesState() = runTest {
         val vm = viewModel()
@@ -203,5 +206,77 @@ class PersonViewModelTest {
         saved.complete(Unit); job.join()
         assertThat(vm.selection.value.ids).isEmpty()
         assertThat(vm.message.value).isEqualTo("已删除 1 个联系人")
+    }
+
+    @Test fun confirmedBatchRemainsInSelectionUntilTheWriteCompletes() = runTest {
+        val written = CompletableDeferred<Int>()
+        coEvery { collectionRepository.addContactsToCollections(listOf(17L), listOf(5L)) } coAnswers { written.await() }
+        val vm = viewModel()
+        vm.enterSelection(setOf(17L))
+        vm.addSelectedToCollections(listOf(5L))
+        runCurrent()
+
+        vm.exitSelection()
+        vm.toggleSelection(42)
+        vm.tagSelectedContacts(listOf(8L))
+        assertThat(vm.selection.value.applying).isTrue()
+        assertThat(vm.selection.value.ids).containsExactly(17L)
+        coVerify(exactly = 0) { tagRepository.addTagsToContacts(any(), any()) }
+        written.complete(1)
+        advanceUntilIdle()
+        assertThat(vm.selection.value.enabled).isFalse()
+        assertThat(vm.message.value).isEqualTo("已将 1 位联系人加入 1 个名片夹")
+    }
+
+    @Test fun batchAddToCollectionsExitsSelectionAndReportsCounts() = runTest {
+        coEvery { collectionRepository.addContactsToCollections(listOf(17L, 42L), listOf(5L, 6L)) } returns 3
+        val vm = viewModel()
+        vm.enterSelection()
+        vm.toggleSelection(17); vm.toggleSelection(42)
+        vm.addSelectedToCollections(listOf(5L, 6L)); advanceUntilIdle()
+        coVerify(exactly = 1) { collectionRepository.addContactsToCollections(listOf(17L, 42L), listOf(5L, 6L)) }
+        assertThat(vm.selection.value.enabled).isFalse()
+        assertThat(vm.message.value).isEqualTo("已将 2 位联系人加入 2 个名片夹")
+    }
+
+    @Test fun batchAddToCollectionsWithNothingNewReportsNoChange() = runTest {
+        coEvery { collectionRepository.addContactsToCollections(any(), any()) } returns 0
+        val vm = viewModel()
+        vm.enterSelection()
+        vm.toggleSelection(17)
+        vm.addSelectedToCollections(listOf(5L)); advanceUntilIdle()
+        assertThat(vm.message.value).isEqualTo("所选联系人已在这些名片夹中")
+    }
+
+    @Test fun batchAddToCollectionsFailurePreservesSelectionAndReportsFailure() = runTest {
+        coEvery { collectionRepository.addContactsToCollections(any(), any()) } throws IllegalStateException("write failed")
+        val vm = viewModel()
+        vm.enterSelection()
+        vm.toggleSelection(17)
+        vm.addSelectedToCollections(listOf(5L)); advanceUntilIdle()
+        assertThat(vm.selection.value.ids).containsExactly(17L)
+        assertThat(vm.selection.value.applying).isFalse()
+        assertThat(vm.message.value).isEqualTo("添加名片夹失败，请重试")
+    }
+
+    @Test fun batchTaggingExitsSelectionAndReportsCounts() = runTest {
+        coEvery { tagRepository.addTagsToContacts(listOf(7L), listOf(17L, 42L)) } returns 2
+        val vm = viewModel()
+        vm.enterSelection()
+        vm.toggleSelection(17); vm.toggleSelection(42)
+        vm.tagSelectedContacts(listOf(7L)); advanceUntilIdle()
+        assertThat(vm.selection.value.enabled).isFalse()
+        assertThat(vm.message.value).isEqualTo("已为 2 位联系人打上 1 个标签")
+    }
+
+    @Test fun batchTaggingFailurePreservesSelectionAndReportsFailure() = runTest {
+        coEvery { tagRepository.addTagsToContacts(any(), any()) } throws IllegalStateException("write failed")
+        val vm = viewModel()
+        vm.enterSelection()
+        vm.toggleSelection(17)
+        vm.tagSelectedContacts(listOf(7L)); advanceUntilIdle()
+        assertThat(vm.selection.value.ids).containsExactly(17L)
+        assertThat(vm.selection.value.applying).isFalse()
+        assertThat(vm.message.value).isEqualTo("打标签失败，请重试")
     }
 }
