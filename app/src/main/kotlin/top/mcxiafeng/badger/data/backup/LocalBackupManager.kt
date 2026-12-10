@@ -19,13 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.BuildConfig
 import top.mcxiafeng.badger.data.AppDatabase
-import top.mcxiafeng.badger.data.MIGRATION_1_2
-import top.mcxiafeng.badger.data.MIGRATION_2_3
-import top.mcxiafeng.badger.data.MIGRATION_3_4
-import top.mcxiafeng.badger.data.MIGRATION_4_5
-import top.mcxiafeng.badger.data.MIGRATION_5_6
-import top.mcxiafeng.badger.data.MIGRATION_6_7
-import top.mcxiafeng.badger.data.MIGRATION_7_8
+import top.mcxiafeng.badger.data.addAppMigrations
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountScope
@@ -334,7 +328,7 @@ class LocalBackupManager @Inject constructor(
             File(tempDir, ENTRY_DATABASE_WAL).takeIf { it.isFile }
                 ?.copyTo(File(dbFile.parentFile, "$tempName-wal"), overwrite = true)
             val tempDb = Room.databaseBuilder(context, AppDatabase::class.java, tempName)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addAppMigrations()
                 .build()
             try {
                 val sql = tempDb.openHelper.writableDatabase
@@ -561,7 +555,7 @@ class LocalBackupManager @Inject constructor(
             }
             val next = maxOf(maxOf(archived, maxId), current)
             if (next > current) {
-                // sqlite_sequence 无唯一键，OR REPLACE 只会追加；按 MIGRATION_4_5 先例先删后插
+                // sqlite_sequence 无唯一键，OR REPLACE 只会追加；先删后插
                 sql.execSQL("DELETE FROM sqlite_sequence WHERE name = ?", arrayOf<Any>(table))
                 sql.execSQL("INSERT INTO sqlite_sequence(name, seq) VALUES(?, ?)", arrayOf<Any>(table, next))
             }

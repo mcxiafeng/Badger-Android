@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from tools import release_channels as rc
 from tools.tests.test_release_channels import (
     BASE, FRIDAY, OTHER_SHA, SATURDAY, SHA, SUNDAY, THURSDAY, TODAY,
-    fake_services, first_trail_plan, forged_first_trail_plans, plan, public_manifest, release,
+    fake_room_schemas, fake_services, first_trail_plan, forged_first_trail_plans, plan, public_manifest, release,
 )
 
 CERTIFICATE = "c" * 64
@@ -352,7 +352,7 @@ class PublishTests(unittest.TestCase):
         self.git.ancestor.assert_called_with(SHA)
 
     def test_skip_plan_requires_no_external_calls(self):
-        self.publish(dict(self.item, publish=False))
+        self.publish(rc.build_plan("foxfire", SATURDAY))
         self.git.check.assert_not_called()
         self.gh.releases.assert_not_called()
         self.verifier.assert_not_called()
@@ -439,9 +439,15 @@ class RollingUpdateTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.item = plan()
         self.git = Mock(spec=rc.Git)
+        self.room_versions = {}
+        fake_room_schemas(self.git, self.room_versions)
+        self.room_refs = {}
+        self.git.room_schema_refs.side_effect = lambda: dict(self.room_refs)
         self.git.properties.return_value = (BASE, 3)
         self.git.show.return_value = "## 修复\n- 已修复的问题"
         self.git.daily_source.return_value = SHA
+        self.git.daily_source.side_effect = lambda day: self.sources.get(day.isoformat(), self.git.daily_source.return_value)
+        self.sources = {}
         self.tags = {}
         self.git.tag_sha.side_effect = lambda tag: self.tags.get(tag)
         self.manifests = {}
@@ -477,6 +483,7 @@ class RollingUpdateTests(unittest.TestCase):
                                       for f in files]
             manifest_path = next(f for f in files if f.name == rc.MANIFEST)
             self.captured["manifest"] = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.manifests[tag] = self.captured["manifest"]
         elif operation == "delete-asset":
             self.rolling["assets"] = [a for a in self.rolling["assets"] if a["name"] != args[0]]
         elif "--notes-file" in args:
@@ -490,10 +497,17 @@ class RollingUpdateTests(unittest.TestCase):
 
     def mutate_api(self, *args):
         if args[:2] == ("api", "-X") and "sha" in args:
-            self.tags[rc.FOXFIRE_TAG] = args[args.index("sha") + 1]
+            sha = args[args.index("sha") + 1]
+            ref = args[args.index("ref") + 1] if "ref" in args else args[3]
+            match = rc.room_schema.TAG_PATTERN.fullmatch(ref.rsplit("/", 1)[-1])
+            if match:
+                self.room_refs[int(match[1])] = sha
+            else:
+                self.tags[rc.FOXFIRE_TAG] = sha
         return ""
 
     def publish_rolling(self, item):
+        self.sources[item["date"]] = item["sha"]
         self.manifests[item["tag"]] = public_manifest(item)
         self.rolling = release(item)
         self.tags[item["tag"]] = item["sha"]
@@ -504,6 +518,68 @@ class RollingUpdateTests(unittest.TestCase):
 
     def operations(self):
         return [call.args[0] for call in self.gh.release_call.call_args_list]
+
+    def test_registration_failure_after_promotion_is_repaired_without_rebuilding(self):
+        self.room_versions[SHA] = 8
+        self.gh.call.side_effect = rc.ReleaseError("tag write failed")
+        with self.assertRaisesRegex(rc.ReleaseError, "tag write failed"):
+            self.publish()
+        self.assertFalse(self.rolling["draft"])
+        self.assertEqual(self.captured["manifest"]["room_schema"]["version"], 8)
+        self.assertEqual(self.room_refs, {})
+
+        resumed = rc.resume(self.item, self.git, self.gh, TODAY)
+        self.assertFalse(resumed["publish"])
+        self.gh.call.side_effect = self.mutate_api
+        self.gh.release_call.reset_mock()
+        self.verifier.reset_mock()
+        rc.publish(resumed, self.root / "no-apks", self.git, self.gh, TODAY)
+        self.assertEqual(self.room_refs, {8: SHA})
+        self.verifier.assert_not_called()
+        self.gh.release_call.assert_not_called()
+
+    def test_old_public_foxfire_is_registered_before_it_is_hidden(self):
+        old = plan(day=SATURDAY, sha=OTHER_SHA)
+        self.room_versions.update({OTHER_SHA: 8, SHA: 9})
+        self.publish_rolling(old)
+        self.publish()
+
+        self.assertEqual(self.room_refs, {8: OTHER_SHA, 9: SHA})
+        events = self.gh.mock_calls
+        previous_registration = next(i for i, call in enumerate(events) if "refs/tags/room-schema-v8" in call.args)
+        hide = next(i for i, call in enumerate(events) if "--draft=true" in call.args)
+        promotion = next(i for i, call in enumerate(events) if "--draft=false" in call.args)
+        new_registration = next(i for i, call in enumerate(events) if "refs/tags/room-schema-v9" in call.args)
+        self.assertLess(previous_registration, hide)
+        self.assertLess(promotion, new_registration)
+
+    def test_old_registered_foxfire_with_missing_apk_can_be_replaced(self):
+        old = plan(day=SATURDAY, sha=OTHER_SHA)
+        self.room_versions.update({OTHER_SHA: 8, SHA: 9})
+        self.room_refs[8] = OTHER_SHA
+        self.publish_rolling(old)
+        self.rolling["assets"].pop(0)
+        self.publish()
+        self.assertFalse(self.rolling["draft"])
+        self.assertEqual(self.room_refs, {8: OTHER_SHA, 9: SHA})
+        self.assertEqual(len(self.rolling["assets"]), 6)
+
+    def test_old_public_foxfire_remains_visible_when_registration_fails(self):
+        old = plan(day=SATURDAY, sha=OTHER_SHA)
+        self.room_versions.update({OTHER_SHA: 8, SHA: 9})
+        self.publish_rolling(old)
+        self.gh.call.side_effect = rc.ReleaseError("tag write failed")
+        with self.assertRaisesRegex(rc.ReleaseError, "tag write failed"):
+            self.publish()
+        self.assertFalse(self.rolling["draft"])
+        self.assertEqual(self.tags[rc.FOXFIRE_TAG], OTHER_SHA)
+        self.gh.release_call.assert_not_called()
+        self.verifier.assert_not_called()
+
+    def test_draft_does_not_establish_a_published_schema(self):
+        rc.protect_rolling_room_schema({"draft": True}, self.git, self.gh, {})
+        self.gh.manifest.assert_not_called()
+        self.gh.call.assert_not_called()
 
     def test_current_rolling_release_publishes_nothing(self):
         self.publish_rolling(self.item)

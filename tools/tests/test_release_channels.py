@@ -62,8 +62,26 @@ def release(item, draft=False, prerelease=True, **extra):
     return result
 
 
+def fake_room_schemas(git, version_by_sha=None):
+    versions = version_by_sha if version_by_sha is not None else {}
+
+    def show(sha, path):
+        if path == rc.room_schema.DATABASE:
+            version = versions.get(sha, 3 if sha == rc.room_schema.BOOTSTRAP[3] else 7)
+            return f"@Database(\n    version = {version},\n)"
+        if rc.room_schema.SCHEMA_PATH.fullmatch(path):
+            version = int(Path(path).stem)
+            return json.dumps({"database": {"version": version, "identityHash": f"hash{version}",
+                                            "entities": [{"tableName": "contacts"}]}})
+        return git.show.return_value
+
+    git.show.side_effect = show
+    git.room_schema_refs.return_value = {}
+
+
 def fake_services(manifests=()):
     git = Mock(spec=rc.Git)
+    fake_room_schemas(git)
     git.head.return_value = SHA
     git.daily_source.return_value = SHA
     git.properties.return_value = (BASE, 3)

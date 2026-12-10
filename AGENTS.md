@@ -247,11 +247,10 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 
 Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿凭记忆判断）与产品版本独立管理，演进规则见 [docs/VERSIONING.md 第 10 节](docs/VERSIONING.md)。核心约束：
 
-- **只兼容真实存在的历史用户数据**，不为从未分发过的实验性结构背负永久迁移债务；但也不得为减少 Migration 数量而刻意合并
-- **仅本地使用、从未分发的中间数据库版本可收敛合并**；已发 Foxfire/Trail/Hearth（含历史 Alpha/Beta）的版本、无法确认是否已分发的版本（默认视为已分发）**必须永久保留迁移路径**——APK 发给朋友即视为对外发布，与有无 GitHub Release 无关
-- 合并前必须查 `app/schemas/`、迁移链（`AccountDatabaseProvider.kt` 注册）、Git 历史、CHANGELOG，并确认分发范围；查不到记录一律按已分发处理
-- **禁止 `fallbackToDestructiveMigration`、禁止清空数据库**；表重建保留原始数据并验证 FTS/外键/`sqlite_sequence`（参照 MIGRATION_4_5 模式）
-- 删除已分发版本迁移、重置数据库版本，必须先说明影响并获用户明确批准
+- **按公开发布和明确指定的历史基准保留迁移入口**。已公开发布的 Foxfire、Trail、Hearth、历史 Alpha/Beta，以及明确纳入兼容范围的历史版本，都保留到当前结构的迁移路径。
+- **发版之间的中间数据库版本可以收敛**。本地开发和私下提供的 APK 默认不形成独立兼容版本。合并前核对 `app/schemas/`、迁移注册、Git 历史、CHANGELOG 和公开发布记录。
+- **禁止 `fallbackToDestructiveMigration`、禁止清空数据库**。表重建保留原始数据并验证 FTS、外键和 `sqlite_sequence`。
+- 删除已公开或明确受支持版本的迁移、重置数据库版本，必须先说明影响并获用户明确批准。
 
 ---
 

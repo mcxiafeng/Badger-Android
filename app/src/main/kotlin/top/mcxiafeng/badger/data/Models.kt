@@ -492,8 +492,7 @@ data class ContactFts(
 /**
  * 标签全文索引（FTS4）。
  *
- * 由 [Tag] JOIN 而来；同步触发器由 Room 自动生成，初次构建需 MIGRATION_4_5
- * 显式 CREATE VIRTUAL TABLE + INSERT（详见 MIGRATION_4_5 步骤 7）。
+ * 由 [Tag] 提供内容；同步触发器由 Room 生成，历史库升级时由 [MIGRATION_3_7] 建表并回填。
  *
  * @property name 标签名
  * @property pinyinInitial 拼音首字母

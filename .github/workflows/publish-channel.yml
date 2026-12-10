@@ -93,6 +93,8 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               for key in ('publish', 'sha', 'date', 'gradle_task', 'variant', 'tag'):
                   value = plan.get(key, '')
+                  if value is None:
+                      value = ''
                   if isinstance(value, bool):
                       value = str(value).lower()
                   output.write(f'{key}={value}\n')
@@ -148,6 +150,9 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: bash ./gradlew ":app:$GRADLE_TASK" --stacktrace
+      - name: Verify Room schema exports from the selected source
+        if: steps.plan.outputs.publish == 'true'
+        run: python3 tools/release_channels.py verify-room-exports --source source
       - name: Verify APK signatures and embedded versions
         if: steps.plan.outputs.publish == 'true'
         env:
@@ -181,8 +186,8 @@ jobs:
           path: source/app/build/outputs/apk/${{ steps.plan.outputs.variant }}/*-x86_64.apk
           if-no-files-found: error
           retention-days: 30
-      - name: Publish verified APKs and mapping
-        if: steps.plan.outputs.publish == 'true'
+      - name: Publish verified APKs and record the Room schema
+        if: steps.plan.outputs.sha != ''
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           APK_DIR: source/app/build/outputs/apk/${{ steps.plan.outputs.variant }}
