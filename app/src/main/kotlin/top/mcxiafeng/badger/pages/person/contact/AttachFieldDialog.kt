@@ -38,7 +38,6 @@ internal fun ContactDetailAttachFieldDialog(
     sourceContact: Contact,
     sourceFields: List<ContactFieldDisplay>,
     existingContact: Contact,
-    repository: ContactRepository,
     onDismiss: () -> Unit,
     onConfirm: (selectedFieldKeys: List<String>, selectedCustomFieldIds: List<Long>) -> Unit
 ) {

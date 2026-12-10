@@ -1,24 +1,24 @@
 package top.mcxiafeng.badger.pages.person.contact
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.repository.GaodeDistrict
+import top.mcxiafeng.badger.ui.components.BadgerSearchField
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 列表/加载区域的统一高度,保证弹窗尺寸稳定不跳动。 */
@@ -38,8 +38,8 @@ internal fun LoadingBox(modifier: Modifier = Modifier) {
 /**
  * 搜索框:过滤当前层级列表。
  *
- * 复用 miuix [TextField];非空时在尾部显示清空按钮(可点击 Box + Icon,
- * 带读屏标签,避免引入额外依赖)。
+ * 委托全应用统一搜索组件 [BadgerSearchField]（胶囊输入 + 内建清空/展开动效），
+ * 替换原先自写 TextField + 清空按钮实现。
  */
 @Composable
 internal fun RegionSearchField(
@@ -48,35 +48,19 @@ internal fun RegionSearchField(
     label: String,
     modifier: Modifier = Modifier,
 ) {
-    TextField(
-        value = keyword,
-        onValueChange = { onKeywordChange(it) },
-        label = label,
-        useLabelAsPlaceholder = true,
-        singleLine = true,
-        trailingIcon = {
-            if (keyword.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .clickable(
-                            onClickLabel = "清空搜索",
-                            role = Role.Button,
-                            onClick = { onKeywordChange("") },
-                        )
-                        .size(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "清空搜索",
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        },
-        modifier = modifier,
-    )
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    Box(modifier) {
+        BadgerSearchField(
+            keyword, onKeywordChange,
+            onSearch = {
+                // 地区搜索为即时过滤，IME 搜索仅收键盘收焦点
+                keyboard?.hide()
+                focus.clearFocus()
+            },
+            label = label,
+        )
+    }
 }
 
 /**

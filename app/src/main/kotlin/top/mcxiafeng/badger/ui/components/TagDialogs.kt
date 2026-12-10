@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.pages.settings.colorCompose
@@ -188,15 +187,12 @@ fun TagDeleteChoiceDialog(
                 onPositive = onConfirmMerge,
             )
             Spacer(Modifier.size(4.dp))
-            Text(
+            BadgerTextAction(
                 text = "强制删除（不保留关联）",
+                onClick = { showForceConfirm = true },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
                 color = MiuixTheme.colorScheme.error,
                 style = MiuixTheme.textStyles.footnote1,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showForceConfirm = true }
-                    .padding(vertical = 10.dp),
             )
         }
     }

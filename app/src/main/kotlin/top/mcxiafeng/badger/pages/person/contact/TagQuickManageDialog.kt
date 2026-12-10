@@ -37,7 +37,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.Tag
-import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.ui.components.TagColorChangeDialog
 import top.mcxiafeng.badger.ui.components.TagRenameDialog
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -66,7 +65,7 @@ import androidx.compose.ui.graphics.Color
 internal fun TagQuickManageDialog(
     show: Boolean,
     contactId: Long,
-    tagRepository: TagRepository,
+    viewModel: ContactDetailViewModel,
     onDismiss: () -> Unit,
     onOpenFullManager: () -> Unit,
     snackbarHostState: SnackbarHostState? = null,
@@ -80,7 +79,7 @@ internal fun TagQuickManageDialog(
 
     LaunchedEffect(contactId) {
         try {
-            tags = tagRepository.getTagsByContact(contactId)
+            tags = viewModel.getTagsByContactOnce(contactId)
         } catch (e: Exception) {
             Log.e(TAG, "load tags for contact failed", e)
             tags = emptyList()
@@ -166,7 +165,7 @@ internal fun TagQuickManageDialog(
             onSave = { newName ->
                 scope.launch {
                     try {
-                        tagRepository.renameTag(tag.id, newName)
+                        viewModel.renamePickerTag(tag.id, newName)
                         Log.d(TAG, "rename ok: ${tag.id} -> $newName")
                         snackbarHostState?.let {
                             it.showSnackbar("已重命名")
@@ -191,7 +190,7 @@ internal fun TagQuickManageDialog(
             onSave = { argb ->
                 scope.launch {
                     try {
-                        tagRepository.setTagColor(tag.id, argb)
+                        viewModel.setPickerTagColor(tag.id, argb)
                         Log.d(TAG, "color ok: ${tag.id} -> 0x${argb.toString(16)}")
                         snackbarHostState?.let { it.showSnackbar("颜色已更新") }
                     } catch (e: Exception) {

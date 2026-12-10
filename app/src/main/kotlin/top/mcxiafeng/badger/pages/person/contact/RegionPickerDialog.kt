@@ -1,6 +1,5 @@
 package top.mcxiafeng.badger.pages.person.contact
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -25,15 +23,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import top.mcxiafeng.badger.data.repository.GaodeDistrict
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.yukonga.miuix.kmp.basic.BreadcrumbBar
 import top.yukonga.miuix.kmp.basic.BreadcrumbItem
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
-import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.utils.CountryCatalog
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -207,15 +204,7 @@ private fun ManualRegionContent(
         if (error != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(modifier = Modifier.weight(1f)) { RegionPickerMessage(error) }
-                Box(
-                    modifier = Modifier.sizeIn(
-                        minWidth = BadgerSize.minimumTouchTarget,
-                        minHeight = BadgerSize.minimumTouchTarget,
-                    ).clickable(role = Role.Button, onClick = onRetry),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("重试", color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.body2)
-                }
+                BadgerTextAction("重试", onClick = onRetry, style = MiuixTheme.textStyles.body2)
             }
         } else if (savedRegionUnresolved) {
             RegionPickerMessage("无法定位已保存的地区，可保留原值或点上方国家重新选择。")

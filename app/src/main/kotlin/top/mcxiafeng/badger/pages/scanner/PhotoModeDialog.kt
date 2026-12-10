@@ -45,6 +45,7 @@ import top.mcxiafeng.badger.ocr.ALIAS_TO_KEY_MAP
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
 import top.mcxiafeng.badger.ocr.PLATFORM_FIELDS
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.mcxiafeng.badger.ui.components.PlatformIcon
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -683,16 +684,16 @@ internal fun PhotoModeDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Text(
+                BadgerTextAction(
                     text = "全部保留",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.clickable {
+                    onClick = {
                         Log.d("PhotoModeDialog", "冲突解决: field=$fieldKey, choice=APPEND")
                         conflictResolutions[fieldKey] = MergeChoice.APPEND
                         checkedFields.add(fieldKey)
                         showConflictDialogFor = null
-                    }.padding(vertical = 4.dp)
+                    },
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    style = MiuixTheme.textStyles.footnote1,
                 )
             }
         }

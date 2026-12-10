@@ -28,6 +28,7 @@ import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.FieldRepository
+import top.mcxiafeng.badger.data.repository.SearchSuggestionRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.repository.UserProfileTicker
 import top.mcxiafeng.badger.testutil.MainDispatcherRule
@@ -106,6 +107,7 @@ class ContactDetailViewModelTest {
             tagRepository = tagRepository,
             aiTagGenerator = aiTagGenerator,
             userProfileTicker = UserProfileTicker(),
+            suggestionRepository = mockk<SearchSuggestionRepository>(relaxed = true),
         )
     }
 

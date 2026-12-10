@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,16 +42,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import top.mcxiafeng.badger.data.Tag
+import top.mcxiafeng.badger.data.SearchHistoryScope
+import top.mcxiafeng.badger.pages.search.SearchSuggestionViewModel
+import top.mcxiafeng.badger.ui.components.BadgerSearchField
+import top.mcxiafeng.badger.ui.components.SearchHistorySection
 import top.mcxiafeng.badger.ui.components.destructiveTextButtonColors
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
@@ -66,11 +75,8 @@ import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.basic.SearchBar
-import top.yukonga.miuix.kmp.basic.SearchBarDefaults
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -143,20 +149,32 @@ private fun TagManagerMoreMenu(
 internal fun TagManagerContent(
     state: TagManagerUiState.Success, onEvent: (TagManagerEvent) -> Unit,
     onOpen: (TagManagerDialog) -> Unit,
+    searchSuggestions: SearchSuggestionViewModel,
     pager: PagerState = rememberPagerState(initialPage = state.filterMode.ordinal) { TagFilterMode.entries.size },
 ) {
     if (state.tags.isEmpty()) {
         TagManagerEmptyContent("还没有标签", "新建标签") { onOpen(TagManagerDialog.Editor()) }
         return
     }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val categoryFocus = remember { FocusRequester() }
+    val finishEditing = {
+        if (!categoryFocus.requestFocus()) focus.clearFocus()
+        keyboard?.hide()
+        Unit
+    }
     SynchronizeTagManagerPager(pager, state.filterMode, onEvent)
     Column(Modifier.fillMaxSize().widthIn(max = BadgerSize.contentMaxWidth)
         .padding(top = BadgerSpacing.scrollContentTopGap + BadgerSpacing.settingsContentTopOffset)) {
-        TagManagerSearch(state.query) { onEvent(TagManagerEvent.ChangeQuery(it)) }
+        TagManagerSearch(state.query, { onEvent(TagManagerEvent.ChangeQuery(it)) }, searchSuggestions, finishEditing)
         TabRowWithContour(tabs = TagFilterMode.entries.map { it.label },
             selectedTabIndex = pager.currentPage,
-            onTabSelected = { onEvent(TagManagerEvent.ChangeFilter(TagFilterMode.entries[it])) },
-            modifier = Modifier.padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.sm))
+            onTabSelected = {
+                finishEditing()
+                onEvent(TagManagerEvent.ChangeFilter(TagFilterMode.entries[it]))
+            },
+            modifier = Modifier.focusRequester(categoryFocus).padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.sm))
         HorizontalPager(state = pager, modifier = Modifier.weight(1f)
             .semantics { contentDescription = "标签分类" },
             userScrollEnabled = !state.isWorking && !state.multiSelect,
@@ -206,29 +224,32 @@ private fun TagManagerFilterPage(
     }
 }
 
+// 保留至少半屏给筛选、标签列表和键盘导航。
+private const val INLINE_HISTORY_HEIGHT_FRACTION = 0.5f
+
 @Composable
-private fun TagManagerSearch(query: String, onQueryChange: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    SearchBar(modifier = Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg),
-        onExpandedChange = {}, inputField = {
-            InputField(query = query, onQueryChange = onQueryChange, label = "搜索标签",
-                expanded = expanded, onExpandedChange = { expanded = it },
-                modifier = Modifier.semantics { contentDescription = "搜索标签" },
-                onSearch = { keyboard?.hide(); focus.clearFocus() },
-                leadingIcon = {
-                    Icon(Icons.Default.Search, null, modifier = Modifier.padding(
-                        start = SearchBarDefaults.LeadingIconStartPadding,
-                        end = SearchBarDefaults.LeadingIconEndPadding))
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) IconButton(onClick = { onQueryChange("") },
-                        minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
-                        Icon(Icons.Default.Close, "清除搜索")
-                    }
-                })
-        }) {}
+private fun TagManagerSearch(
+    query: String, onQueryChange: (String) -> Unit,
+    suggestions: SearchSuggestionViewModel, finishEditing: () -> Unit,
+) {
+    val history by suggestions.history(SearchHistoryScope.TAG).collectAsStateWithLifecycle()
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg)) {
+        val historyMaxHeight = maxHeight * INLINE_HISTORY_HEIGHT_FRACTION
+        BadgerSearchField(
+            query, onQueryChange,
+            onSearch = {
+                suggestions.recordQuery(SearchHistoryScope.TAG, query)
+                finishEditing()
+            },
+            label = "搜索标签",
+            suggestions = if (history.isEmpty()) null else ({
+                Column(Modifier.heightIn(max = historyMaxHeight).verticalScroll(rememberScrollState())) {
+                    SearchHistorySection(history, onQueryChange, suggestions::deleteHistory,
+                        { suggestions.clearHistory(SearchHistoryScope.TAG) })
+                }
+            }),
+        )
+    }
 }
 
 @Composable

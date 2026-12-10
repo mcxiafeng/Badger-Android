@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -25,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.DpSize
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
@@ -39,6 +43,8 @@ import top.yukonga.miuix.kmp.basic.SearchBarDefaults
 internal fun BadgerSearchField(
     query: String, onQueryChange: (String) -> Unit, onSearch: () -> Unit,
     label: String, focusOnEntry: Boolean = false, onFocusRequested: () -> Unit = {},
+    suggestions: (@Composable ColumnScope.() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
@@ -56,10 +62,13 @@ internal fun BadgerSearchField(
             Log.d("BadgerSearchFieldTester", "Requested search field focus")
         }
     }
-    // The route owns the results and Back. Only the input field needs to expand for focus.
+    // 全屏页自己布局结果并处理返回；只有就地建议需要展开 SearchBar 的内容槽。
+    val focusManager = LocalFocusManager.current
     SearchBar(
-        modifier = Modifier.fillMaxWidth().padding(vertical = BadgerSpacing.sm),
-        onExpandedChange = {},
+        modifier = modifier.fillMaxWidth().padding(vertical = BadgerSpacing.sm),
+        insideMargin = DpSize.Zero, // 横向边距由页面或弹窗统一提供。
+        expanded = suggestions != null && focused && query.isBlank(),
+        onExpandedChange = { if (!it) focusManager.clearFocus() },
         inputField = {
             val legacyCollapsed = !expanded && Build.VERSION.SDK_INT <= Build.VERSION_CODES.O_MR1
             Box {
@@ -94,5 +103,6 @@ internal fun BadgerSearchField(
                 ) { Icon(Icons.Default.Close, "清除搜索") }
             }
         },
-    ) {}
+        content = { suggestions?.invoke(this) },
+    )
 }

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.FieldMergeEntry
 import top.mcxiafeng.badger.data.MergeChoice
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -232,11 +233,11 @@ private fun ConflictFieldRow(
             ActionChip("用新的", entry.selectedValue == MergeChoice.REPLACE, { onChoiceChange(MergeChoice.REPLACE) }, Modifier.weight(1f))
         }
         if (entry.selectedValue != MergeChoice.APPEND) {
-            Text(
+            BadgerTextAction(
                 text = "都保留",
+                onClick = { onChoiceChange(MergeChoice.APPEND) },
+                modifier = Modifier.padding(top = 2.dp),
                 style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.clickable { onChoiceChange(MergeChoice.APPEND) }.padding(top = 2.dp)
             )
         }
         // 追加时预览新值

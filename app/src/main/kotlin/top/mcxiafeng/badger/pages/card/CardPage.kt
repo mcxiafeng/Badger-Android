@@ -18,7 +18,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -79,6 +78,7 @@ import top.mcxiafeng.badger.utils.Methods
 import top.mcxiafeng.badger.pages.card.CardViewModel
 import top.mcxiafeng.badger.pages.card.CardUiState
 import top.mcxiafeng.badger.ui.components.BadgerFloatingActionButton
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.yukonga.miuix.kmp.basic.FloatingToolbar
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
@@ -128,33 +128,20 @@ fun CardRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     CardScreen(
         uiState = uiState,
-        repository = viewModel.getCollectionRepository(),
-        contactRepository = viewModel.getContactRepository(),
-        fieldRepository = viewModel.getFieldRepository(),
-        tagRepository = viewModel.getTagRepository(),
+        viewModel = viewModel,
         onBack = onBack,
         onNavigateToCollectionDetail = onNavigateToCollectionDetail,
-        onCreateCollection = viewModel::createCollection,
-        onUpdateCollection = viewModel::updateCollection,
-        onDeleteCollection = viewModel::deleteCollection
     )
 }
 
 @Composable
 fun CardScreen(
     uiState: CardUiState,
-    repository: CollectionRepository,
-    contactRepository: ContactRepository,
-    fieldRepository: FieldRepository,
-    tagRepository: TagRepository,
+    viewModel: CardViewModel,
     onBack: () -> Unit,
     onNavigateToCollectionDetail: (Long) -> Unit = {},
-    onCreateCollection: (String, String?, String?, Long?) -> Unit = { _, _, _, _ -> },
-    onUpdateCollection: suspend (top.mcxiafeng.badger.data.CardCollection) -> Unit = {},
-    onDeleteCollection: (CollectionWithCount) -> Unit = {}
 ) {
     val context = LocalContext.current
-    // repository passed from Route
     val successState = (uiState as? CardUiState.Success)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -193,7 +180,7 @@ fun CardScreen(
             scope.launch {
                 try {
                     val ids = actualExportIds
-                    val json = exportToJson(contactRepository, fieldRepository, repository, tagRepository, ids)
+                    val json = viewModel.exportCollectionToJson(ids)
                     context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
                     withContext(Dispatchers.Main) {
                         Log.d(TAG, "exportToFile: success, ids=${ids.size}")
@@ -213,7 +200,7 @@ fun CardScreen(
             scope.launch {
                 try {
                     val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: throw IllegalArgumentException("无法读取文件")
-                    val conflicts = analyzeImportConflicts(contactRepository, fieldRepository, repository, json)
+                    val conflicts = viewModel.analyzeImportConflicts(json)
                     withContext(Dispatchers.Main) {
                         importConflicts = conflicts
                         importCollectionActions = emptyMap()
@@ -410,7 +397,7 @@ fun CardScreen(
                                     selectedCollectionIds = emptySet()
                                     scope.launch {
                                         try {
-                                            val json = exportToJson(contactRepository, fieldRepository, repository, tagRepository, ids)
+                                            val json = viewModel.exportCollectionToJson(ids)
                                             val fileName = "badger_share_${System.currentTimeMillis()}.json"
                                             val sharedDir = File(context.cacheDir, "shared").apply { mkdirs() }
                                             val tempFile = File(sharedDir, fileName).also { it.writeText(json) }
@@ -477,7 +464,11 @@ fun CardScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("还没有名片夹，", style = MiuixTheme.textStyles.body1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                            Text("点击添加", Modifier.clickable { showCreateDialog = true }, style = MiuixTheme.textStyles.body1.copy(fontWeight = MiuixTheme.textStyles.subtitle.fontWeight, color = MiuixTheme.colorScheme.primary))
+                            BadgerTextAction(
+                                text = "点击添加",
+                                onClick = { showCreateDialog = true },
+                                style = MiuixTheme.textStyles.body1.copy(fontWeight = MiuixTheme.textStyles.subtitle.fontWeight),
+                            )
                         }
                     }
                 }
@@ -590,7 +581,7 @@ fun CardScreen(
                         selectedItems.forEach { item ->
                             top.mcxiafeng.badger.utils.Methods.deleteFileIfExists(item.collection.backgroundImagePath)
                             Log.d(TAG, "deleteCollection: id=${item.collection.id}, bgPath=${item.collection.backgroundImagePath} cleaned")
-                            scope.launch(Dispatchers.IO) { onDeleteCollection(item) }
+                            scope.launch(Dispatchers.IO) { viewModel.deleteCollection(item) }
                         }
                         showCollectionDeleteDialog = false
                         isInSelectionMode = false
@@ -617,7 +608,7 @@ fun CardScreen(
                 },
                 onConfirm = { updatedCollection ->
                     scope.launch {
-                        onUpdateCollection(updatedCollection)
+                        viewModel.updateCollection(updatedCollection)
                         snackbarHostState.showSnackbar("名片夹已更新", duration = SnackbarDuration.Custom(2000))
                     }
                     showEditCollectionDialog = false
@@ -634,7 +625,7 @@ fun CardScreen(
             onDismiss = { showCreateDialog = false },
             onConfirm = { name, desc, bgPath, dominantColor ->
                 showCreateDialog = false
-                onCreateCollection(name, desc, bgPath, dominantColor)
+                viewModel.createCollection(name, desc, bgPath, dominantColor)
                 scope.launch {
                     snackbarHostState.showSnackbar("名片夹已创建", duration = SnackbarDuration.Custom(2000))
                 }
@@ -720,11 +711,7 @@ fun CardScreen(
     if (showContactConflictDialog && importConflicts != null) {
         ImportConflictDialog(
             conflicts = importConflicts!!,
-            contactRepository = contactRepository,
-            fieldRepository = fieldRepository,
-            collectionRepository = repository,
-            tagRepository = tagRepository,
-            scope = scope,
+            viewModel = viewModel,
             mergeChecked = mergeChecked,
             newStyleChecked = newStyleChecked,
             forceImportChecked = forceImportChecked,

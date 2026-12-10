@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import android.widget.Toast
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -149,7 +150,7 @@ internal fun ContactDetailEditPlatformDialog(
 @Composable
 internal fun ContactDetailCollectionPickerDialog(
     show: Boolean,
-    collectionRepository: top.mcxiafeng.badger.data.repository.CollectionRepository,
+    viewModel: ContactDetailViewModel,
     contactId: Long,
     currentCollectionIds: Set<Long>,
     onDismiss: () -> Unit,
@@ -157,7 +158,7 @@ internal fun ContactDetailCollectionPickerDialog(
 ) {
     if (!show) return
     CollectionPickerDialog(
-        collectionRepository = collectionRepository,
+        viewModel = viewModel,
         contactId = contactId,
         currentCollectionIds = currentCollectionIds,
         onDismiss = onDismiss,
@@ -169,14 +170,14 @@ internal fun ContactDetailCollectionPickerDialog(
 @Composable
 internal fun ShowContactDetailPicker(
     show: Boolean,
-    repository: top.mcxiafeng.badger.data.repository.ContactRepository,
     excludeContactId: Long,
     onDismiss: () -> Unit,
     onContactSelected: (Contact) -> Unit,
 ) {
+    val viewModel: ContactPickerViewModel = hiltViewModel()
     if (!show) return
     ContactDetailPickerDialog(
-        repository = repository,
+        viewModel = viewModel,
         excludeContactId = excludeContactId,
         onDismiss = onDismiss,
         onContactSelected = onContactSelected
@@ -190,7 +191,6 @@ internal fun ContactDetailAttachFieldDialogWrapper(
     sourceContact: Contact?,
     sourceFields: List<ContactFieldDisplay>?,
     existingContact: Contact?,
-    repository: top.mcxiafeng.badger.data.repository.ContactRepository,
     onDismiss: () -> Unit,
     onConfirm: (selectedFieldKeys: List<String>, selectedCustomFieldIds: List<Long>) -> Unit,
 ) {
@@ -199,7 +199,6 @@ internal fun ContactDetailAttachFieldDialogWrapper(
         sourceContact = sourceContact,
         sourceFields = sourceFields,
         existingContact = existingContact,
-        repository = repository,
         onDismiss = onDismiss,
         onConfirm = onConfirm
     )
@@ -285,7 +284,7 @@ internal fun ContactDetailPageDialogs(
     // 添加到名片夹弹窗
     ContactDetailCollectionPickerDialog(
         show = showCollectionPicker,
-        collectionRepository = viewModel.collectionRepository,
+        viewModel = viewModel,
         contactId = contactId,
         currentCollectionIds = contactCollectionIds,
         onDismiss = onDismissCollectionPicker,
@@ -295,7 +294,6 @@ internal fun ContactDetailPageDialogs(
     // 附加到已有联系人：联系人选择器
     ShowContactDetailPicker(
         show = showContactPicker,
-        repository = viewModel.repository,
         excludeContactId = contactId,
         onDismiss = onDismissContactPicker,
         onContactSelected = onContactSelected,
@@ -307,7 +305,6 @@ internal fun ContactDetailPageDialogs(
         sourceContact = contactWithFields?.contact,
         sourceFields = contactWithFields?.fieldValues,
         existingContact = selectedExistingContact,
-        repository = viewModel.repository,
         onDismiss = onDismissAttachField,
         onConfirm = onConfirmAttachField,
     )

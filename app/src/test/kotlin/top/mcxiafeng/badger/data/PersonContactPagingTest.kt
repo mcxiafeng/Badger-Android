@@ -72,6 +72,8 @@ class PersonContactPagingTest {
         assertThat(page.data.filter { it.groupId == tag2 }.map { it.contact.id }).containsExactly(first, second)
         assertThat(page.data.map { it.key }.distinct()).hasSize(4)
         assertThat(db.contactDao().getPersonContactIds(PersonContactQueries.ids("秋"))).containsExactly(text, first, second)
+        val suggestions = db.contactDao().getSuggestedContacts(PersonContactQueries.suggestions("秋", 5))
+        assertThat(suggestions.map { it.id }).containsExactlyElementsIn(page.data.map { it.contact.id }.distinct()).inOrder()
         val sections = db.contactDao().observePersonSections(PersonContactQueries.sections("秋")).first()
         assertThat(sections.sumOf { it.count }).isEqualTo(4)
     }

@@ -49,6 +49,7 @@ import top.mcxiafeng.badger.data.repository.GaodeDistrict
 import top.mcxiafeng.badger.data.repository.GaodeException
 import top.mcxiafeng.badger.data.repository.GaodeQueryResult
 import top.mcxiafeng.badger.data.repository.GaodeRegionRepository
+import top.mcxiafeng.badger.data.repository.SearchSuggestionRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.repository.UserProfileTicker
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -68,12 +69,15 @@ class ContactDetailInteractionTest {
             override fun <T : ViewModel> create(modelClass: Class<T>): T = checkNotNull(modelClass.cast(
                 when (modelClass) {
                     RegionPickerViewModel::class.java -> RegionPickerViewModel(mockk(relaxed = true), mockk())
+                    // 附加到已有联系人选择器：ShowContactDetailPicker 内部经 ViewModelStore 取实例
+                    ContactPickerViewModel::class.java -> ContactPickerViewModel(mockk(relaxed = true))
                     else -> error("Unexpected picker: $modelClass")
                 },
             ))
         }
         val pickers = ViewModelProvider(pickerOwner, pickerFactory)
         pickers[RegionPickerViewModel::class.java]
+        pickers[ContactPickerViewModel::class.java]
         val repository = mockk<ContactRepository>(relaxed = true)
         val collections = mockk<CollectionRepository>(relaxed = true)
         val tags = mockk<TagRepository>(relaxed = true)
@@ -87,7 +91,7 @@ class ContactDetailInteractionTest {
         every { collections.getContactCollectionIds(CONTACT_ID) } returns flowOf(emptyList())
         every { tags.observeTagsByContact(CONTACT_ID) } returns flowOf(emptyList())
         viewModel = ContactDetailViewModel(repository, collections, mockk(relaxed = true), tags,
-            mockk(relaxed = true), UserProfileTicker())
+            mockk(relaxed = true), UserProfileTicker(), mockk<SearchSuggestionRepository>(relaxed = true))
     }
 
     @Test

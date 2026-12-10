@@ -1,7 +1,6 @@
 package top.mcxiafeng.badger.pages.person
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -34,7 +35,10 @@ import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.PersonContactSection
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.UserProfile
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.ContactAvatar
+import top.mcxiafeng.badger.ui.components.ContactSuggestionRow
+import top.mcxiafeng.badger.ui.components.SuggestionSectionHeader
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
@@ -49,7 +53,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val MAX_TAG_DOTS = 3
 private val TAG_DOT_SIZE = 8.dp
-
 @Composable
 internal fun MyProfileHeader(profile: UserProfile?, onClick: () -> Unit) {
     BasicComponent(title = "我的名片", summary = profile?.name?.let { "查看和编辑 $it 的信息" } ?: "查看和编辑个人信息",
@@ -150,7 +153,7 @@ internal fun PersonLetterHeader(letter: String) {
 @Composable
 internal fun PersonLoadStatus(onRetry: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(BadgerSpacing.xl), contentAlignment = Alignment.Center) {
-        Text("加载失败，点击重试", Modifier.clickable { onRetry() }, color = MiuixTheme.colorScheme.primary)
+        BadgerTextAction("加载失败，点击重试", onClick = onRetry, style = MiuixTheme.textStyles.main)
     }
 }
 
@@ -161,7 +164,7 @@ internal fun PersonEmptyState(onAddContact: (() -> Unit)?) {
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         if (onAddContact != null) {
             Spacer(Modifier.height(BadgerSpacing.sm))
-            Text("添加联系人", Modifier.clickable { onAddContact() }.padding(BadgerSpacing.sm), color = MiuixTheme.colorScheme.primary)
+            BadgerTextAction("添加联系人", onClick = onAddContact, style = MiuixTheme.textStyles.main)
         }
     }
 }
@@ -169,3 +172,14 @@ internal fun PersonEmptyState(onAddContact: (() -> Unit)?) {
 /** Nonzero placeholder height prevents the lazy layout from composing every unloaded position. */
 @Composable
 internal fun PersonPlaceholder() { Spacer(Modifier.fillMaxWidth().height(BadgerSize.minimumTouchTarget + BadgerSpacing.xl)) }
+
+internal fun LazyListScope.contactSuggestionSection(
+    sectionKey: String, title: String, contacts: List<Contact>, onContactClick: (Long) -> Unit,
+    highlightQuery: String = "",
+) {
+    if (contacts.isEmpty()) return
+    item(key = "${sectionKey}_header", contentType = "suggestion_header") { SuggestionSectionHeader(title) }
+    items(contacts, key = { "${sectionKey}_${it.id}" }, contentType = { "contact" }) { contact ->
+        ContactSuggestionRow(contact, highlightQuery, onContactClick)
+    }
+}

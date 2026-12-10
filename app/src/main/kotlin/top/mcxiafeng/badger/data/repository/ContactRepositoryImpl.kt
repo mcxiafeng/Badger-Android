@@ -70,7 +70,7 @@ class ContactRepositoryImpl @Inject constructor(
 
     override fun searchContactsPagingSource(query: String): Flow<PagingData<Contact>> {
         val ftsQuery = escapeFtsQuery(query)
-        Log.d("Tester", "searchContactsPagingSource: raw='$query', fts='$ftsQuery'")
+        Log.d("Tester", "searchContactsPagingSource: length=${query.length}, indexed=${ftsQuery.isNotEmpty()}")
         return Pager(
             config = PagingConfig(pageSize = 30, enablePlaceholders = false)
         ) {
@@ -233,7 +233,7 @@ class ContactRepositoryImpl @Inject constructor(
             contactDao.getAllContacts()
         } else {
             val ftsQuery = escapeFtsQuery(query)
-            Log.d("Tester", "searchContacts: raw='$query', fts='$ftsQuery'")
+            Log.d("Tester", "searchContacts: length=${query.length}, indexed=${ftsQuery.isNotEmpty()}")
             if (ftsQuery.isNotEmpty()) {
                 contactFtsDao.searchContactsCombined(ftsQuery, query)
             } else {
@@ -479,14 +479,6 @@ class ContactRepositoryImpl @Inject constructor(
         return if (union > 0) intersection / union else 0f
     }
 
-    /** 转义 FTS4 查询，使用前缀匹配支持中文部分搜索 */
-    private fun escapeFtsQuery(query: String): String {
-        val sanitized = query.replace(Regex("[\"^~]"), "").trim()
-        if (sanitized.isBlank()) return ""
-        Log.d("Tester", "escapeFtsQuery: raw='$query', sanitized='$sanitized'")
-        return "$sanitized*"
-    }
-
     // ========== QAuxv 导入 ==========
 
     companion object {
@@ -727,4 +719,11 @@ class ContactRepositoryImpl @Inject constructor(
             avatarUrl = qqAvatarUrl(entry.uin),
         )
     }
+}
+
+/** 转义旧版选择器的 FTS4 前缀查询。 */
+private fun escapeFtsQuery(query: String): String {
+    val sanitized = query.replace(Regex("[\"^~]"), "").trim()
+    if (sanitized.isBlank()) return ""
+    return "$sanitized*"
 }

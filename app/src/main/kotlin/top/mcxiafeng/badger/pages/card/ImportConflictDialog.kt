@@ -27,17 +27,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.data.ContactConflictAction
-import top.mcxiafeng.badger.data.repository.CollectionRepository
-import top.mcxiafeng.badger.data.repository.ContactRepository
-import top.mcxiafeng.badger.data.repository.FieldRepository
-import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.ImportConflict
-import top.mcxiafeng.badger.data.executeImport
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -52,8 +43,7 @@ private const val TAG = "ImportConflictDialog"
  * 导入联系人冲突对话框（共享组件）
  *
  * @param conflicts 导入冲突列表
- * @param repository 联系人仓库
- * @param scope 协程作用域
+ * @param viewModel 名片夹 ViewModel，导入执行经其完成（UI 不直访仓库）
  * @param mergeChecked 合并选中状态
  * @param newStyleChecked "新建导入标签"选中状态：勾选后为该联系人额外建一个 `导入样式 N` Tag
  * @param forceImportChecked 强制导入选中状态
@@ -66,11 +56,7 @@ private const val TAG = "ImportConflictDialog"
 @Composable
 fun ImportConflictDialog(
     conflicts: List<ImportConflict>,
-    contactRepository: ContactRepository,
-    fieldRepository: FieldRepository,
-    collectionRepository: CollectionRepository,
-    tagRepository: TagRepository,
-    scope: CoroutineScope,
+    viewModel: CardViewModel,
     mergeChecked: SnapshotStateMap<String, Boolean>,
     newStyleChecked: SnapshotStateMap<String, Boolean>,
     forceImportChecked: SnapshotStateMap<String, Boolean>,
@@ -238,25 +224,20 @@ fun ImportConflictDialog(
                                 }
                             }
                         }
-                        scope.launch {
-                            try {
-                                val result = executeImport(contactRepository, fieldRepository, collectionRepository, tagRepository, conflicts, collectionActions, contactActions, renamedCollectionNames, contactAddStyleMap)
-                                withContext(Dispatchers.Main) {
-                                    Log.d(TAG, "importContacts: executed, collections=${result.importedCollections}, new=${result.importedContacts}, merged=${result.mergedContacts}")
-                                    val msg = if (result.importedCollections > 0) {
-                                        "导入完成：${result.importedCollections}个名片夹，${result.importedContacts}个新联系人，${result.mergedContacts}位已合并"
-                                    } else {
-                                        "导入完成：${result.importedContacts}位新联系人，${result.mergedContacts}位已合并"
-                                    }
-                                    onSuccess(msg)
-                                }
-                            } catch (e: Exception) {
-                                Log.e(TAG, "importContacts: execute failed", e)
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(context, "导入失败: ${e.message}", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
+                        viewModel.executeImport(
+                            conflicts = conflicts,
+                            collectionActions = collectionActions,
+                            contactActions = contactActions,
+                            renamedCollectionNames = renamedCollectionNames,
+                            contactAddStyleMap = contactAddStyleMap,
+                            onSuccess = { msg ->
+                                Log.d(TAG, "importContacts: executed via ViewModel")
+                                onSuccess(msg)
+                            },
+                            onError = { message ->
+                                Toast.makeText(context, "导入失败: $message", Toast.LENGTH_SHORT).show()
+                            },
+                        )
                         onDismiss()
                     }, modifier = Modifier.weight(1f))
                 }

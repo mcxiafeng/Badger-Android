@@ -47,6 +47,12 @@ class AccountMigrationTest {
         assertThat(db.userProfileDao().getProfileOnce()?.cardImagePath).isEqualTo("legacy-card.webp")
         val sql = db.openHelper.writableDatabase
         assertThat(sql.version).isEqualTo(CURRENT_VERSION)
+        for (table in listOf("search_history", "contact_views")) {
+            sql.query("SELECT COUNT(*) FROM `$table`").use { rows ->
+                assertThat(rows.moveToFirst()).isTrue()
+                assertThat(rows.getInt(0)).isEqualTo(0)
+            }
+        }
         listOf("custom_fields", "contact_field_values", "card_collections", "scan_results", "contact_platforms", "tags", "contact_tag")
             .forEach { table ->
                 sql.query("SELECT COUNT(*) FROM `$table`").use { cursor ->
@@ -131,7 +137,7 @@ class AccountMigrationTest {
     companion object {
         private const val CONTACT_ID = 42L
         private const val PREVIOUS_VERSION = 5
-        private const val CURRENT_VERSION = 7
+        private const val CURRENT_VERSION = 8
         private const val UNSUPPORTED_VERSION = 99
     }
 }

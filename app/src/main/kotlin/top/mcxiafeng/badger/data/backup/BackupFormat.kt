@@ -8,7 +8,7 @@ import com.google.gson.annotations.SerializedName
 /**
  * 本机全量备份格式（`.badgerbackup`，ZIP 容器）。
  *
- * 备份范围 = 当前账号的 Room 数据库（12 张业务表 + 同步账本 + 待办排序 + 自增序列）
+ * 备份范围 = 当前账号的 Room 数据库（14 张业务表 + 同步账本 + 待办排序 + 自增序列）
  * + 账号文件树（头像、名片背景、资产引用）+ 账号明文业务偏好。
  * 不迁移：Tink 加密偏好（密钥不可跨包迁移）、设备级偏好（外观等）。
  * FTS 表由 Room 触发器在写入时自动维护，不随备份走。
@@ -47,14 +47,14 @@ internal val TABLE_INSERT_ORDER = listOf(
     "contact_fields", "custom_fields", "contacts", "card_collections", "tags",
     "user_profile", "todo_types", "todo_sort",
     "contact_field_values", "contact_platforms", "contact_tag", "scan_results",
-    "todos", "sync_state",
+    "todos", "contact_views", "search_history", "sync_state",
 )
 internal val TABLE_DELETE_ORDER = TABLE_INSERT_ORDER.asReversed()
 
-/** schema 7 共 8 张 AUTOINCREMENT 表；恢复后需核对 sqlite_sequence，防止已删高 id 被复用。 */
+/** schema 8 共 9 张 AUTOINCREMENT 表；恢复后需核对 sqlite_sequence，防止已删高 id 被复用。 */
 internal val AUTOINCREMENT_TABLES = setOf(
     "contacts", "contact_fields", "custom_fields", "contact_field_values",
-    "card_collections", "scan_results", "contact_platforms", "tags",
+    "card_collections", "scan_results", "contact_platforms", "tags", "search_history",
 )
 
 /** 表 → 存本地绝对路径的列；恢复时按账号目录前缀重写。 */
@@ -70,10 +70,11 @@ internal val EXPORTED_PREFS = listOf("ai_ocr_config", "short_link_settings", "so
 /** 加密偏好（API 密钥）：仅在用户勾选「API 密钥」时解密导出、随备份明文保存。 */
 internal val CREDENTIAL_PREFS = listOf("ai_ocr_credentials", "short_link_credentials")
 
-/** 联系人与名片数据组：含头像/背景等账号文件树的引用。 */
+/** 联系人与名片数据组：含头像/背景等账号文件树的引用。搜索建议数据（最近查看/搜索历史）随本组走。 */
 internal val CONTACT_DATA_TABLES = setOf(
     "contacts", "contact_fields", "custom_fields", "contact_field_values",
     "contact_platforms", "card_collections", "scan_results", "user_profile", "tags", "contact_tag",
+    "contact_views", "search_history",
 )
 
 /** 待办组。 */

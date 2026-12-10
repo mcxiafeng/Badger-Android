@@ -268,6 +268,31 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
     }
 }
 
+/**
+ * v7→v8: 搜索建议系统新增 search_history（搜索历史）与 contact_views（最近查看）。
+ * 纯新增表，不触碰既有表结构；历史数据零迁移。
+ */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS search_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                scope TEXT NOT NULL,
+                keyword TEXT NOT NULL,
+                updateTime INTEGER NOT NULL
+            )
+        """)
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_search_history_scope_keyword ON search_history(scope, keyword)")
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS contact_views (
+                contactId INTEGER PRIMARY KEY NOT NULL,
+                lastViewedAt INTEGER NOT NULL
+            )
+        """)
+        Log.d("AccountDatabaseProviderTester", "MIGRATION_7_8: created search_history/contact_views; existing data untouched")
+    }
+}
+
 @Database(
     entities = [
         Contact::class,
@@ -286,8 +311,10 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
         TodoEntity::class,
         TodoTypeEntity::class,
         TodoSortEntity::class,
+        SearchHistory::class,
+        ContactView::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -306,4 +333,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun tagFtsDao(): TagFtsDao
     abstract fun syncStateDao(): SyncStateDao
     abstract fun todoDao(): TodoDao
+    abstract fun searchHistoryDao(): SearchHistoryDao
+    abstract fun contactViewDao(): ContactViewDao
 }

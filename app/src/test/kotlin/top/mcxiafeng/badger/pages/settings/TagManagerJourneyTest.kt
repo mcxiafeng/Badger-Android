@@ -43,7 +43,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import top.mcxiafeng.badger.data.Tag
+import top.mcxiafeng.badger.data.repository.SearchSuggestionRepositoryImpl
 import top.mcxiafeng.badger.data.repository.TagRepositoryImpl
+import top.mcxiafeng.badger.pages.search.SearchSuggestionViewModel
 import top.mcxiafeng.badger.testutil.InMemoryDatabaseRule
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -53,6 +55,7 @@ class TagManagerJourneyTest {
     @get:Rule(order = 0) val database = InMemoryDatabaseRule(RuntimeEnvironment.getApplication())
     @get:Rule(order = 1) val compose = createComposeRule()
     private lateinit var viewModel: TagManagerSettingsViewModel
+    private lateinit var suggestions: SearchSuggestionViewModel
     private var exited = false
     private var backDispatcher: OnBackPressedDispatcher? = null
 
@@ -61,6 +64,8 @@ class TagManagerJourneyTest {
         val db = database.db
         runBlocking { db.tagDao().insertTag(Tag(id = 1L, name = "已有标签", source = "ai")) }
         compose.runOnIdle {
+            suggestions = SearchSuggestionViewModel(SearchSuggestionRepositoryImpl(
+                db.searchHistoryDao(), db.contactViewDao(), db.contactDao()))
             viewModel = TagManagerSettingsViewModel(TagRepositoryImpl(
                 db.tagDao(), db.contactTagDao(), db.tagFtsDao(), db.contactDao(), db))
         }
@@ -68,7 +73,7 @@ class TagManagerJourneyTest {
 
     @After
     fun cleanup() {
-        compose.runOnIdle { viewModel.viewModelScope.cancel() }
+        compose.runOnIdle { viewModel.viewModelScope.cancel(); suggestions.viewModelScope.cancel() }
     }
 
     @Test
@@ -268,7 +273,7 @@ class TagManagerJourneyTest {
         val content: @Composable () -> Unit = {
             MiuixTheme {
                 backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-                TagManagerSettingsPage(onBack = { exited = true }, viewModel = viewModel)
+                TagManagerSettingsPage(onBack = { exited = true }, viewModel = viewModel, searchSuggestions = suggestions)
             }
         }
         if (restoration == null) compose.setContent(content) else restoration.setContent(content)

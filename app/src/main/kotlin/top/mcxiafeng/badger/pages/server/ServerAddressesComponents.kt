@@ -3,6 +3,7 @@ package top.mcxiafeng.badger.pages.server
 import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -80,7 +81,7 @@ internal fun AddressListSection(
                 style = MiuixTheme.textStyles.body1,
             )
             Spacer(modifier = Modifier.height(BadgerSpacing.sm))
-            Text("点击添加", Modifier.clickable { onAdd() }, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.primary)
+            BadgerTextAction("点击添加", onAdd, style = MiuixTheme.textStyles.body2)
         }
         return
     }

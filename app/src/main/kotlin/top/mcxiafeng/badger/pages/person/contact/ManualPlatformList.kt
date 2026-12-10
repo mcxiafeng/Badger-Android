@@ -54,7 +54,9 @@ internal fun ManualPlatformList(
 ) {
     val focus = LocalFocusManager.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
-        BadgerSearchField(state.query, onQueryChange, onSearch = { focus.clearFocus() }, label = "搜索平台或首字母")
+        // 横向 16dp：与全应用搜索框统一边距（与下方自定义平台卡片对齐）
+        BadgerSearchField(state.query, onQueryChange, onSearch = { focus.clearFocus() },
+            label = "搜索平台或首字母", modifier = Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg))
         Card(Modifier.padding(horizontal = BadgerSpacing.lg)) {
             ArrowPreference(title = "自定义平台", onClick = { onSelect("") })
         }

@@ -59,7 +59,10 @@ import top.mcxiafeng.badger.pages.person.contact.ContactAvatarPage
 import top.mcxiafeng.badger.pages.person.contact.ContactDetailPage
 import top.mcxiafeng.badger.pages.person.contact.AddPlatformPage
 import top.mcxiafeng.badger.pages.person.contact.CreateContactPage
-import top.mcxiafeng.badger.pages.person.ContactSearchRoute
+import top.mcxiafeng.badger.pages.person.PersonSearchOverlay
+import top.mcxiafeng.badger.pages.todo.TodoSearchPage
+import top.mcxiafeng.badger.ui.navigation.SearchNavDisplay
+import top.mcxiafeng.badger.ui.navigation.openTabSearch
 import top.mcxiafeng.badger.pages.person.PersonRoute
 import top.mcxiafeng.badger.pages.person.QAuxvImportPage
 import top.mcxiafeng.badger.pages.update.AppUpdateHost
@@ -224,7 +227,7 @@ private fun AppRoutes(
     // - transition 用 KeepCoveredTransition（MiuixDefault 同视觉 + opaqueDepth=2）：
     //   默认 opaqueDepth=1 会在转场收尾把被覆盖层整个移出组合，返回时三 Tab 全量重建
     //   （头像重载 + 名片背景重解码 + reload），重组恰好落在返回转场中途导致掉帧卡屏
-    NavDisplay(
+    SearchNavDisplay(
         navController = navController,
         transition = KeepCoveredTransition,
         onBack = {
@@ -232,7 +235,7 @@ private fun AppRoutes(
             navController.pop()
         },
         modifier = Modifier.fillMaxSize(),
-    ) {
+    ) { searchTransition ->
         entry<Route.MainTabs> {
             if (!onboardingCompleted) {
                 SetupGuideRoute(
@@ -316,15 +319,13 @@ private fun AppRoutes(
             QAuxvImportPage(onBack = { navController.pop() })
         }
 
-        entry<Route.ContactSearch> {
-            ContactSearchRoute(
-                onBack = { if (navController.backStack.lastOrNull() == Route.ContactSearch) navController.pop() },
-                onContactClick = { contactId ->
-                    if (navController.backStack.lastOrNull() == Route.ContactSearch) {
-                        navController.pushUnique(Route.ContactDetail(contactId))
-                    }
-                },
-            )
+        entry<Route.ContactSearch>(transition = searchTransition) {
+            PersonSearchOverlay(onClose = { if (navController.backStack.lastOrNull() == Route.ContactSearch) navController.pop() },
+                onContactClick = { if (navController.backStack.lastOrNull() == Route.ContactSearch) navController.pushUnique(Route.ContactDetail(it)) })
+        }
+        entry<Route.TodoSearch>(transition = searchTransition) {
+            TodoSearchPage(onClose = { if (navController.backStack.lastOrNull() == Route.TodoSearch) navController.pop() },
+                onEdit = { if (navController.backStack.lastOrNull() == Route.TodoSearch) navController.pushUnique(Route.TodoEditor(it)) })
         }
 
         entry<Route.ContactDetail> { currentRoute ->
@@ -339,10 +340,10 @@ private fun AppRoutes(
                     navController.pushUnique(Route.ContactAvatar(contactId))
                 },
                 onRefreshData = {
-                    // 从名片夹编辑联系人后，保留「我的」作为返回目的地。
-                    val openedFromCollections = Route.Collections in navController.backStack
+                    // 从名片夹或待办搜索进入详情时，刷新数据但保留来源 Tab。
+                    val keepSourceTab = Route.Collections in navController.backStack || Route.TodoSearch in navController.backStack
                     scope.launch {
-                        if (!openedFromCollections) pagerState.animateScrollToPage(MainTab.CONTACTS.ordinal)
+                        if (!keepSourceTab) pagerState.animateScrollToPage(MainTab.CONTACTS.ordinal)
                         appViewModel.refreshUserProfile()
                     }
                 }
@@ -598,11 +599,7 @@ private fun MainContactsTab(navController: NavController, accountSync: AccountVi
             }
         },
         onContactClick = { navController.pushUnique(Route.ContactDetail(it)) },
-        onSearch = {
-            if (navController.backStack.lastOrNull() == Route.MainTabs) {
-                navController.pushUnique(Route.ContactSearch)
-            }
-        },
+        onSearch = { navController.openTabSearch(Route.ContactSearch) },
     )
 }
 
@@ -655,7 +652,9 @@ private fun MainTabContent(
         MainTab.TODOS -> TodoRoute(onEdit = {
             Log.d("AppTester", "打开待办编辑页；new=${it.isEmpty()}")
             navController.pushUnique(Route.TodoEditor(it))
-        }, onManageTypes = { navController.pushUnique(Route.TodoTypes) }, isActive = pagerState.currentPage == page,
+        }, onSearch = { navController.openTabSearch(Route.TodoSearch) },
+            onManageTypes = { navController.pushUnique(Route.TodoTypes) },
+            isActive = pagerState.currentPage == page && navController.backStack.lastOrNull() == Route.MainTabs,
             accountSync = accountSync)
         MainTab.MY_PAGE -> MyRoute(
             onSettings = { navController.pushUnique(Route.Settings) },
