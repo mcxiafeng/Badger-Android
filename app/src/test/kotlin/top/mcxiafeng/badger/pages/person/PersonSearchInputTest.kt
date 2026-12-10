@@ -96,6 +96,7 @@ import top.mcxiafeng.badger.data.SearchHistory
 import top.mcxiafeng.badger.data.SearchHistoryScope
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountScope
+import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.pages.search.SearchSuggestionViewModel
@@ -158,7 +159,7 @@ class PersonSearchInputTest {
         every { contacts.observePersonSections(any()) } answers {
             flowOf(if (CONTACT_NAME.startsWith(firstArg<String>())) listOf(PersonContactSection("", 0, "", 0, 1)) else emptyList())
         }
-        mountContacts { PersonViewModel(contacts, profile, tags) }
+        mountContacts { PersonViewModel(contacts, profile, tags, mockk<CollectionRepository>(relaxed = true)) }
     }
 
     @OptIn(DelicateCoilApi::class)
@@ -522,6 +523,11 @@ class PersonSearchInputTest {
         row.performClick().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
         assertSelectedCount(1)
         composeRule.onNodeWithContentDescription("删除").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("添加到…").performClick()
+        composeRule.onNodeWithText("名片夹").assertIsDisplayed()
+        composeRule.onNodeWithText("标签").performClick()
+        composeRule.onNodeWithText("打标签").assertIsDisplayed()
+        composeRule.onNodeWithText("取消").performClick()
         composeRule.onNodeWithContentDescription("取消").performClick()
         composeRule.onNodeWithContentDescription("搜索联系人").assertIsDisplayed()
         row.assert(!SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))

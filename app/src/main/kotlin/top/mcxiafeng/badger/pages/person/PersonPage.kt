@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -143,9 +144,9 @@ private fun PersonTopBar(
     if (selection.enabled) {
         // 多选模式栏：与 ContactSearchPage/CollectionDetailPage 同款——正常字号计数居中 + 关闭/全选
         SmallTopAppBar(
-            title = "已选择 ${selection.ids.size} 项",
+            title = if (selection.applying) "正在添加…" else "已选择 ${selection.ids.size} 项",
             navigationIcon = {
-                IconButton(onClick = viewModel::exitSelection,
+                IconButton(onClick = viewModel::exitSelection, enabled = !selection.applying,
                     minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
                     Icon(Icons.Default.Close, "取消")
                 }
@@ -197,7 +198,9 @@ internal fun PersonMoreMenu(
 
 @Composable
 internal fun PersonSelectAllButton(viewModel: PersonViewModel, selection: PersonSelectionState) {
-    IconButton(onClick = { if (!selection.selectingAll && !selection.deleting) viewModel.toggleSelectAll() },
+    IconButton(onClick = {
+        if (!selection.selectingAll && !selection.deleting && !selection.applying) viewModel.toggleSelectAll()
+    },
         minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
         Icon(Icons.Default.CheckCircle,
             if (selection.selectingAll) "正在全选" else if (selection.allSelected) "取消全选" else "全选",
@@ -220,24 +223,59 @@ private fun PersonScanButton(visible: Boolean, onScan: () -> Unit) {
 @Composable
 internal fun PersonSelectionActionBar(viewModel: PersonViewModel, selection: PersonSelectionState) {
     var showDelete by remember { mutableStateOf(false) }
+    var showCollectionPicker by remember { mutableStateOf(false) }
+    var showTagPicker by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { Log.d("PersonPageTester", "Selection action bar docked; selected=${selection.ids.size}") }
     // 多选模式底部功能栏：非悬浮、全宽贴底（替代原悬浮 FloatingToolbar），
     // 背景画在导航栏 inset 避让之外，手势条下方保持同色延伸。
+    val actionsEnabled = selection.ids.isNotEmpty() && !selection.selectingAll &&
+        !selection.deleting && !selection.applying
     Column(Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surfaceContainer)) {
         HorizontalDivider()
         Box(Modifier.fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
             .padding(vertical = BadgerSpacing.xs), contentAlignment = Alignment.Center) {
-            ToolbarAction(Icons.Default.Delete, "删除", tint = MiuixTheme.colorScheme.error,
-                enabled = selection.ids.isNotEmpty() && !selection.selectingAll && !selection.deleting,
-                onClick = { showDelete = true })
+            Row {
+                PersonSelectionAddMenu(actionsEnabled,
+                    onCollection = { showCollectionPicker = true }, onTag = { showTagPicker = true })
+                ToolbarAction(Icons.Default.Delete, "删除", tint = MiuixTheme.colorScheme.error,
+                    enabled = actionsEnabled, onClick = { showDelete = true })
+            }
         }
     }
     if (showDelete) PersonDeleteDialog(selection.ids.size, onDismiss = { showDelete = false }, onConfirm = {
         showDelete = false
         scope.launch { viewModel.deleteSelectedContacts() }
     })
+    if (showCollectionPicker) {
+        val collections by viewModel.pickerCollections.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { Log.d("PersonPageTester", "Batch collection picker opened; selected=${selection.ids.size}") }
+        BatchCollectionPickerDialog(
+            count = selection.ids.size,
+            collections = collections,
+            onCreateCollection = viewModel::createPickerCollection,
+            onDismiss = { showCollectionPicker = false },
+            onConfirm = { ids ->
+                showCollectionPicker = false
+                viewModel.addSelectedToCollections(ids)
+            },
+        )
+    }
+    if (showTagPicker) {
+        val tags by viewModel.pickerTags.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { Log.d("PersonPageTester", "Batch tag picker opened; selected=${selection.ids.size}") }
+        BatchTagPickerDialog(
+            count = selection.ids.size,
+            tags = tags,
+            onCreateTag = viewModel::createPickerTag,
+            onDismiss = { showTagPicker = false },
+            onConfirm = { ids ->
+                showTagPicker = false
+                viewModel.tagSelectedContacts(ids)
+            },
+        )
+    }
 }
 
 @Composable

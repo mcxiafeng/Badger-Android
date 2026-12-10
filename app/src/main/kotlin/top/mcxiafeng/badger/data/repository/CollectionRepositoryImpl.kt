@@ -93,6 +93,15 @@ class CollectionRepositoryImpl @Inject constructor(
     override suspend fun existsContactInCollection(contactId: Long, collectionId: Long): Boolean =
         withContext(Dispatchers.IO) { scanResultDao.existsContactInCollection(contactId, collectionId) }
 
+    override suspend fun addContactsToCollections(contactIds: List<Long>, collectionIds: List<Long>): Int =
+        collectionMutex.withLock {
+            withContext(Dispatchers.IO) {
+                val added = scanResultDao.addMissingCollectionMemberships(contactIds, collectionIds)
+                Log.d(TAG, "Batch collection assignment; added=$added")
+                added
+            }
+        }
+
     override suspend fun removeContactFromCollection(contactId: Long, collectionId: Long) = withContext(Dispatchers.IO) {
         scanResultDao.deleteScanResultsByContactAndCollection(contactId, collectionId)
     }
@@ -107,6 +116,6 @@ class CollectionRepositoryImpl @Inject constructor(
     }
 
     private companion object {
-        const val TAG = "CollectionRepository"
+        const val TAG = "CollectionRepositoryTester"
     }
 }

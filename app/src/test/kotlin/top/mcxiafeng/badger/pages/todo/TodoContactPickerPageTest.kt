@@ -37,6 +37,7 @@ import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.LetterCount
 import top.mcxiafeng.badger.data.PersonContactRow
 import top.mcxiafeng.badger.data.PersonContactSection
+import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.repository.UserProfileRepository
@@ -152,7 +153,7 @@ class TodoContactPickerPageTest {
         val profile = mockk<UserProfileRepository>(relaxed = true).also {
             every { it.getUserProfile() } returns flowOf(null)
         }
-        val viewModel = PersonViewModel(contacts, profile, mockk<TagRepository>(relaxed = true))
+        val viewModel = PersonViewModel(contacts, profile, mockk<TagRepository>(relaxed = true), mockk<CollectionRepository>(relaxed = true))
         compose.setContent {
             MiuixTheme {
                 RetainedPopupHost {

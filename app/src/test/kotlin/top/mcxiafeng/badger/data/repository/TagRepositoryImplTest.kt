@@ -135,6 +135,37 @@ class TagRepositoryImplTest {
     }
 
     @Test
+    fun addTagToContacts_skipsExistingLinksPreservesAiMetadataAndIsIdempotent() = runBlocking<Unit> {
+        seedMergeData()
+        val aiRef = ContactTagCrossRef(101L, 1L, "ai", 0.6f, 111L)
+        db.contactTagDao().insertCrossRef(aiRef)
+
+        val added = repository.addTagsToContacts(listOf(1L), listOf(101L, 102L))
+
+        assertThat(added).isEqualTo(1)
+        val refs = db.contactTagDao().getCrossRefsForContacts(listOf(101L, 102L))
+        assertThat(refs).hasSize(2)
+        assertThat(refs.first { it.contactId == 101L }).isEqualTo(aiRef)
+        val manualRef = refs.first { it.contactId == 102L }
+        assertThat(manualRef.tagId).isEqualTo(1L)
+        assertThat(manualRef.source).isEqualTo("manual")
+        assertThat(manualRef.confidence).isEqualTo(1f)
+        // 重复执行幂等：全部已挂时跳过写入
+        assertThat(repository.addTagsToContacts(listOf(1L), listOf(101L, 102L))).isEqualTo(0)
+        assertThat(db.contactTagDao().getCrossRefsForContacts(listOf(101L, 102L))).hasSize(2)
+    }
+
+    @Test
+    fun staleTagRollsBackTheWholeAssignment() = runBlocking<Unit> {
+        seedMergeData()
+
+        val result = runCatching { repository.addTagsToContacts(listOf(1L, 999L), listOf(101L, 102L)) }
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(db.contactTagDao().getCrossRefsForContacts(listOf(101L, 102L))).isEmpty()
+    }
+
+    @Test
     fun missingTagWrites_failInsteadOfReportingSuccess() = runBlocking<Unit> {
         assertThat(runCatching { repository.setTagColor(999L, 0xFF123456L) }.isFailure).isTrue()
         assertThat(runCatching { repository.forceDeleteTag(999L) }.isFailure).isTrue()

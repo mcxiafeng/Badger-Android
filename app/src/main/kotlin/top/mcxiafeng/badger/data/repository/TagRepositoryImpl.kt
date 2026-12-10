@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.ai.AiTagGenerator
 import top.mcxiafeng.badger.data.AppDatabase
+import top.mcxiafeng.badger.data.CONTACT_ID_SQL_BATCH_SIZE
 import top.mcxiafeng.badger.data.ContactDao
 import top.mcxiafeng.badger.data.ContactTagCrossRef
 import top.mcxiafeng.badger.data.ContactTagDao
@@ -215,6 +216,26 @@ class TagRepositoryImpl @Inject constructor(
             if (tagIds.isEmpty()) return@withContext
             contactTagDao.insertCrossRefs(tagIds.map { ContactTagCrossRef(contactId, it) })
             bumpContact(contactId)
+        }
+
+    override suspend fun addTagsToContacts(tagIds: List<Long>, contactIds: List<Long>): Int =
+        withContext(Dispatchers.IO) {
+            val batches = contactIds.distinct().chunked(CONTACT_ID_SQL_BATCH_SIZE)
+            db.withTransaction {
+                val changedContacts = mutableSetOf<Long>()
+                val added = tagIds.distinct().sumOf { tagId ->
+                    batches.sumOf { batch ->
+                        val existing = contactTagDao.getExistingContactIdsWithTag(batch, tagId).toSet()
+                        val missing = batch.filterNot(existing::contains)
+                        contactTagDao.insertMissingCrossRefs(missing.map { ContactTagCrossRef(it, tagId) })
+                        changedContacts += missing
+                        missing.size
+                    }
+                }
+                changedContacts.forEach { bumpContact(it) }
+                Log.d(TAG, "Batch tag assignment; added=$added contacts=${changedContacts.size}")
+                added
+            }
         }
 
     override suspend fun removeTagFromContact(contactId: Long, tagId: Long) =

@@ -5,7 +5,7 @@ import androidx.paging.PagingSource
 import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
-private const val CONTACT_DELETE_BATCH_SIZE = 900
+internal const val CONTACT_ID_SQL_BATCH_SIZE = 900
 
 /**
  * 联系人数据访问对象
@@ -75,7 +75,7 @@ interface ContactDao {
     /** Keep explicit select-all atomic while respecting older SQLite bind-parameter limits. */
     @Transaction
     suspend fun deleteContactsInBatches(ids: List<Long>) {
-        ids.chunked(CONTACT_DELETE_BATCH_SIZE).forEach { deleteByIds(it) }
+        ids.chunked(CONTACT_ID_SQL_BATCH_SIZE).forEach { deleteByIds(it) }
     }
 
     /**
@@ -366,6 +366,22 @@ interface ScanResultDao {
     @Insert
     suspend fun insertScanResult(result: ScanResult)
 
+    @Insert
+    suspend fun insertScanResults(results: List<ScanResult>)
+
+    @Transaction
+    suspend fun addMissingCollectionMemberships(contactIds: List<Long>, collectionIds: List<Long>): Int {
+        val batches = contactIds.distinct().chunked(CONTACT_ID_SQL_BATCH_SIZE)
+        return collectionIds.distinct().sumOf { collectionId ->
+            batches.sumOf { batch ->
+                val existing = getExistingContactIdsInCollection(batch, collectionId).toSet()
+                val missing = batch.filterNot(existing::contains)
+                insertScanResults(missing.map { ScanResult(contactId = it, collectionId = collectionId, sourceType = "manual") })
+                missing.size
+            }
+        }
+    }
+
     /** 获取指定联系人在指定名片夹的所有记录（用于多样式展示） */
     @Query("SELECT * FROM scan_results WHERE contactId = :contactId AND collectionId = :collectionId")
     fun getScanResultsByContactAndCollection(contactId: Long, collectionId: Long): Flow<List<ScanResult>>
@@ -373,6 +389,10 @@ interface ScanResultDao {
     /** 检查指定联系人是否已存在于指定名片夹 */
     @Query("SELECT EXISTS(SELECT 1 FROM scan_results WHERE contactId = :contactId AND collectionId = :collectionId)")
     suspend fun existsContactInCollection(contactId: Long, collectionId: Long): Boolean
+
+    /** 查询一组联系人中已存在于指定名片夹的联系人 ID（批量添加前过滤，防止重复记录） */
+    @Query("SELECT contactId FROM scan_results WHERE collectionId = :collectionId AND contactId IN (:contactIds)")
+    suspend fun getExistingContactIdsInCollection(contactIds: List<Long>, collectionId: Long): List<Long>
 
     /** 删除指定联系人在指定名片夹的所有记录 */
     @Query("DELETE FROM scan_results WHERE contactId = :contactId AND collectionId = :collectionId")
@@ -626,6 +646,10 @@ interface ContactTagDao {
     /** 合并时只补缺失关联，保留已存在目标关联的所有元数据。 */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMissingCrossRefs(refs: List<ContactTagCrossRef>)
+
+    /** 查询一组联系人中已挂指定标签的联系人 ID（批量打标前过滤，保留既有关联元数据） */
+    @Query("SELECT contactId FROM contact_tag WHERE tagId = :tagId AND contactId IN (:contactIds)")
+    suspend fun getExistingContactIdsWithTag(contactIds: List<Long>, tagId: Long): List<Long>
 
     @Query("SELECT * FROM contact_tag WHERE tagId = :tagId")
     suspend fun getCrossRefsByTag(tagId: Long): List<ContactTagCrossRef>

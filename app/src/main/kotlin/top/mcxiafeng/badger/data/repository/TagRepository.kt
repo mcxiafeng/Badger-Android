@@ -84,6 +84,9 @@ interface TagRepository {
 
     suspend fun addTagsToContact(contactId: Long, tagIds: List<Long>)
 
+    /** 原子补齐所选标签关联，保留已有元数据，返回新增条数。 */
+    suspend fun addTagsToContacts(tagIds: List<Long>, contactIds: List<Long>): Int
+
     suspend fun removeTagFromContact(contactId: Long, tagId: Long)
 
     suspend fun clearContactTags(contactId: Long)
