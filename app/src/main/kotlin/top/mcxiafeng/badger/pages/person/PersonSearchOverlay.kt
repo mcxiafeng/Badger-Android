@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,10 +29,12 @@ import top.mcxiafeng.badger.pages.search.RecentContactSuggestionsState
 import top.mcxiafeng.badger.pages.search.SearchPage
 import top.mcxiafeng.badger.pages.search.SearchSuggestionViewModel
 import top.mcxiafeng.badger.pages.search.searchResultsAfterFirstQuery
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.SkeletonListPlaceholder
 import top.mcxiafeng.badger.ui.components.searchHistorySection
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
+import top.mcxiafeng.badger.ui.glass.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -54,23 +57,25 @@ internal fun PersonSearchOverlay(
         viewModel?.updateSearchQuery(term)
         suggestions.updateInstantQuery(term)
     }
-    if (viewModel != null) BackHandler(enabled = selection?.enabled == true, onBack = viewModel::exitSelection)
+    val showingResults = term.isNotEmpty() && session?.query == term
+    val selecting = showingResults && selection?.enabled == true
+    if (viewModel != null) BackHandler(enabled = selecting, onBack = viewModel::exitSelection)
     SearchPage("搜索联系人", "姓名、账号或标签", query, { query = it },
         onSubmit = { suggestions.recordQuery(SearchHistoryScope.CONTACT, term) },
         onCancel = { if (selection?.applying != true) onClose() },
-        selectionHeader = if (viewModel != null && selection?.enabled == true) ({ SearchSelectionHeader(viewModel, selection) }) else null,
+        selectionHeader = if (viewModel != null && selection != null && selecting) ({ SearchSelectionHeader(viewModel, selection) }) else null,
     ) { hideKeyboard, openResult ->
         val openContact: (Long) -> Unit = { id -> openResult { onContactClick(id) } }
-        if (viewModel != null && session != null && term.isNotEmpty() && session.query == term) {
-            if (selection?.enabled != true) Row(Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("搜索结果", Modifier.weight(1f), style = MiuixTheme.textStyles.subtitle)
-                PersonMoreMenu(onSelect = { hideKeyboard(); viewModel.enterSelection() })
-            }
+        if (viewModel != null && session != null && showingResults) {
             key(term) {
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     PersonPagingContent(viewModel, session, rememberLazyListState(),
-                        onContactClick = openContact, onShareOpened = hideKeyboard)
+                        onContactClick = openContact, onContactMenuOpen = hideKeyboard,
+                        resultsHeader = { SearchResultsHeader(selecting) {
+                            Log.d("PersonSearchOverlayTester", "Entered multi-select from search results")
+                            hideKeyboard()
+                            viewModel.enterSelection()
+                        } })
                 }
             }
         } else if (recent != null) {
@@ -78,9 +83,20 @@ internal fun PersonSearchOverlay(
         } else {
             InstantContactSuggestions(term, suggestions, openContact)
         }
-        if (viewModel != null && selection?.enabled == true) PersonSelectionActionBar(viewModel, selection)
+        if (viewModel != null && selection != null) {
+            PersonSelectionActionBar(viewModel, selection, rememberSelectionActionsVisibility(selecting))
+        }
     }
     if (viewModel != null) PersonSelectionFeedback(viewModel)
+}
+
+@Composable
+private fun SearchResultsHeader(selecting: Boolean, onSelect: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = BadgerSize.minimumTouchTarget).padding(horizontal = BadgerSpacing.lg),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("搜索结果", Modifier.weight(1f), style = MiuixTheme.textStyles.subtitle)
+        if (!selecting) BadgerTextAction("多选", onClick = onSelect)
+    }
 }
 
 @Composable
@@ -117,11 +133,14 @@ private fun InstantContactSuggestions(term: String, suggestions: SearchSuggestio
 
 @Composable
 private fun SearchSelectionHeader(viewModel: PersonViewModel, selection: PersonSelectionState) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = viewModel::exitSelection, enabled = !selection.applying, minWidth = BadgerSize.minimumTouchTarget,
-            minHeight = BadgerSize.minimumTouchTarget) { Icon(Icons.Default.Close, "退出多选") }
-        Text(if (selection.applying) "正在添加…" else "已选择 ${selection.ids.size} 项",
-            Modifier.weight(1f), style = MiuixTheme.textStyles.title4)
-        PersonSelectAllButton(viewModel, selection)
-    }
+    SmallTopAppBar(
+        title = if (selection.applying) "正在添加…" else "已选择 ${selection.ids.size} 项",
+        navigationIcon = {
+            IconButton(onClick = viewModel::exitSelection, enabled = !selection.applying && !selection.deleting,
+                minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
+                Icon(Icons.Default.Close, "退出多选")
+            }
+        },
+        actions = { PersonSelectAllButton(viewModel, selection) },
+    )
 }

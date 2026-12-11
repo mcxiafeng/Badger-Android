@@ -20,10 +20,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -58,6 +61,7 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.viewmodel.compose.viewModel as entryViewModel
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
+import androidx.room.Room
 import coil3.EventListener
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -72,6 +76,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -87,16 +92,20 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import top.mcxiafeng.badger.AppTheme
 import top.mcxiafeng.badger.R
+import top.mcxiafeng.badger.data.AppDatabase
+import top.mcxiafeng.badger.data.CardCollection
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.ContactPlatform
 import top.mcxiafeng.badger.data.LetterCount
 import top.mcxiafeng.badger.data.PersonContactRow
 import top.mcxiafeng.badger.data.PersonContactSection
+import top.mcxiafeng.badger.data.ScanResult
 import top.mcxiafeng.badger.data.SearchHistory
 import top.mcxiafeng.badger.data.SearchHistoryScope
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.repository.CollectionRepository
+import top.mcxiafeng.badger.data.repository.CollectionRepositoryImpl
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.pages.search.SearchSuggestionViewModel
@@ -124,6 +133,8 @@ class PersonSearchInputTest {
     private val draftState = MutableStateFlow(ContactDraftUiState(isLoading = false, targetInitialized = true))
     private val accountScope = AccountScope.local("avatar-test")
     private val scopedAvatarLoads = AtomicInteger()
+    private val collectionOptions = MutableStateFlow(emptyList<CardCollection>())
+    private val collectionRepository = mockk<CollectionRepository>(relaxed = true)
     private val searchHistory = MutableStateFlow(emptyList<SearchHistory>())
 
     @OptIn(DelicateCoilApi::class)
@@ -159,7 +170,8 @@ class PersonSearchInputTest {
         every { contacts.observePersonSections(any()) } answers {
             flowOf(if (CONTACT_NAME.startsWith(firstArg<String>())) listOf(PersonContactSection("", 0, "", 0, 1)) else emptyList())
         }
-        mountContacts { PersonViewModel(contacts, profile, tags, mockk<CollectionRepository>(relaxed = true)) }
+        every { collectionRepository.getAllCollections() } returns collectionOptions
+        mountContacts { PersonViewModel(contacts, profile, tags, collectionRepository) }
     }
 
     @OptIn(DelicateCoilApi::class)
@@ -522,25 +534,28 @@ class PersonSearchInputTest {
         row.assert(!SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
         row.performClick().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
         assertSelectedCount(1)
-        composeRule.onNodeWithContentDescription("删除").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("添加到…").performClick()
-        composeRule.onNodeWithText("名片夹").assertIsDisplayed()
-        composeRule.onNodeWithText("标签").performClick()
-        composeRule.onNodeWithText("打标签").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("删除所选联系人").assertWidthIsAtLeast(48.dp)
+        val collection = composeRule.onNodeWithText("加入名片夹").assertWidthIsAtLeast(100.dp).assertHeightIsAtLeast(48.dp)
+        val tag = composeRule.onNodeWithText("添加标签").assertWidthIsAtLeast(100.dp).assertHeightIsAtLeast(48.dp)
+        val collectionBounds = collection.fetchSemanticsNode().boundsInRoot
+        val tagBounds = tag.fetchSemanticsNode().boundsInRoot
+        check(collectionBounds.right <= tagBounds.left)
+        check(kotlin.math.abs(collectionBounds.width - tagBounds.width) <= 1f)
+        tag.performClick()
+        composeRule.onNodeWithText("选择标签").assertIsDisplayed()
         composeRule.onNodeWithText("取消").performClick()
         composeRule.onNodeWithContentDescription("取消").performClick()
         composeRule.onNodeWithContentDescription("搜索联系人").assertIsDisplayed()
         row.assert(!SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
     }
 
-    @Test fun searchResultsUseMoreMenuAndKeepQueryAfterCancellingMultiSelect() {
+    @Test fun searchResultsEnterDirectlyAndKeepQueryAfterCancellingMultiSelect() {
         openSearch()
         composeRule.onNode(hasSetTextAction()).performTextInput(CONTACT_NAME)
         awaitApplied(CONTACT_NAME)
         val row = searchResult()
         composeRule.waitUntil(WAIT_TIMEOUT_MS) { row.isDisplayed() }
-        composeRule.onNode(inSearch and hasContentDescription("更多")).performClick()
-        composeRule.onNodeWithText("多选").performClick()
+        composeRule.onNode(inSearch and hasText("多选")).performClick()
 
         assertSelectedCount(0)
         row.assert(!SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
@@ -551,6 +566,56 @@ class PersonSearchInputTest {
         row.assertIsDisplayed()
     }
 
+    @Test fun searchMultiSelectKeepsFilteredTargetsForRetryAndWritesOnlyMissingMembership() {
+        val targets = listOf(CardCollection(id = 5, name = "Existing"), CardCollection(id = 6, name = "New target"))
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java).build()
+        try {
+            runBlocking {
+                db.contactDao().insertContact(ROW.contact)
+                targets.forEach { db.cardCollectionDao().insertCollection(it) }
+                db.scanResultDao().insertScanResult(ScanResult(contactId = ROW.contact.id, collectionId = 5, sourceType = "scan"))
+            }
+            val storage = CollectionRepositoryImpl(db.cardCollectionDao(), db.scanResultDao(), db.contactDao())
+            val attempts = AtomicInteger()
+            collectionOptions.value = targets
+            coEvery { collectionRepository.addContactsToCollections(any(), any()) } coAnswers {
+                if (attempts.incrementAndGet() == 1) error("Write failed")
+                storage.addContactsToCollections(firstArg(), secondArg())
+            }
+
+            openSearch()
+            composeRule.onNode(hasSetTextAction()).performTextInput(CONTACT_NAME)
+            awaitApplied(CONTACT_NAME)
+            searchResult().performSemanticsAction(SemanticsActions.OnLongClick)
+            composeRule.onNodeWithText("多选此联系人").performClick()
+            assertSelectedCount(1)
+            composeRule.onNode(inSearch and hasText("加入名片夹")).performClick()
+            val inPicker = hasAnyAncestor(isDialog())
+            composeRule.onNode(inPicker and hasText("Existing")).performClick().assertIsOn()
+            composeRule.onNode(inPicker and hasContentDescription("搜索名片夹")).performClick()
+            composeRule.onNode(inPicker and hasSetTextAction()).performTextInput("New")
+            composeRule.onNode(inPicker and hasText("Existing")).assertDoesNotExist()
+            composeRule.onNode(inPicker and hasText("New target")).performClick().assertIsOn()
+            val confirm = composeRule.onNode(inPicker and hasText("加入名片夹"))
+            confirm.performClick()
+            composeRule.waitUntil(WAIT_TIMEOUT_MS) { composeRule.onNodeWithText("加入名片夹失败，请重试").isDisplayed() }
+            composeRule.onNode(inPicker and hasText("New target")).assertIsOn()
+            composeRule.onNodeWithText("1 位联系人 · 已选 2 个名片夹").assertIsDisplayed()
+            confirm.performClick()
+            composeRule.waitUntil(WAIT_TIMEOUT_MS) {
+                shadowOf(Looper.getMainLooper()).idle()
+                !viewModel.selection.value.enabled
+            }
+            composeRule.onNodeWithText("选择名片夹").assertDoesNotExist()
+            composeRule.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(
+                SemanticsProperties.EditableText, AnnotatedString(CONTACT_NAME)))
+            val relations = runBlocking { db.scanResultDao().getScanResultsByContact(ROW.contact.id).first() }
+            assertEquals(mapOf(5L to "scan", 6L to "manual"), relations.associate { it.collectionId to it.sourceType })
+            assertEquals(2, relations.size)
+        } finally {
+            db.close()
+        }
+    }
 
     private fun assertSelectedCount(count: Int) {
         val titles = composeRule.onAllNodesWithText("已选择 $count 项")

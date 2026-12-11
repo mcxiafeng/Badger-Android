@@ -225,10 +225,10 @@ class PersonViewModelTest {
         written.complete(1)
         advanceUntilIdle()
         assertThat(vm.selection.value.enabled).isFalse()
-        assertThat(vm.message.value).isEqualTo("已将 1 位联系人加入 1 个名片夹")
+        assertThat(vm.message.value).isEqualTo("已更新所选联系人的名片夹")
     }
 
-    @Test fun batchAddToCollectionsExitsSelectionAndReportsCounts() = runTest {
+    @Test fun batchAddToCollectionsExitsSelectionAndReportsUpdate() = runTest {
         coEvery { collectionRepository.addContactsToCollections(listOf(17L, 42L), listOf(5L, 6L)) } returns 3
         val vm = viewModel()
         vm.enterSelection()
@@ -236,7 +236,7 @@ class PersonViewModelTest {
         vm.addSelectedToCollections(listOf(5L, 6L)); advanceUntilIdle()
         coVerify(exactly = 1) { collectionRepository.addContactsToCollections(listOf(17L, 42L), listOf(5L, 6L)) }
         assertThat(vm.selection.value.enabled).isFalse()
-        assertThat(vm.message.value).isEqualTo("已将 2 位联系人加入 2 个名片夹")
+        assertThat(vm.message.value).isEqualTo("已更新所选联系人的名片夹")
     }
 
     @Test fun batchAddToCollectionsWithNothingNewReportsNoChange() = runTest {
@@ -256,17 +256,18 @@ class PersonViewModelTest {
         vm.addSelectedToCollections(listOf(5L)); advanceUntilIdle()
         assertThat(vm.selection.value.ids).containsExactly(17L)
         assertThat(vm.selection.value.applying).isFalse()
-        assertThat(vm.message.value).isEqualTo("添加名片夹失败，请重试")
+        assertThat(vm.selection.value.batchError).isEqualTo("加入名片夹失败，请重试")
+        assertThat(vm.message.value).isNull()
     }
 
-    @Test fun batchTaggingExitsSelectionAndReportsCounts() = runTest {
+    @Test fun batchTaggingExitsSelectionAndReportsUpdate() = runTest {
         coEvery { tagRepository.addTagsToContacts(listOf(7L), listOf(17L, 42L)) } returns 2
         val vm = viewModel()
         vm.enterSelection()
         vm.toggleSelection(17); vm.toggleSelection(42)
         vm.tagSelectedContacts(listOf(7L)); advanceUntilIdle()
         assertThat(vm.selection.value.enabled).isFalse()
-        assertThat(vm.message.value).isEqualTo("已为 2 位联系人打上 1 个标签")
+        assertThat(vm.message.value).isEqualTo("已更新所选联系人的标签")
     }
 
     @Test fun batchTaggingFailurePreservesSelectionAndReportsFailure() = runTest {
@@ -277,6 +278,7 @@ class PersonViewModelTest {
         vm.tagSelectedContacts(listOf(7L)); advanceUntilIdle()
         assertThat(vm.selection.value.ids).containsExactly(17L)
         assertThat(vm.selection.value.applying).isFalse()
-        assertThat(vm.message.value).isEqualTo("打标签失败，请重试")
+        assertThat(vm.selection.value.batchError).isEqualTo("添加标签失败，请重试")
+        assertThat(vm.message.value).isNull()
     }
 }

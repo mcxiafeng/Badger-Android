@@ -1,5 +1,7 @@
 package top.mcxiafeng.badger.pages.person
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +41,7 @@ import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.mcxiafeng.badger.ui.components.ContactSuggestionRow
 import top.mcxiafeng.badger.ui.components.SuggestionSectionHeader
+import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
@@ -54,7 +57,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private const val MAX_TAG_DOTS = 3
 private val TAG_DOT_SIZE = 8.dp
 @Composable
-internal fun MyProfileHeader(profile: UserProfile?, onClick: () -> Unit) {
+internal fun MyProfileHeader(profile: UserProfile?, onClick: (() -> Unit)?) {
     BasicComponent(title = "我的名片", summary = profile?.name?.let { "查看和编辑 $it 的信息" } ?: "查看和编辑个人信息",
         startAction = { ContactAvatar(name = profile?.name ?: "用户", avatarPath = profile?.avatarPath, size = 40) },
         modifier = Modifier.padding(bottom = BadgerSpacing.xl), onClick = onClick)
@@ -63,9 +66,13 @@ internal fun MyProfileHeader(profile: UserProfile?, onClick: () -> Unit) {
 @Composable
 internal fun PersonContactItem(
     contact: Contact, dots: List<Tag>, selection: PersonSelectionState, onClick: () -> Unit, onShare: () -> Unit,
-    onDelete: (() -> Unit)? = null,
+    onSelect: () -> Unit, onMenuOpen: () -> Unit, onDelete: (() -> Unit)? = null,
 ) {
     val isSelected = contact.id in selection.ids
+    val selectionTint by animateColorAsState(
+        if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        animationSpec = tween(BadgerMotion.DURATION_FAST), label = "contactSelectedTint",
+    )
     var showMenu by remember(selection.enabled) { mutableStateOf(false) }
     Box {
         BasicComponent(
@@ -74,33 +81,32 @@ internal fun PersonContactItem(
             endActions = {
                 if (selection.enabled) Icon(
                     imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                    contentDescription = if (isSelected) "已选" else "未选",
-                    tint = if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    contentDescription = null,
+                    tint = selectionTint,
                     modifier = Modifier.size(BadgerSpacing.xl),
                 ) else PersonTagDots(dots)
             },
             modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
                 if (selection.enabled) selected = isSelected
             }.combinedClickable(
+                enabled = !selection.selectingAll && !selection.applying && !selection.deleting,
                 onClick = onClick,
                 onLongClickLabel = "打开联系人操作菜单",
-                onLongClick = if (selection.enabled) null else { { showMenu = true } },
+                onLongClick = if (selection.enabled) null else { {
+                    onMenuOpen()
+                    showMenu = true
+                } },
             ),
         )
-        if (!selection.enabled) PersonContactMenu(showMenu, onDismiss = { showMenu = false }, onShare = {
-            showMenu = false
-            onShare()
-        }, onDelete = onDelete?.let { action ->
-            {
-                showMenu = false
-                action()
-            }
-        })
+        if (!selection.enabled) PersonContactMenu(showMenu, onDismiss = { showMenu = false },
+            onSelect = onSelect, onShare = onShare, onDelete = onDelete)
     }
 }
 
 @Composable
-private fun PersonContactMenu(show: Boolean, onDismiss: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)? = null) {
+private fun PersonContactMenu(
+    show: Boolean, onDismiss: () -> Unit, onSelect: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?,
+) {
     OverlayListPopup(
         show = show,
         alignment = PopupPositionProvider.Align.TopStart,
@@ -108,13 +114,17 @@ private fun PersonContactMenu(show: Boolean, onDismiss: () -> Unit, onShare: () 
         onDismissRequest = onDismiss,
     ) {
         val options = buildList {
+            add("多选此联系人" to onSelect)
             add("分享" to onShare)
             if (onDelete != null) add("删除" to onDelete)
         }
         ListPopupColumn {
             options.forEachIndexed { index, (label, action) ->
                 DropdownImpl(text = label, optionSize = options.size, isSelected = false, index = index,
-                    onSelectedIndexChange = { action() })
+                    onSelectedIndexChange = {
+                        onDismiss()
+                        action()
+                    })
             }
         }
     }

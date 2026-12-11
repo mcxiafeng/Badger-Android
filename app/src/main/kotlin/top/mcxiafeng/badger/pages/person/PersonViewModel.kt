@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.CardCollection
 import top.mcxiafeng.badger.data.PersonContactAnchor
@@ -53,7 +54,17 @@ data class PersonSelectionState(
     val deleting: Boolean = false,
     /** 批量添加到名片夹/打标签进行中：与 deleting 同理，操作期间禁用全部批量动作 */
     val applying: Boolean = false,
+    val batchError: String? = null,
+    val targetCreation: BatchTargetCreation = BatchTargetCreation.Idle,
 )
+
+@Immutable
+sealed interface BatchTargetCreation {
+    data object Idle : BatchTargetCreation
+    data object Creating : BatchTargetCreation
+    data class Created(val id: Long) : BatchTargetCreation
+    data object Failed : BatchTargetCreation
+}
 
 /** The scope owning this session is cancelled when the applied query changes. */
 class PersonPagingSession(
@@ -163,7 +174,8 @@ class PersonViewModel @Inject constructor(
     }
 
     fun exitSelection() {
-        if (_selection.value.applying) return
+        val state = _selection.value
+        if (state.applying || state.deleting || state.targetCreation == BatchTargetCreation.Creating) return
         _selection.value = PersonSelectionState()
     }
 
@@ -218,6 +230,10 @@ class PersonViewModel @Inject constructor(
         Result.failure(error)
     }
 
+    fun confirmSelectionDeletion() {
+        viewModelScope.launch { deleteSelectedContacts() }
+    }
+
     /** Returns only after the database write; failures leave selection and rows intact. */
     suspend fun deleteSelectedContacts(): Boolean {
         val selection = _selection.value
@@ -229,7 +245,7 @@ class PersonViewModel @Inject constructor(
             repository.deleteByIds(ids)
             Log.d(TAG, "Deleted ${ids.size} contacts in database")
             _message.value = "已删除 ${ids.size} 个联系人"
-            if (_selection.value === pending) exitSelection()
+            if (_selection.value === pending) _selection.value = PersonSelectionState()
             true
         } catch (error: CancellationException) {
             throw error
@@ -244,68 +260,89 @@ class PersonViewModel @Inject constructor(
 
     fun consumeMessage() { _message.value = null }
 
-    /** 批量弹窗内"新建名片夹"；返回新 id 供弹窗自动勾选 */
-    suspend fun createPickerCollection(name: String): Long {
-        val id = collectionRepository.insertCollection(CardCollection(name = name.trim()))
-        Log.d(TAG, "Created picker collection; id=$id name=$name")
-        return id
+    fun createPickerCollection(name: String) = createBatchTarget(name) {
+        collectionRepository.insertCollection(CardCollection(name = it))
     }
 
-    /** 批量弹窗内"新建标签"；返回新 id 供弹窗自动勾选 */
-    suspend fun createPickerTag(name: String): Long {
-        val id = tagRepository.upsertTag(name.trim())
-        Log.d(TAG, "Created picker tag; id=$id name=$name")
-        return id
-    }
+    fun createPickerTag(name: String) = createBatchTarget(name) { tagRepository.upsertTag(it) }
 
-    /** 把选中的联系人批量加入名片夹；已在夹中的跳过。完成后退出多选并提示。
-     *  在 viewModelScope 内执行：确认后多选栏随 selection 退出而卸载，写入不受 UI 生命周期影响。 */
-    fun addSelectedToCollections(collectionIds: List<Long>) {
+    private fun createBatchTarget(name: String, create: suspend (String) -> Long) {
         val selection = _selection.value
-        if (!selection.enabled || selection.ids.isEmpty() || selection.selectingAll ||
-            selection.deleting || selection.applying || collectionIds.isEmpty()) return
-        val ids = selection.ids.toList()
-        val pending = selection.copy(applying = true)
+        if (!selection.enabled || selection.applying || selection.deleting ||
+            selection.targetCreation == BatchTargetCreation.Creating || name.isBlank()) return
+        val pending = selection.copy(targetCreation = BatchTargetCreation.Creating)
         _selection.value = pending
         viewModelScope.launch {
             try {
-                val added = collectionRepository.addContactsToCollections(ids, collectionIds)
-                Log.d(TAG, "Added $added collection links for ${ids.size} contacts")
-                _message.value = if (added == 0) "所选联系人已在这些名片夹中"
-                else "已将 ${ids.size} 位联系人加入 ${collectionIds.size} 个名片夹"
-                if (_selection.value === pending) _selection.value = PersonSelectionState()
+                val id = create(name.trim())
+                check(id > 0) { "Invalid batch target ID" }
+                if (_selection.value === pending) {
+                    _selection.value = selection.copy(targetCreation = BatchTargetCreation.Created(id))
+                }
+                Log.d(TAG, "Created batch target; id=$id")
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                Log.e(TAG, "Batch add to collections failed", error)
-                _message.value = "添加名片夹失败，请重试"
+                Log.e(TAG, "Create batch target failed", error)
+                if (_selection.value === pending) {
+                    _selection.value = selection.copy(targetCreation = BatchTargetCreation.Failed)
+                }
             } finally {
                 if (_selection.value === pending) _selection.value = selection
             }
         }
     }
 
-    /** 给选中的联系人批量打标签；已挂的跳过（保留原关联元数据）。完成后退出多选并提示。
-     *  在 viewModelScope 内执行：确认后多选栏随 selection 退出而卸载，写入不受 UI 生命周期影响。 */
-    fun tagSelectedContacts(tagIds: List<Long>) {
+    fun consumeCreatedBatchTarget() {
+        _selection.update { state ->
+            if (state.targetCreation is BatchTargetCreation.Created) state.copy(targetCreation = BatchTargetCreation.Idle)
+            else state
+        }
+    }
+
+    fun addSelectedToCollections(collectionIds: List<Long>) = applyBatch(
+        targetIds = collectionIds,
+        noChangeMessage = "所选联系人已在这些名片夹中",
+        successMessage = "已更新所选联系人的名片夹",
+        failureMessage = "加入名片夹失败，请重试",
+        write = collectionRepository::addContactsToCollections,
+    )
+
+    fun tagSelectedContacts(tagIds: List<Long>) = applyBatch(
+        targetIds = tagIds,
+        noChangeMessage = "所选联系人已有这些标签",
+        successMessage = "已更新所选联系人的标签",
+        failureMessage = "添加标签失败，请重试",
+        write = { contacts, tags -> tagRepository.addTagsToContacts(tags, contacts) },
+    )
+
+    fun clearBatchPickerFeedback() {
+        _selection.update { it.copy(batchError = null, targetCreation = BatchTargetCreation.Idle) }
+    }
+
+    // Keep writes in the ViewModel scope and retain the selection on failure for the open picker.
+    private fun applyBatch(
+        targetIds: List<Long>, noChangeMessage: String, successMessage: String, failureMessage: String,
+        write: suspend (contactIds: List<Long>, targetIds: List<Long>) -> Int,
+    ) {
         val selection = _selection.value
         if (!selection.enabled || selection.ids.isEmpty() || selection.selectingAll ||
-            selection.deleting || selection.applying || tagIds.isEmpty()) return
-        val ids = selection.ids.toList()
-        val pending = selection.copy(applying = true)
+            selection.deleting || selection.applying || selection.targetCreation == BatchTargetCreation.Creating ||
+            targetIds.isEmpty()) return
+        val contactIds = selection.ids.toList()
+        val pending = selection.copy(applying = true, batchError = null)
         _selection.value = pending
         viewModelScope.launch {
             try {
-                val added = tagRepository.addTagsToContacts(tagIds, ids)
-                Log.d(TAG, "Added $added tag links for ${ids.size} contacts")
-                _message.value = if (added == 0) "所选联系人已有这些标签"
-                else "已为 ${ids.size} 位联系人打上 ${tagIds.size} 个标签"
+                val added = write(contactIds, targetIds)
+                Log.d(TAG, "Batch assignment: contacts=${contactIds.size}, targets=${targetIds.size}, added=$added")
+                _message.value = if (added == 0) noChangeMessage else successMessage
                 if (_selection.value === pending) _selection.value = PersonSelectionState()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                Log.e(TAG, "Batch tagging failed", error)
-                _message.value = "打标签失败，请重试"
+                Log.e(TAG, failureMessage, error)
+                if (_selection.value === pending) _selection.value = selection.copy(batchError = failureMessage)
             } finally {
                 if (_selection.value === pending) _selection.value = selection
             }
