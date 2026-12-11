@@ -1,328 +1,231 @@
 package top.mcxiafeng.badger.pages.person
 
 import android.util.Log
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import top.mcxiafeng.badger.data.CardCollection
 import top.mcxiafeng.badger.data.Tag
-import top.mcxiafeng.badger.pages.person.contact.ToolbarAction
+import top.mcxiafeng.badger.ui.components.BadgerSearchField
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
-import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
+import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
-import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
-import top.yukonga.miuix.kmp.basic.DropdownImpl
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-@Composable
-internal fun PersonSelectionAddMenu(enabled: Boolean, onCollection: () -> Unit, onTag: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        ToolbarAction(Icons.Default.Add, "添加到…", enabled = enabled, onClick = {
-            open = true
-            Log.d("BatchPickerTester", "Opened batch destination menu")
-        })
-        OverlayListPopup(show = open, onDismissRequest = { open = false }) {
-            val options = listOf("名片夹" to onCollection, "标签" to onTag)
-            ListPopupColumn {
-                options.forEachIndexed { index, (label, action) ->
-                    DropdownImpl(text = label, optionSize = options.size, isSelected = false, index = index,
-                        onSelectedIndexChange = { open = false; action() })
-                }
-            }
-        }
-    }
-}
+private const val TAG = "BatchPickerTester"
+private val PickerContentMaxHeight = 336.dp
+private val SelectedIdsSaver = listSaver<Set<Long>, Long>(save = { it.toList() }, restore = { it.toSet() })
+private val TagDotSize = 12.dp
 
-/**
- * 批量"添加到名片夹"弹窗（多选模式专用）。
- *
- * 与单联系人 [top.mcxiafeng.badger.pages.person.contact.CollectionPickerDialog] 的 diff 语义
- * （勾/取消 = 加入/移出）不同：批量场景下各位联系人已有归属各不相同，无法统一预勾选，
- * 因此这里只做纯添加——勾选的名片夹会应用到全部选中联系人，不做任何移除。
- * 数据由 [PersonViewModel] 的 StateFlow 提供，新建走 ViewModel，弹窗本身不接触 Repository。
- *
- * @param count 当前选中的联系人数
- * @param collections 名片夹列表；null 表示首次加载中
- * @param onCreateCollection 新建名片夹（返回新 id，弹窗自动勾选）
- * @param onConfirm 确认回调，参数为勾选的名片夹 ID 列表
- */
+private data class BatchOption(val id: Long, val name: String, val description: String? = null, val color: Color? = null)
+
 @Composable
 internal fun BatchCollectionPickerDialog(
-    count: Int,
-    collections: List<CardCollection>?,
-    onCreateCollection: suspend (String) -> Long,
-    onDismiss: () -> Unit,
-    onConfirm: (List<Long>) -> Unit,
+    selection: PersonSelectionState, collections: List<CardCollection>?, onCreate: (String) -> Unit, onCreationConsumed: () -> Unit,
+    onDismiss: () -> Unit, onConfirm: (List<Long>) -> Unit,
 ) {
-    val checkedMap = remember { mutableStateMapOf<Long, Boolean>() }
-    val checkedCount = checkedMap.values.count { it }
-    TextEditingWindowDialog(show = true, title = "添加到名片夹",
-        summary = if (checkedCount == 0) "请勾选要加入的名片夹（将应用到 $count 位联系人）"
-        else "已选 $checkedCount 个，将应用到 $count 位联系人",
-        onDismissRequest = onDismiss) {
-        BatchPickerBody(list = {
-            when {
-                collections == null -> BatchPickerLoading()
-                collections.isEmpty() -> BatchPickerEmpty("暂无名片夹，先新建一个吧")
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
-                    contentPadding = PaddingValues(top = 8.dp + BadgerSpacing.scrollContentTopGap, bottom = 8.dp),
-                ) {
-                    items(collections, key = { it.id }) { collection ->
-                        val checked = checkedMap[collection.id] == true
-                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                state = if (checked) ToggleableState.On else ToggleableState.Off,
-                                onClick = { checkedMap[collection.id] = !checked },
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text = collection.name, style = MiuixTheme.textStyles.body1)
-                                if (!collection.description.isNullOrBlank()) {
-                                    Text(text = collection.description, style = MiuixTheme.textStyles.body2,
-                                        color = MiuixTheme.colorScheme.onBackgroundVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }, footer = {
-            Spacer(modifier = Modifier.height(8.dp))
-            BatchPickerCreateRow(fieldLabel = "新名片夹名称", actionLabel = "新建名片夹", onCreate = onCreateCollection) { id ->
-                checkedMap[id] = true
-                Log.d("BatchPickerTester", "New collection auto-checked; id=$id")
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            BatchPickerButtonRow(enabled = checkedCount > 0, onDismiss = onDismiss, onConfirm = {
-                val selected = checkedMap.filterValues { it }.keys.toList()
-                if (selected.isNotEmpty()) onConfirm(selected)
-            })
-        })
-    }
+    val options = remember(collections) { collections?.map { BatchOption(it.id, it.name, it.description) } }
+    BatchPickerDialog(selection, options, "加入名片夹", "名片夹", onCreate, onCreationConsumed, onDismiss, onConfirm)
 }
 
-/**
- * 批量"打标签"弹窗（多选模式专用）。
- *
- * 视觉沿用单联系人 [top.mcxiafeng.badger.pages.person.contact.TagPickerDialog] 的
- * FlowRow 色块风格，但语义为纯添加：勾选的标签应用到全部选中联系人，
- * 已挂该标签的联系人由数据层跳过（保留原 source/confidence 元数据），不做移除。
- *
- * @param count 当前选中的联系人数
- * @param tags 标签列表；null 表示首次加载中
- * @param onCreateTag 新建标签（返回新 id，弹窗自动勾选）
- * @param onConfirm 确认回调，参数为勾选的标签 ID 列表
- */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BatchTagPickerDialog(
-    count: Int,
-    tags: List<Tag>?,
-    onCreateTag: suspend (String) -> Long,
-    onDismiss: () -> Unit,
-    onConfirm: (List<Long>) -> Unit,
+    selection: PersonSelectionState, tags: List<Tag>?, onCreate: (String) -> Unit, onCreationConsumed: () -> Unit,
+    onDismiss: () -> Unit, onConfirm: (List<Long>) -> Unit,
 ) {
-    val checkedMap = remember { mutableStateMapOf<Long, Boolean>() }
-    val checkedCount = checkedMap.values.count { it }
-    TextEditingWindowDialog(show = true, title = "打标签",
-        summary = if (checkedCount == 0) "请勾选要添加的标签（将应用到 $count 位联系人）"
-        else "已选 $checkedCount 个，将应用到 $count 位联系人",
-        onDismissRequest = onDismiss) {
-        BatchPickerBody(list = {
-            when {
-                tags == null -> BatchPickerLoading()
-                tags.isEmpty() -> BatchPickerEmpty("暂无标签，先新建一个吧")
-                else -> FlowRow(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    tags.forEach { tag ->
-                        val checked = checkedMap[tag.id] == true
-                        Box(
-                            modifier = Modifier
-                                .clip(BadgerShapes.rounded(10.dp))
-                                .background(
-                                    if (checked) MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                    else MiuixTheme.colorScheme.surfaceContainer
-                                )
-                                .toggleable(value = checked, onValueChange = { checkedMap[tag.id] = it })
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                // Color(tag.color) 在 Long = 0x00000000 时全透明，直接使用原色避免叠加 alpha 的透明陷阱
-                                Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(Color(tag.color)))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(text = tag.name, style = MiuixTheme.textStyles.body2,
-                                    color = if (checked) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface)
-                                if (checked) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Icon(imageVector = Icons.Default.Check, contentDescription = "已选中",
-                                        tint = MiuixTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        }
-                    }
+    val options = remember(tags) { tags?.map { BatchOption(it.id, it.name, color = Color(it.color)) } }
+    BatchPickerDialog(selection, options, "添加标签", "标签", onCreate, onCreationConsumed, onDismiss, onConfirm)
+}
+
+@Composable
+private fun BatchPickerDialog(
+    selection: PersonSelectionState, options: List<BatchOption>?, title: String, targetName: String,
+    onCreate: (String) -> Unit, onCreationConsumed: () -> Unit, onDismiss: () -> Unit, onConfirm: (List<Long>) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var checked by rememberSaveable(stateSaver = SelectedIdsSaver) { mutableStateOf(emptySet<Long>()) }
+    val selected = remember(options, checked) {
+        options.orEmpty().mapNotNullTo(mutableSetOf()) { option -> option.id.takeIf { it in checked } }
+    }
+    var createExpanded by rememberSaveable { mutableStateOf(false) }
+    var createName by rememberSaveable { mutableStateOf("") }
+    val creation = selection.targetCreation
+    val creating = creation == BatchTargetCreation.Creating
+    LaunchedEffect(creation) {
+        if (creation is BatchTargetCreation.Created) {
+            checked = checked + creation.id
+            query = ""
+            createName = ""
+            createExpanded = false
+            onCreationConsumed()
+        }
+    }
+    val term = query.trim()
+    val results = remember(options, term) { options?.filter { it.name.contains(term, ignoreCase = true) } }
+    val busy = selection.applying || creating
+    val dismiss = { if (!busy) onDismiss() }
+    BatchPickerWindow(targetName, busy, dismiss) {
+        val focus = LocalFocusManager.current
+        BatchPickerOptions(results, selected, targetName, term.isNotEmpty(), !busy, selection.batchError,
+            onToggle = { id ->
+                checked = if (id in checked) checked - id else checked + id
+                Log.d(TAG, "Batch target selection changed; count=${checked.size}")
+            }) {
+            if (!options.isNullOrEmpty()) {
+                BadgerSearchField(query, { query = it }, onSearch = { focus.clearFocus() }, label = "搜索$targetName")
+            }
+            Text("${selection.ids.size} 位联系人 · 已选 ${selected.size} 个$targetName", style = MiuixTheme.textStyles.body2)
+            selection.batchError?.let { BatchPickerError(it) }
+            BatchPickerCreateRow(targetName, createName, createExpanded, busy, creation,
+                onExpand = { createExpanded = true }, onNameChange = { createName = it }, onCreate = {
+                    focus.clearFocus()
+                    onCreate(createName)
+                })
+        }
+        BatchPickerButtons(title, busy, selection.applying, selected.isNotEmpty(), dismiss) {
+            focus.clearFocus()
+            onConfirm(selected.toList())
+        }
+    }
+}
+
+@Composable
+private fun BatchPickerWindow(targetName: String, busy: Boolean, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    TextEditingWindowDialog(show = true, title = "选择$targetName", onDismissRequest = dismiss) {
+        // Consume back in this window before Miuix starts moving a panel that must stay open.
+        NavigationBackHandler(
+            state = rememberNavigationEventState(currentInfo = NavigationEventInfo.None),
+            isBackEnabled = busy,
+            onBackCompleted = { Log.d(TAG, "Back deferred while writing batch changes") },
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(BadgerSpacing.sm), content = content)
+    }
+}
+
+@Composable
+private fun ColumnScope.BatchPickerOptions(
+    options: List<BatchOption>?, checked: Set<Long>, targetName: String, filtering: Boolean, enabled: Boolean,
+    error: String?, onToggle: (Long) -> Unit, header: @Composable () -> Unit,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(error) { if (error != null) listState.scrollToItem(0) }
+    LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = PickerContentMaxHeight),
+        state = listState, contentPadding = PaddingValues(top = BadgerSpacing.scrollContentTopGap)) {
+        item(key = "controls") { header() }
+        when {
+            options == null -> item(key = "status") {
+                Box(Modifier.fillMaxWidth().heightIn(min = BadgerSize.minimumTouchTarget), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(BadgerSpacing.xl))
                 }
             }
-        }, footer = {
-            Spacer(modifier = Modifier.height(8.dp))
-            BatchPickerCreateRow(fieldLabel = "新标签名", actionLabel = "新建标签", onCreate = onCreateTag) { id ->
-                checkedMap[id] = true
-                Log.d("BatchPickerTester", "New tag auto-checked; id=$id")
+            options.isEmpty() -> item(key = "status") {
+                Text(if (filtering) "未找到匹配的$targetName" else "还没有$targetName",
+                    Modifier.fillMaxWidth().padding(vertical = BadgerSpacing.md),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            BatchPickerButtonRow(enabled = checkedCount > 0, onDismiss = onDismiss, onConfirm = {
-                val selected = checkedMap.filterValues { it }.keys.toList()
-                if (selected.isNotEmpty()) onConfirm(selected)
-            })
-        })
+            else -> items(options, key = { it.id }) { option ->
+                BatchPickerOptionRow(option, option.id in checked, enabled, onToggle = { onToggle(option.id) })
+            }
+        }
     }
 }
 
 @Composable
-private fun BatchPickerBody(list: @Composable () -> Unit, footer: @Composable () -> Unit) {
-    Column {
-        Box(Modifier.weight(1f, fill = false)) { list() }
-        footer()
+private fun BatchPickerOptionRow(option: BatchOption, checked: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = BadgerSize.minimumTouchTarget)
+        .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() })
+        .padding(horizontal = BadgerSpacing.sm, vertical = BadgerSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.md), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(state = if (checked) ToggleableState.On else ToggleableState.Off, onClick = null,
+            enabled = enabled, modifier = Modifier.clearAndSetSemantics {})
+        option.color?.let { Box(Modifier.size(TagDotSize).clip(CircleShape).background(it)) }
+        Column(Modifier.weight(1f)) {
+            Text(option.name, style = MiuixTheme.textStyles.body1)
+            if (!option.description.isNullOrBlank()) Text(option.description, style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        }
     }
 }
 
-@Composable
-private fun BatchPickerLoading() {
-    Box(modifier = Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(modifier = Modifier.size(32.dp))
-    }
-}
-
-@Composable
-private fun BatchPickerEmpty(text: String) {
-    Box(modifier = Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
-    }
-}
-
-/**
- * 批量弹窗共用的"新建行"：点击展开输入框，创建成功后回调 [onCreated] 自动勾选新项。
- * [onCreate] 返回非正 id 时视为失败，保留输入现场供重试。
- */
 @Composable
 private fun BatchPickerCreateRow(
-    fieldLabel: String,
-    actionLabel: String,
-    onCreate: suspend (String) -> Long,
-    onCreated: (Long) -> Unit,
+    targetName: String, name: String, expanded: Boolean, busy: Boolean, creation: BatchTargetCreation,
+    onExpand: () -> Unit, onNameChange: (String) -> Unit, onCreate: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    var expanded by remember { mutableStateOf(false) }
-    var name by rememberSaveable { mutableStateOf("") }
-    var creating by remember { mutableStateOf(false) }
-    var createFailed by remember { mutableStateOf(false) }
-    if (expanded) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextField(value = name, onValueChange = { name = it }, label = fieldLabel,
-                modifier = Modifier.weight(1f), singleLine = true)
-            TextButton(text = if (creating) "创建中…" else "创建", enabled = name.isNotBlank() && !creating, onClick = {
-                creating = true
-                createFailed = false
-                scope.launch {
-                    try {
-                        val id = onCreate(name.trim())
-                        if (id > 0) {
-                            onCreated(id)
-                            name = ""
-                            expanded = false
-                            Log.d("BatchPickerTester", "Created target in batch picker; id=$id")
-                        } else {
-                            createFailed = true
-                            Log.e("BatchPickerTester", "Create target failed in batch picker; non-positive id")
-                        }
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        createFailed = true
-                        Log.e("BatchPickerTester", "Create target failed in batch picker", error)
-                    } finally {
-                        creating = false
-                    }
-                }
-            })
-        }
-        if (createFailed) Text("创建失败，请重试", color = MiuixTheme.colorScheme.error)
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth()
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = LocalIndication.current) { expanded = true }
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(imageVector = Icons.Default.Add, contentDescription = actionLabel,
-                tint = MiuixTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(text = actionLabel, color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.body2)
-        }
+    if (!expanded) {
+        BadgerTextAction("新建$targetName", enabled = !busy, onClick = onExpand)
+        return
     }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.sm)) {
+        TextField(value = name, onValueChange = onNameChange, label = "新${targetName}名称",
+            modifier = Modifier.weight(1f), enabled = !busy, singleLine = true)
+        TextButton(text = if (creation == BatchTargetCreation.Creating) "创建中…" else "创建",
+            enabled = name.isNotBlank() && !busy, onClick = onCreate)
+    }
+    if (creation == BatchTargetCreation.Failed) BatchPickerError("创建失败，请重试")
 }
 
 @Composable
-private fun BatchPickerButtonRow(enabled: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-        TextButton(text = "确定", onClick = onConfirm, enabled = enabled, modifier = Modifier.weight(1f),
-            colors = ButtonDefaults.textButtonColorsPrimary())
+private fun BatchPickerError(message: String) {
+    Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MiuixTheme.colorScheme.error)
+}
+
+@Composable
+private fun BatchPickerButtons(
+    action: String, busy: Boolean, applying: Boolean, hasSelection: Boolean,
+    onDismiss: () -> Unit, onConfirm: () -> Unit,
+) {
+    val insideMargin = PaddingValues(horizontal = BadgerSpacing.sm, vertical = BadgerSpacing.xs)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.md),
+        verticalAlignment = Alignment.CenterVertically) {
+        TextButton(text = "取消", onClick = onDismiss, enabled = !busy, modifier = Modifier.weight(1f),
+            minHeight = BadgerSize.minimumTouchTarget, insideMargin = insideMargin)
+        TextButton(text = if (applying) "正在添加…" else action, onClick = onConfirm,
+            enabled = !busy && hasSelection, modifier = Modifier.weight(1f), minHeight = BadgerSize.minimumTouchTarget,
+            insideMargin = insideMargin, colors = ButtonDefaults.textButtonColorsPrimary())
     }
 }

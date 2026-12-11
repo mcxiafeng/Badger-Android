@@ -7,23 +7,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
@@ -31,7 +24,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.runtime.Composable
@@ -39,7 +31,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -51,7 +42,6 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.AppViewModel
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.LetterCount
@@ -62,7 +52,6 @@ import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.UserProfile
 import top.mcxiafeng.badger.pages.account.AccountViewModel
 import top.mcxiafeng.badger.pages.account.rememberSyncToastRefresh
-import top.mcxiafeng.badger.pages.person.contact.ToolbarAction
 import top.mcxiafeng.badger.ui.LocalFloatingBarBottomPadding
 import top.mcxiafeng.badger.ui.LocalMainNavBarHidden
 import top.mcxiafeng.badger.ui.components.SkeletonListPlaceholder
@@ -70,7 +59,6 @@ import top.mcxiafeng.badger.ui.components.WorkspacePullRefresh
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.components.BadgerFloatingActionButton
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.mcxiafeng.badger.ui.glass.GlassActionGroup
 import top.mcxiafeng.badger.ui.navigation.SearchEntryButton
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -87,14 +75,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun PersonRoute(
-    accountSync: AccountViewModel, onScan: () -> Unit, onCreateContact: () -> Unit,
+    accountSync: AccountViewModel, isActive: Boolean, onScan: () -> Unit, onCreateContact: () -> Unit,
     onContactClick: (Long) -> Unit, onSearch: () -> Unit, onImport: () -> Unit,
 ) {
     val viewModel: PersonViewModel = hiltViewModel()
     val appViewModel: AppViewModel = hiltViewModel()
     val tick by appViewModel.userProfileTick.collectAsStateWithLifecycle()
     LaunchedEffect(tick) { viewModel.refreshUserProfile() }
-    PersonScreen(viewModel, onScan, onCreateContact, onContactClick, onSearch, accountSync, onImport)
+    PersonScreen(viewModel, onScan, onCreateContact, onContactClick, onSearch, accountSync, onImport, isActive)
 }
 
 @Composable
@@ -102,7 +90,7 @@ internal fun PersonScreen(
     viewModel: PersonViewModel, onScan: () -> Unit, onCreateContact: () -> Unit,
     onContactClick: (Long) -> Unit, onSearch: () -> Unit,
     accountSync: AccountViewModel? = null,
-    onImport: (() -> Unit)? = null,
+    onImport: (() -> Unit)? = null, isActive: Boolean = true,
 ) {
     val session by viewModel.pagingSession.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
@@ -110,14 +98,16 @@ internal fun PersonScreen(
     val listState = rememberLazyListState()
     val onRefresh = if (accountSync?.canRefresh == true) rememberSyncToastRefresh(accountSync) else null
     val mainNavHidden = LocalMainNavBarHidden.current
-    LaunchedEffect(selection.enabled) {
-        mainNavHidden.value = selection.enabled
-        Log.d("PersonPageTester", "Selection immersive request; hideMainNav=${selection.enabled}")
+    val batchVisibility = rememberSelectionActionsVisibility(selection.enabled)
+    val hideMainNav = batchVisibility.currentState || batchVisibility.targetState
+    LaunchedEffect(hideMainNav) {
+        mainNavHidden.value = hideMainNav
+        Log.d("PersonPageTester", "Selection immersive request; hideMainNav=$hideMainNav")
     }
-    BackHandler(enabled = selection.enabled, onBack = viewModel::exitSelection)
+    BackHandler(enabled = isActive && selection.enabled, onBack = viewModel::exitSelection)
     Scaffold(topBar = { PersonTopBar(viewModel, selection, contactCount, onSearch, onCreateContact, onImport) },
-        floatingActionButton = { PersonScanButton(!selection.enabled, onScan) },
-        bottomBar = { if (selection.enabled) PersonSelectionActionBar(viewModel, selection) }) { padding ->
+        floatingActionButton = { PersonScanButton(!hideMainNav, onScan) },
+        bottomBar = { PersonSelectionActionBar(viewModel, selection, batchVisibility) }) { padding ->
         val modifier = Modifier.fillMaxSize()
         val canPull = onRefresh != null && !selection.enabled
         val content: @Composable () -> Unit = {
@@ -146,7 +136,7 @@ private fun PersonTopBar(
         SmallTopAppBar(
             title = if (selection.applying) "正在添加…" else "已选择 ${selection.ids.size} 项",
             navigationIcon = {
-                IconButton(onClick = viewModel::exitSelection, enabled = !selection.applying,
+                IconButton(onClick = viewModel::exitSelection, enabled = !selection.applying && !selection.deleting,
                     minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
                     Icon(Icons.Default.Close, "取消")
                 }
@@ -198,9 +188,8 @@ internal fun PersonMoreMenu(
 
 @Composable
 internal fun PersonSelectAllButton(viewModel: PersonViewModel, selection: PersonSelectionState) {
-    IconButton(onClick = {
-        if (!selection.selectingAll && !selection.deleting && !selection.applying) viewModel.toggleSelectAll()
-    },
+    IconButton(onClick = viewModel::toggleSelectAll,
+        enabled = !selection.selectingAll && !selection.deleting && !selection.applying,
         minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
         Icon(Icons.Default.CheckCircle,
             if (selection.selectingAll) "正在全选" else if (selection.allSelected) "取消全选" else "全选",
@@ -212,7 +201,7 @@ internal fun PersonSelectAllButton(viewModel: PersonViewModel, selection: Person
 private fun PersonScanButton(visible: Boolean, onScan: () -> Unit) {
     AnimatedVisibility(visible, enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
         BadgerFloatingActionButton(
-            onClick = onScan,
+            onClick = { if (visible) onScan() },
             modifier = Modifier.padding(bottom = LocalFloatingBarBottomPadding.current),
             icon = Icons.Outlined.QrCodeScanner,
             contentDescription = "扫码",
@@ -221,69 +210,12 @@ private fun PersonScanButton(visible: Boolean, onScan: () -> Unit) {
 }
 
 @Composable
-internal fun PersonSelectionActionBar(viewModel: PersonViewModel, selection: PersonSelectionState) {
-    var showDelete by remember { mutableStateOf(false) }
-    var showCollectionPicker by remember { mutableStateOf(false) }
-    var showTagPicker by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { Log.d("PersonPageTester", "Selection action bar docked; selected=${selection.ids.size}") }
-    // 多选模式底部功能栏：非悬浮、全宽贴底（替代原悬浮 FloatingToolbar），
-    // 背景画在导航栏 inset 避让之外，手势条下方保持同色延伸。
-    val actionsEnabled = selection.ids.isNotEmpty() && !selection.selectingAll &&
-        !selection.deleting && !selection.applying
-    Column(Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.surfaceContainer)) {
-        HorizontalDivider()
-        Box(Modifier.fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-            .padding(vertical = BadgerSpacing.xs), contentAlignment = Alignment.Center) {
-            Row {
-                PersonSelectionAddMenu(actionsEnabled,
-                    onCollection = { showCollectionPicker = true }, onTag = { showTagPicker = true })
-                ToolbarAction(Icons.Default.Delete, "删除", tint = MiuixTheme.colorScheme.error,
-                    enabled = actionsEnabled, onClick = { showDelete = true })
-            }
-        }
-    }
-    if (showDelete) PersonDeleteDialog(selection.ids.size, onDismiss = { showDelete = false }, onConfirm = {
-        showDelete = false
-        scope.launch { viewModel.deleteSelectedContacts() }
-    })
-    if (showCollectionPicker) {
-        val collections by viewModel.pickerCollections.collectAsStateWithLifecycle()
-        LaunchedEffect(Unit) { Log.d("PersonPageTester", "Batch collection picker opened; selected=${selection.ids.size}") }
-        BatchCollectionPickerDialog(
-            count = selection.ids.size,
-            collections = collections,
-            onCreateCollection = viewModel::createPickerCollection,
-            onDismiss = { showCollectionPicker = false },
-            onConfirm = { ids ->
-                showCollectionPicker = false
-                viewModel.addSelectedToCollections(ids)
-            },
-        )
-    }
-    if (showTagPicker) {
-        val tags by viewModel.pickerTags.collectAsStateWithLifecycle()
-        LaunchedEffect(Unit) { Log.d("PersonPageTester", "Batch tag picker opened; selected=${selection.ids.size}") }
-        BatchTagPickerDialog(
-            count = selection.ids.size,
-            tags = tags,
-            onCreateTag = viewModel::createPickerTag,
-            onDismiss = { showTagPicker = false },
-            onConfirm = { ids ->
-                showTagPicker = false
-                viewModel.tagSelectedContacts(ids)
-            },
-        )
-    }
-}
-
-@Composable
 internal fun PersonPagingContent(
     viewModel: PersonViewModel, session: PersonPagingSession, listState: LazyListState,
     onContactClick: (Long) -> Unit, onAddContact: (() -> Unit)? = null, canPull: Boolean = false,
-    onShareOpened: () -> Unit = {},
+    onContactMenuOpen: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(), pageHeader: (@Composable () -> Unit)? = null,
+    resultsHeader: (@Composable () -> Unit)? = null,
 ) {
     var shareContact by remember(session) { mutableStateOf<Contact?>(null) }
     var contactToDelete by remember(session) { mutableStateOf<Contact?>(null) }
@@ -301,17 +233,21 @@ internal fun PersonPagingContent(
             .distinctUntilChanged().collect(viewModel::updateLoadedContactIds)
     }
     if (rows.itemCount == 0) {
-        PersonEmptyContent(profile, rows.loadState.refresh, rows::retry, onAddContact, onContactClick, canPull, contentPadding, pageHeader)
+        PersonEmptyContent(profile, rows.loadState.refresh, rows::retry, onAddContact, onContactClick, canPull, contentPadding, pageHeader, selection.enabled)
     } else {
-        PersonLoadedContent(viewModel, rows, listState, letters, sections, tags, profile, selection, anchor,
-            fixedItems, searching, onContactClick, contentPadding, pageHeader, onShare = { contact ->
-                Log.d("PersonPageTester", "Opened contact sharing")
-                onShareOpened()
-                shareContact = contact
-            }, onDelete = { contact ->
-                Log.d("PersonPageTester", "Requested contact deletion; id=${contact.id}")
-                contactToDelete = contact
-            })
+        Column(Modifier.fillMaxSize()) {
+            resultsHeader?.invoke()
+            Box(Modifier.weight(1f)) {
+                PersonLoadedContent(viewModel, rows, listState, letters, sections, tags, profile, selection, anchor,
+                    fixedItems, searching, onContactClick, contentPadding, pageHeader, onContactMenuOpen, onShare = { contact ->
+                        Log.d("PersonPageTester", "Opened contact sharing")
+                            shareContact = contact
+                    }, onDelete = { contact ->
+                        Log.d("PersonPageTester", "Requested contact deletion; id=${contact.id}")
+                        contactToDelete = contact
+                    })
+            }
+        }
     }
     shareContact?.let { contact ->
         PersonContactShareDialog(contact, viewModel, onDismiss = { shareContact = null })
@@ -327,7 +263,7 @@ internal fun PersonPagingContent(
 @Composable
 private fun PersonEmptyContent(profile: UserProfile?, refresh: LoadState,
     retry: () -> Unit, onAddContact: (() -> Unit)?, onContactClick: (Long) -> Unit, canPull: Boolean,
-    contentPadding: PaddingValues, pageHeader: (@Composable () -> Unit)?,
+    contentPadding: PaddingValues, pageHeader: (@Composable () -> Unit)?, selecting: Boolean,
 ) {
     val emptyPull = if (canPull) {
         // Dispatch the gesture to the refresh container without moving the empty content.
@@ -336,7 +272,7 @@ private fun PersonEmptyContent(profile: UserProfile?, refresh: LoadState,
     Column(Modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding(),
         bottom = contentPadding.calculateBottomPadding() + LocalFloatingBarBottomPadding.current).then(emptyPull)) {
         pageHeader?.invoke()
-        if (onAddContact != null) MyProfileHeader(profile) { onContactClick(MY_CONTACT_ID) }
+        if (onAddContact != null) MyProfileHeader(profile, onClick = profileAction(selecting, onContactClick))
         if (refresh is LoadState.Loading) {
             // Paging 首帧加载：骨架行与联系人行（头像+姓名+备注）同构，替代转圈
             SkeletonListPlaceholder(modifier = Modifier.weight(1f).fillMaxSize())
@@ -355,7 +291,7 @@ private fun PersonLoadedContent(
     letters: List<LetterCount>, sections: List<PersonContactSection>, tags: Map<Long, List<Tag>>, profile: UserProfile?,
     selection: PersonSelectionState, anchor: PersonScrollAnchor, fixedItems: Int, searching: Boolean,
     onContactClick: (Long) -> Unit, contentPadding: PaddingValues, pageHeader: (@Composable () -> Unit)?,
-    onShare: (Contact) -> Unit, onDelete: (Contact) -> Unit = {},
+    onContactMenuOpen: () -> Unit, onShare: (Contact) -> Unit, onDelete: (Contact) -> Unit = {},
 ) {
     val showIndex = !selection.enabled && !searching
     val gutter = if (showIndex) BadgerSize.indexRailWidth else BadgerSpacing.xs
@@ -373,10 +309,16 @@ private fun PersonLoadedContent(
                 bottom = bottomPadding + clearance)) {
             if (pageHeader != null) item(key = "page_title", contentType = "page_header") { pageHeader() }
             if (!searching) item(key = "my_profile") {
-                Box(Modifier.padding(end = gutter)) { MyProfileHeader(profile) { onContactClick(MY_CONTACT_ID) } }
+                Box(Modifier.padding(end = gutter)) {
+                    MyProfileHeader(profile, onClick = profileAction(selection.enabled, onContactClick))
+                }
             }
             personRows(rows, sectionStarts, letterStarts, searching, tags, selection,
-                Modifier.padding(end = gutter), viewModel::toggleSelection, onContactClick, onShare, onDelete)
+                Modifier.padding(end = gutter), viewModel::toggleSelection, onContactClick, onShare, onDelete, onContactMenuOpen,
+                onSelect = { id ->
+                    Log.d("PersonPageTester", "Entered multi-select from a contact row")
+                    viewModel.enterSelection(setOf(id))
+                })
         }
         if (showIndex) ContactLetterIndex(letters, listState, fixedItems, fixedItems - 1,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(
@@ -394,6 +336,7 @@ private fun LazyListScope.personRows(
     rows: LazyPagingItems<PersonContactRow>, sections: Map<Int, PersonContactSection>, letters: Map<Int, String>,
     searching: Boolean, tags: Map<Long, List<Tag>>, selection: PersonSelectionState, modifier: Modifier,
     onToggle: (Long) -> Unit, onContactClick: (Long) -> Unit, onShare: (Contact) -> Unit, onDelete: (Contact) -> Unit,
+    onContactMenuOpen: () -> Unit, onSelect: (Long) -> Unit,
 ) {
     items(count = rows.itemCount, key = rows.itemKey { it.key }, contentType = { "contact" }) { index ->
         val row = rows[index]
@@ -406,12 +349,17 @@ private fun LazyListScope.personRows(
                     Log.d("PersonPageTester", "Contact row action; selecting=${selection.enabled}")
                     if (selection.enabled) onToggle(row.contact.id) else onContactClick(row.contact.id)
                 },
+                onSelect = { onSelect(row.contact.id) },
+                onMenuOpen = onContactMenuOpen,
                 onShare = { onShare(row.contact) },
                 onDelete = { onDelete(row.contact) },
             )
         }
     }
 }
+
+private fun profileAction(selecting: Boolean, onContactClick: (Long) -> Unit): (() -> Unit)? =
+    if (selecting) null else { { onContactClick(MY_CONTACT_ID) } }
 
 private fun sectionStarts(sections: List<PersonContactSection>): Map<Int, PersonContactSection> = buildMap {
     var offset = 0

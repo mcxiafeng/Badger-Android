@@ -584,9 +584,10 @@ private fun ClassicMainTabBar(pagerState: PagerState, scope: CoroutineScope) {
 
 @RequiresApi(Build.VERSION_CODES.R)
 @Composable
-private fun MainContactsTab(navController: NavController, accountSync: AccountViewModel) {
+private fun MainContactsTab(navController: NavController, accountSync: AccountViewModel, isActive: Boolean) {
     PersonRoute(
         accountSync = accountSync,
+        isActive = isActive,
         onScan = { navController.pushUnique(Route.Scanner()) },
         onImport = {
             Log.d("AppTester", "Open QQ friend import page")
@@ -648,7 +649,8 @@ private fun MainTabContent(
                 onNavigateToAddPlatform = { navController.pushUnique(Route.AddPlatform(MY_CONTACT_ID)) },
             )
         }
-        MainTab.CONTACTS -> MainContactsTab(navController, accountSync)
+        MainTab.CONTACTS -> MainContactsTab(navController, accountSync,
+            isActive = pagerState.currentPage == page && navController.backStack.lastOrNull() == Route.MainTabs)
         MainTab.TODOS -> TodoRoute(onEdit = {
             Log.d("AppTester", "打开待办编辑页；new=${it.isEmpty()}")
             navController.pushUnique(Route.TodoEditor(it))
