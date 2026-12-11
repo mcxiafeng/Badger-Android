@@ -496,14 +496,19 @@ class RollingUpdateTests(unittest.TestCase):
             self.tags.setdefault(tag, self.rolling["target_commitish"])
 
     def mutate_api(self, *args):
-        if args[:2] == ("api", "-X") and "sha" in args:
-            sha = args[args.index("sha") + 1]
-            ref = args[args.index("ref") + 1] if "ref" in args else args[3]
-            match = rc.room_schema.TAG_PATTERN.fullmatch(ref.rsplit("/", 1)[-1])
-            if match:
-                self.room_refs[int(match[1])] = sha
-            else:
-                self.tags[rc.FOXFIRE_TAG] = sha
+        self.assertEqual(args[:2], ("api", "-X"))
+        fields = {}
+        for flag, field in zip(args[4::2], args[5::2], strict=True):
+            key, value = field.split("=", 1)
+            self.assertIn(flag, ("-f", "-F"))
+            fields[key] = value
+        sha = fields["sha"]
+        ref = fields.get("ref", args[3])
+        match = rc.room_schema.TAG_PATTERN.fullmatch(ref.rsplit("/", 1)[-1])
+        if match:
+            self.room_refs[int(match[1])] = sha
+        else:
+            self.tags[rc.FOXFIRE_TAG] = sha
         return ""
 
     def publish_rolling(self, item):
@@ -546,10 +551,10 @@ class RollingUpdateTests(unittest.TestCase):
 
         self.assertEqual(self.room_refs, {8: OTHER_SHA, 9: SHA})
         events = self.gh.mock_calls
-        previous_registration = next(i for i, call in enumerate(events) if "refs/tags/room-schema-v8" in call.args)
+        previous_registration = next(i for i, call in enumerate(events) if "ref=refs/tags/room-schema-v8" in call.args)
         hide = next(i for i, call in enumerate(events) if "--draft=true" in call.args)
         promotion = next(i for i, call in enumerate(events) if "--draft=false" in call.args)
-        new_registration = next(i for i, call in enumerate(events) if "refs/tags/room-schema-v9" in call.args)
+        new_registration = next(i for i, call in enumerate(events) if "ref=refs/tags/room-schema-v9" in call.args)
         self.assertLess(previous_registration, hide)
         self.assertLess(promotion, new_registration)
 
@@ -610,7 +615,7 @@ class RollingUpdateTests(unittest.TestCase):
         self.assertEqual(calls[0], ("edit", rc.FOXFIRE_TAG, "--draft=true"))
         self.assertEqual(self.gh.call.call_args_list[0].args,
                          ("api", "-X", "PATCH", "repos/owner/repo/git/refs/tags/foxfire",
-                          "-f", "sha", SHA, "-f", "force", "true"))
+                          "-f", f"sha={SHA}", "-F", "force=true"))
         self.assertEqual(calls[1][:4], ("edit", rc.FOXFIRE_TAG, "--title", rc.FOXFIRE_TITLE))
         self.assertEqual(calls[1][4], "--notes-file")
         deletes = [call for call in calls if call[0] == "delete-asset"]
@@ -656,7 +661,7 @@ class RollingUpdateTests(unittest.TestCase):
         self.publish()
         self.assertEqual(self.gh.call.call_args_list[0].args,
                          ("api", "-X", "POST", "repos/owner/repo/git/refs",
-                          "-f", "ref", "refs/tags/foxfire", "-f", "sha", SHA))
+                          "-f", "ref=refs/tags/foxfire", "-f", f"sha={SHA}"))
         self.assertEqual(self.operations(), ["edit", "edit", "upload", "edit"])
         self.assertEqual(self.tags[rc.FOXFIRE_TAG], SHA)
         self.assertFalse(self.rolling["draft"])

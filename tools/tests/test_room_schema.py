@@ -17,8 +17,8 @@ class RoomSchemaTests(unittest.TestCase):
         self.git.room_schema_refs.side_effect = lambda: dict(refs)
 
         def create(*args):
-            self.assertEqual(args, ("api", "-X", "POST", "repos/owner/repo/git/refs", "-f", "ref",
-                                    "refs/tags/room-schema-v8", "-f", "sha", SHA))
+            self.assertEqual(args, ("api", "-X", "POST", "repos/owner/repo/git/refs",
+                                    "-f", "ref=refs/tags/room-schema-v8", "-f", f"sha={SHA}"))
             refs[8] = SHA
 
         self.gh.call.side_effect = create
