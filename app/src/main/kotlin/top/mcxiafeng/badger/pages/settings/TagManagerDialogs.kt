@@ -82,10 +82,13 @@ internal fun TagManagerEditorDialog(
 @Composable
 private fun TagManagerDotSwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = BadgerSize.minimumTouchTarget)
-        .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = { visible ->
+            Log.d("TagManagerDialogsTester", "Contact list tag visibility draft: $visible")
+            onChange(visible)
+        }),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
-        Text("显示色点", style = MiuixTheme.textStyles.body1, modifier = Modifier.weight(1f))
+        Text("在联系人列表显示", style = MiuixTheme.textStyles.body1, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = null, enabled = enabled,
             modifier = Modifier.clearAndSetSemantics {})
     }

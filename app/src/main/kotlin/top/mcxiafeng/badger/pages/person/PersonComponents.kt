@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -30,8 +31,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.PersonContactSection
@@ -42,6 +46,7 @@ import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.mcxiafeng.badger.ui.components.ContactSuggestionRow
 import top.mcxiafeng.badger.ui.components.SuggestionSectionHeader
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
+import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
@@ -54,8 +59,9 @@ import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private const val MAX_TAG_DOTS = 3
+private const val MAX_TAG_CHIPS = 2
 private val TAG_DOT_SIZE = 8.dp
+
 @Composable
 internal fun MyProfileHeader(profile: UserProfile?, onClick: (() -> Unit)?) {
     BasicComponent(title = "我的名片", summary = profile?.name?.let { "查看和编辑 $it 的信息" } ?: "查看和编辑个人信息",
@@ -65,7 +71,7 @@ internal fun MyProfileHeader(profile: UserProfile?, onClick: (() -> Unit)?) {
 
 @Composable
 internal fun PersonContactItem(
-    contact: Contact, dots: List<Tag>, selection: PersonSelectionState, onClick: () -> Unit, onShare: () -> Unit,
+    contact: Contact, tags: List<Tag>, selection: PersonSelectionState, onClick: () -> Unit, onShare: () -> Unit,
     onSelect: () -> Unit, onMenuOpen: () -> Unit, onDelete: (() -> Unit)? = null,
 ) {
     val isSelected = contact.id in selection.ids
@@ -84,7 +90,7 @@ internal fun PersonContactItem(
                     contentDescription = null,
                     tint = selectionTint,
                     modifier = Modifier.size(BadgerSpacing.xl),
-                ) else PersonTagDots(dots)
+                ) else PersonTagChips(tags)
             },
             modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
                 if (selection.enabled) selected = isSelected
@@ -131,13 +137,50 @@ private fun PersonContactMenu(
 }
 
 @Composable
-private fun PersonTagDots(dots: List<Tag>) {
-    Row(horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
-        dots.take(MAX_TAG_DOTS).forEach { tag ->
-            Box(Modifier.size(TAG_DOT_SIZE).clip(CircleShape).background(Color(tag.color)))
+private fun PersonTagChips(tags: List<Tag>) {
+    if (tags.isEmpty()) return
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (tags.size > MAX_TAG_CHIPS) {
+            val hiddenCount = tags.size - 1
+            PersonTagChip(tags.first(), Modifier.weight(1f, fill = false))
+            Text(
+                "+$hiddenCount",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                modifier = Modifier.clearAndSetSemantics { contentDescription = "另有 $hiddenCount 个标签" },
+            )
+        } else {
+            // Share the trailing slot when both names are long; short chips keep their natural width.
+            tags.forEach { PersonTagChip(it, Modifier.weight(1f, fill = false)) }
         }
-        if (dots.size > MAX_TAG_DOTS) Text("+${dots.size - MAX_TAG_DOTS}", style = MiuixTheme.textStyles.footnote2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+    }
+}
+
+@Composable
+private fun PersonTagChip(tag: Tag, modifier: Modifier) {
+    val cs = MiuixTheme.colorScheme
+    val dotColor = Color(tag.color).let { if (it.alpha == 0f) cs.primary else it }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.xs),
+        modifier = modifier
+            .clip(BadgerShapes.Capsule)
+            .background(cs.surfaceVariant)
+            .padding(horizontal = BadgerSpacing.sm, vertical = BadgerSpacing.contactTagChipVerticalPadding),
+    ) {
+        Box(Modifier.size(TAG_DOT_SIZE).clip(CircleShape).background(dotColor))
+        Text(
+            tag.name,
+            style = MiuixTheme.textStyles.footnote2,
+            color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = BadgerSize.contactTagChipTextMaxWidth),
+        )
     }
 }
 

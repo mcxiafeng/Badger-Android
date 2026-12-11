@@ -295,7 +295,7 @@ internal fun TagManagerRow(
                 Text(tag.name, style = MiuixTheme.textStyles.body1)
                 Text(when (tag.source) { "ai" -> "AI 推荐"; "manual" -> "手动创建"; else -> "导入标签" },
                     style = MiuixTheme.textStyles.footnote1, color = cs.onSurfaceVariantSummary)
-                if (!tag.showDot) Text("色点已隐藏", style = MiuixTheme.textStyles.footnote1,
+                if (!tag.showDot) Text("已在联系人列表隐藏", style = MiuixTheme.textStyles.footnote1,
                     color = cs.onSurfaceVariantSummary)
             }
         }
