@@ -702,10 +702,10 @@ def move_rolling_tag(plan, resolved, gh):
     """Force-move the rolling tag ref to the planned SHA; create the ref when missing."""
     if resolved is None:
         gh.call("api", "-X", "POST", f"repos/{gh.repo}/git/refs",
-                "-f", "ref", f"refs/tags/{plan['tag']}", "-f", "sha", plan["sha"])
+                "-f", f"ref=refs/tags/{plan['tag']}", "-f", f"sha={plan['sha']}")
         return
     gh.call("api", "-X", "PATCH", f"repos/{gh.repo}/git/refs/tags/{plan['tag']}",
-            "-f", "sha", plan["sha"], "-f", "force", "true")
+            "-f", f"sha={plan['sha']}", "-F", "force=true")
 
 
 def stage_rolling_update(plan, release, git, gh, common):
@@ -750,7 +750,7 @@ def record_published_room_schema(schema, git, gh):
     ref = f"refs/tags/{room_schema.TAG_PREFIX}{schema['version']}"
     try:
         gh.call("api", "-X", "POST", f"repos/{gh.repo}/git/refs",
-                "-f", "ref", ref, "-f", "sha", schema["sha"])
+                "-f", f"ref={ref}", "-f", f"sha={schema['sha']}")
     except (ReleaseError, subprocess.TimeoutExpired):
         # A retry can observe a ref created before the previous request timed out.
         if not room_schema.match_schema(schema, room_schema.published_schemas(git)):
