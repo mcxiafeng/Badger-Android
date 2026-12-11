@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -118,7 +119,7 @@ class TagManagerScreenTest {
     }
 
     @Test
-    fun editorKeepsInputOnFailureAndNamedColorAndDotAreSavedTogether() {
+    fun editorKeepsInputOnFailureAndSavesColorAndListVisibilityTogether() {
         var saved: Triple<String, Long, Boolean>? = null
         compose.setContent {
             MiuixTheme {
@@ -129,14 +130,14 @@ class TagManagerScreenTest {
                 }
             }
         }
-        compose.onNode(hasSetTextAction()).performTextReplacement("新名称")
-        compose.onNodeWithContentDescription("绿色").performScrollTo().performClick()
-        compose.onNodeWithText("显示色点").performScrollTo().performClick()
+        val nameField = compose.onNodeWithContentDescription("标签名称")
+        nameField.performTextReplacement("新名称")
+        compose.onNodeWithContentDescription("颜色值").performScrollTo().performTextReplacement("#388E3C")
+        compose.onNodeWithText("在联系人列表显示").performScrollTo().performClick()
         compose.onNodeWithText("保存").performClick()
         compose.onNodeWithText("保存失败，请重试").performScrollTo().assertIsDisplayed()
         assertThat(saved).isEqualTo(Triple("新名称", 0xFF388E3CL, false))
-        compose.onNode(hasSetTextAction()).assertExists()
-        compose.onNode(hasSetTextAction() and hasText("新名称")).assertExists()
+        nameField.assert(hasSetTextAction() and hasText("新名称"))
     }
 
     @Test

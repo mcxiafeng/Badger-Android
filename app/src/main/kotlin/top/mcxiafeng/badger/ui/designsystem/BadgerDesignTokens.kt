@@ -21,6 +21,7 @@ object BadgerSpacing {
     val coverAvatarGap: Dp = 12.dp
     val scrollContentTopGap: Dp = 3.dp
     val settingsContentTopOffset: Dp = 5.dp
+    val contactTagChipVerticalPadding: Dp = 2.dp
 }
 
 object BadgerDesignUnits {
@@ -137,6 +138,7 @@ object BadgerSize {
     const val TOP_EFFECT_BOTTOM_PX = 400f
     const val TOP_EFFECT_REFERENCE_DENSITY = 2.625f
     val topEffectBottom: Dp = (TOP_EFFECT_BOTTOM_PX / TOP_EFFECT_REFERENCE_DENSITY).dp
+    val contactTagChipTextMaxWidth: Dp = 56.dp
     val contactShareQrMaxSize: Dp = 288.dp
     const val contactShareQrHeightFraction = 0.60f
     val coverHeight: Dp = 148.dp
