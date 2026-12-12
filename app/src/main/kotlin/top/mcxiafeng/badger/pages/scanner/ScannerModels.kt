@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.network.ContactType
 import top.mcxiafeng.badger.network.NetworkResolveResult
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
@@ -88,7 +89,9 @@ data class QrResolveState(
 data class SelectableField(
     val key: String,
     val label: String,
-    val value: String
+    val value: String,
+    /** 所属二维码；空值表示来自本张照片的文字识别。 */
+    val sourceCode: String? = null,
 )
 
 /**
@@ -140,6 +143,14 @@ internal fun ConflictTag() {
             .padding(horizontal = 6.dp, vertical = 2.dp)
     )
 }
+
+@Immutable
+internal data class ScanDuplicates(
+    val contact: Contact? = null,
+    val keys: Set<String> = emptySet(),
+    val conflicts: Map<String, ConflictFieldInfo> = emptyMap(),
+    val hasMergeableFields: Boolean = false,
+)
 
 /** 冲突字段信息（同 key 不同值） */
 @Immutable

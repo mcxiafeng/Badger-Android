@@ -6,6 +6,9 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,10 +44,8 @@ import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.MergeChoice
 import top.mcxiafeng.badger.network.ContactType
 import top.mcxiafeng.badger.network.adapter.PlatformAdapterRegistry
-import top.mcxiafeng.badger.ocr.ALIAS_TO_KEY_MAP
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
-import top.mcxiafeng.badger.ocr.PLATFORM_FIELDS
 import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.mcxiafeng.badger.ui.components.PlatformIcon
@@ -64,8 +65,9 @@ internal fun PhotoModeDialog(
     show: Boolean,
     qrCodeContents: List<String>,
     ocrExtractedInfo: ExtractedContactInfo?,
-    resolveStates: MutableMap<String, QrResolveState>,
-    ocrResolveStates: MutableMap<String, QrResolveState> = mutableStateMapOf(),
+    resolveStates: Map<String, QrResolveState>,
+    ocrResolveStates: Map<String, QrResolveState>,
+    mergedFields: List<SelectableField>,
     isProcessingPhoto: Boolean = false,
     photoNoResult: Boolean = false,
     duplicateFieldKeys: Set<String> = emptySet(),
@@ -94,138 +96,20 @@ internal fun PhotoModeDialog(
     val currentOcrInfo by rememberUpdatedState(ocrExtractedInfo)
 
     // 合并后的名字：所有来源（二维码+OCR网络）统一按优先级选择
-    val mergedName by remember {
+    val suggestedName by remember(resolveStates, ocrResolveStates) {
         derivedStateOf {
-            val allResults = resolveStates.values.mapNotNull { it.networkResult } +
-                    ocrResolveStates.values.mapNotNull { it.networkResult }
-            infoPriority.firstNotNullOfOrNull { type ->
-                allResults.firstOrNull { it.type == type && it.nickname.isNotBlank() }?.nickname
-            } ?: allResults.firstOrNull { it.nickname.isNotBlank() }?.nickname
-            ?: currentOcrInfo?.name
-            ?: resolveStates.values.mapNotNull { it.extractedInfo?.name }.firstOrNull { it.isNotBlank() }
-            ?: "未知联系人"
+            computeMergedName(resolveStates, ocrResolveStates, currentOcrInfo, infoPriority)
         }
     }
-
-    // 合并后的头像 URL：所有来源统一按优先级选择
-    val mergedAvatarUrl by remember {
+    val suggestedAvatar by remember(resolveStates, ocrResolveStates) {
         derivedStateOf {
-            val allResults = resolveStates.values.mapNotNull { it.networkResult } +
-                    ocrResolveStates.values.mapNotNull { it.networkResult }
-            infoPriority.firstNotNullOfOrNull { type ->
-                allResults.firstOrNull { it.type == type && it.avatarUrl.isNotBlank() }?.avatarUrl
-            } ?: allResults.firstOrNull { it.avatarUrl.isNotBlank() }?.avatarUrl
-            ?: currentOcrInfo?.avatarUrl
+            computeMergedAvatar(resolveStates, ocrResolveStates, currentOcrInfo, infoPriority)
         }
     }
 
     // 是否有任何二维码还在加载
-    val isAnyLoading by remember {
+    val isAnyLoading by remember(resolveStates) {
         derivedStateOf { resolveStates.values.any { it.isLoading } }
-    }
-
-    // 字段优先级（数值越小越靠前）
-    val fieldOrder = remember {
-        mapOf(
-            "qq" to 0, "bilibili" to 1, "wechat" to 2, "phone" to 3, "email" to 4,
-            "douyin" to 5, "weibo" to 6, "github" to 7, "telegram" to 8,
-            "xiaohongshu" to 9, "x" to 10, "facebook" to 11, "telegramGroup" to 12, "qqGroup" to 13, "website" to 14
-        )
-    }
-
-    // 合并字段列表：收集 → 按优先级排序 → 同key去重（website允许多个）
-    val mergedFields by remember {
-        derivedStateOf {
-            val fields = mutableListOf<SelectableField>()
-
-            // 从二维码/OCR 网络解析结果提取（统一逻辑）
-            val allNetworkResults = resolveStates.values.mapNotNull { it.networkResult } +
-                    ocrResolveStates.values.mapNotNull { it.networkResult }
-            Log.d("Tester", "PhotoModeDialog: allNetworkResults=${allNetworkResults.map { "${it.type}→${it.contactMap}" }}, resolveStates=${resolveStates.keys}")
-            for (result in allNetworkResults) {
-                if (result.type == ContactType.QQGroup) {
-                    result.contactMap["qqGroup"]?.let { fields.add(SelectableField("qqGroup", "QQ\u7fa4", it)) }
-                    continue
-                }
-                if (result.type == ContactType.TelegramGroup) {
-                    result.contactMap["telegramGroup"]?.let { fields.add(SelectableField("telegramGroup", "Telegram\u7fa4", it)) }
-                    continue
-                }
-                if (result.type == ContactType.None) continue
-                val def = PLATFORM_FIELDS.find { it.contactType == result.type } ?: continue
-                val value = result.contactMap[def.fieldKey] ?: continue
-                fields.add(SelectableField(def.fieldKey, def.displayName, value))
-            }
-
-            // \u4ece\u4e8c\u7ef4\u7801\u672c\u5730\u89e3\u6790\u7ed3\u679c\u63d0\u53d6\uff08parseLocalContent \u89e3\u6790\u7684 vCard/QQ\u53f7/\u624b\u673a\u53f7\u7b49\uff09
-            for (state in resolveStates.values) {
-                val info = state.extractedInfo ?: continue
-                info.phone?.let { phoneStr ->
-                    phoneStr.split(",", "\uff0c", ";", " ").filter { it.isNotBlank() }.forEachIndexed { idx, phone ->
-                        val key = if (idx == 0) "phone" else "phone_$idx"
-                        fields.add(SelectableField(key, "\u7535\u8bdd", phone.trim()))
-                    }
-                }
-                info.email?.let { fields.add(SelectableField("email", "\u90ae\u7bb1", it)) }
-                for ((key, value) in info.platforms) {
-                    val def = FIELD_DEF_MAP[key]
-                    fields.add(SelectableField(key, def?.displayName ?: key, value))
-                }
-            }
-
-            // 从 OCR 结果提取联系方式
-            currentOcrInfo?.let { info ->
-                // 系统字段：phone 可能是逗号分隔的多个号码，拆分处理
-                info.phone?.let { phoneStr ->
-                    phoneStr.split(",", "，", ";", " ").filter { it.isNotBlank() }.forEachIndexed { idx, phone ->
-                        val key = if (idx == 0) "phone" else "phone_$idx"
-                        fields.add(SelectableField(key, "电话", phone.trim()))
-                    }
-                }
-                info.email?.let { fields.add(SelectableField("email", "邮箱", it)) }
-                // 平台字段（通过注册表获取 displayName）
-                for ((key, value) in info.platforms) {
-                    val def = FIELD_DEF_MAP[key]
-                    fields.add(SelectableField(key, def?.displayName ?: key, value))
-                }
-                // otherInfo 中可映射到标准平台的字段
-                info.otherInfo.forEach { otherItem ->
-                    val colonIndex = otherItem.indexOfAny(charArrayOf(':', '：'))
-                    if (colonIndex > 0) {
-                        val key = otherItem.substring(0, colonIndex).lowercase().trim()
-                        val value = otherItem.substring(colonIndex + 1).trim()
-                        val fieldKey = ALIAS_TO_KEY_MAP[key]
-                        if (fieldKey != null && value.isNotBlank()) {
-                            val def = FIELD_DEF_MAP[fieldKey]
-                            fields.add(SelectableField(fieldKey, def?.displayName ?: fieldKey, value))
-                        }
-                    }
-                }
-            }
-
-            // 按优先级排序 → 同key去重 + 同value跨key去重（二维码结果优先于OCR误识别）
-            val sorted = fields.sortedBy { fieldOrder[it.key] ?: 99 }
-            Log.d("Tester", "PhotoModeDialog: sorted fields = ${sorted.map { "${it.key}=${it.value}" }}")
-            sorted
-                .fold(mutableListOf<SelectableField>() to (mutableSetOf<String>() to mutableSetOf<String>())) { (result, pair), field ->
-                    val (seen, seenValues) = pair
-                    // 所有字段都用 key:value 组合去重，允许同一平台多个不同值（如多个QQ号）
-                    val dedupeKey = "${field.key}:${field.value}"
-                    val valueKey = field.value
-                    if (dedupeKey !in seen && valueKey !in seenValues) {
-                        seen.add(dedupeKey)
-                        seenValues.add(valueKey)
-                        // 同 key 多值时加后缀区分（如 qq_1、qq_2）
-                        if (result.any { it.key == field.key }) {
-                            val idx = result.count { it.key == field.key || it.key.startsWith("${field.key}_") }
-                            result.add(field.copy(key = "${field.key}_$idx"))
-                        } else {
-                            result.add(field)
-                        }
-                    }
-                    result to (seen to seenValues)
-                }.first
-        }
     }
 
     // 字段勾选状态
@@ -235,16 +119,22 @@ internal fun PhotoModeDialog(
     // 当前显示冲突解决子对话框的字段 key
     var showConflictDialogFor by remember { mutableStateOf<String?>(null) }
     var showContactPicker by remember { mutableStateOf(false) }
-    // 初始化：非重复/非冲突字段自动勾选，重复/冲突字段不勾选
+    var editedSelection by remember { mutableStateOf(false) }
     LaunchedEffect(mergedFields, duplicateFieldKeys, conflictFieldMap) {
-        checkedFields.clear()
-        conflictResolutions.clear()
-        mergedFields.forEach { field ->
-            if (field.key !in duplicateFieldKeys && field.key !in conflictFieldMap) {
-                checkedFields.add(field.key)
-            }
-        }
+        val available = mergedFields.map { it.key }.toSet() - duplicateFieldKeys
+        checkedFields.retainAll(available)
+        conflictResolutions.keys.retainAll(conflictFieldMap.keys)
+        checkedFields.removeAll(conflictFieldMap.keys - conflictResolutions.keys)
+        if (!editedSelection) checkedFields.addAll(available - conflictFieldMap.keys)
     }
+    fun selectedInfo() = selectedPhotoInfo(
+        mergedFields, checkedFields, resolveStates, ocrResolveStates, currentOcrInfo, infoPriority,
+        qrCodeContents.firstOrNull().orEmpty(),
+    )
+
+    val selectedPreview = if (editedSelection) selectedInfo() else null
+    val mergedName = selectedPreview?.name ?: suggestedName
+    val mergedAvatarUrl = if (editedSelection) selectedPreview?.avatarUrl else suggestedAvatar
 
     // 防止处理中误触返回键关闭
     BackHandler(enabled = isProcessingPhoto) { /* 拦截返回键 */ }
@@ -372,6 +262,7 @@ internal fun PhotoModeDialog(
                         .fillMaxWidth()
                         .clip(BadgerShapes.rounded(8.dp))
                         .clickable {
+                            editedSelection = true
                             if (allFieldsChecked) {
                                 checkedFields.clear()
                                 conflictResolutions.clear()
@@ -450,8 +341,9 @@ internal fun PhotoModeDialog(
                                 .fillMaxWidth()
                                 .clip(BadgerShapes.Surface)
                                 .background(if (isChecked) MiuixTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent)
-                                .clickable(enabled = !isDuplicateField) {
-                                    if (isDuplicateField) return@clickable
+                                .heightIn(min = BadgerSize.minimumTouchTarget)
+                                .toggleable(value = isChecked, enabled = !isDuplicateField, role = Role.Checkbox) {
+                                    editedSelection = true
                                     if (isConflictField) {
                                         if (isChecked) {
                                             checkedFields.remove(field.key)
@@ -512,24 +404,7 @@ internal fun PhotoModeDialog(
                 TextButton(
                     text = "导入",
                     onClick = {
-                        val selectedPlatforms = mutableMapOf<String, String>()
-                        for (f in mergedFields) {
-                            if (f.key !in checkedFields) continue
-                            when {
-                                f.key == "phone" || f.key.startsWith("phone_") ->
-                                    selectedPlatforms[f.key] = f.value
-                                f.key == "email" || f.key.startsWith("email_") ->
-                                    selectedPlatforms[f.key] = f.value
-                                else -> selectedPlatforms[f.key] = f.value
-                            }
-                        }
-                        val info = ExtractedContactInfo(
-                            name = mergedName,
-                            platforms = selectedPlatforms,
-                            avatarUrl = mergedAvatarUrl,
-                            rawText = qrCodeContents.firstOrNull() ?: ""
-                        )
-                        Log.d("PhotoModeDialog", "导入到我的名片: checkedFields=$checkedFields")
+                        val info = selectedInfo()
                         onConfirm(listOf(("__merged__") to info), null, emptyMap(), markerConfig)
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -559,7 +434,7 @@ internal fun PhotoModeDialog(
                         )
                         Log.d(
                             "PhotoModeDialog",
-                            "重复联系人无可合并字段，点完成：contact=${existingContact.name}, marker=${markerConfig.tagName}"
+                            "重复联系人无可合并字段，启用标记=${markerConfig.enabled}"
                         )
                         onAttachToExisting(existingContact, info, markerConfig)
                     },
@@ -575,18 +450,7 @@ internal fun PhotoModeDialog(
                     TextButton(
                         text = "合并信息",
                         onClick = {
-                            val selectedPlatforms = mutableMapOf<String, String>()
-                            for (f in mergedFields) {
-                                if (f.key !in checkedFields) continue
-                                selectedPlatforms[f.key] = f.value
-                            }
-                            val info = ExtractedContactInfo(
-                                name = mergedName,
-                                platforms = selectedPlatforms,
-                                avatarUrl = mergedAvatarUrl,
-                                rawText = qrCodeContents.firstOrNull() ?: ""
-                            )
-                            Log.d("PhotoModeDialog", "合并信息: checkedFields=$checkedFields, conflictResolutions=$conflictResolutions")
+                            val info = selectedInfo()
                             onConfirm(listOf(("__merged__") to info), existingContact, conflictResolutions.toMap(), markerConfig)
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -608,17 +472,7 @@ internal fun PhotoModeDialog(
                     TextButton(
                         text = "添加新记录",
                         onClick = {
-                            val selectedPlatforms = mutableMapOf<String, String>()
-                            for (f in mergedFields) {
-                                if (f.key !in checkedFields) continue
-                                selectedPlatforms[f.key] = f.value
-                            }
-                            val info = ExtractedContactInfo(
-                                name = mergedName,
-                                platforms = selectedPlatforms,
-                                avatarUrl = mergedAvatarUrl,
-                                rawText = qrCodeContents.firstOrNull() ?: ""
-                            )
+                            val info = selectedInfo()
                             onConfirm(listOf(("__merged__") to info), null, emptyMap(), markerConfig)
                         },
                         modifier = Modifier.weight(1f),
@@ -665,7 +519,7 @@ internal fun PhotoModeDialog(
                     TextButton(
                         text = "保留新信息",
                         onClick = {
-                            Log.d("PhotoModeDialog", "冲突解决: field=$fieldKey, choice=REPLACE")
+                            Log.d("PhotoModeDialog", "冲突解决: choice=REPLACE")
                             conflictResolutions[fieldKey] = MergeChoice.REPLACE
                             checkedFields.add(fieldKey)
                             showConflictDialogFor = null
@@ -676,7 +530,7 @@ internal fun PhotoModeDialog(
                     TextButton(
                         text = "保留旧信息",
                         onClick = {
-                            Log.d("PhotoModeDialog", "冲突解决: field=$fieldKey, choice=KEEP")
+                            Log.d("PhotoModeDialog", "冲突解决: choice=KEEP")
                             conflictResolutions[fieldKey] = MergeChoice.KEEP
                             checkedFields.add(fieldKey)
                             showConflictDialogFor = null
@@ -684,10 +538,10 @@ internal fun PhotoModeDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                BadgerTextAction(
+                if (canAppendScanField(fieldKey)) BadgerTextAction(
                     text = "全部保留",
                     onClick = {
-                        Log.d("PhotoModeDialog", "冲突解决: field=$fieldKey, choice=APPEND")
+                        Log.d("PhotoModeDialog", "冲突解决: choice=APPEND")
                         conflictResolutions[fieldKey] = MergeChoice.APPEND
                         checkedFields.add(fieldKey)
                         showConflictDialogFor = null
@@ -706,17 +560,7 @@ internal fun PhotoModeDialog(
             onDismiss = { showContactPicker = false },
             onContactSelected = { contact ->
                 showContactPicker = false
-                val selectedPlatforms = mutableMapOf<String, String>()
-                for (f in mergedFields) {
-                    selectedPlatforms[f.key] = f.value
-                }
-                val info = ExtractedContactInfo(
-                    name = mergedName,
-                    platforms = selectedPlatforms,
-                    avatarUrl = mergedAvatarUrl,
-                    rawText = qrCodeContents.firstOrNull() ?: ""
-                )
-                Log.d("PhotoModeDialog", "附加到已有: contact=${contact.name}, info=$info")
+                val info = selectedInfo()
                 onAttachToExisting(contact, info, markerConfig)
             }
         )

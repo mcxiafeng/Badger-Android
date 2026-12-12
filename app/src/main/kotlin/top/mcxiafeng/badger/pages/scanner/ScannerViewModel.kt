@@ -1,56 +1,70 @@
 package top.mcxiafeng.badger.pages.scanner
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.ViewModel
-import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import androidx.lifecycle.viewModelScope
+import com.king.wechat.qrcode.WeChatQRCodeDetector
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.opencv.OpenCV
 import top.mcxiafeng.badger.BadgerApplication
-import top.mcxiafeng.badger.ai.AiTagException
-import top.mcxiafeng.badger.ai.AiTagGenerator
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.DuplicateCheckResult
 import top.mcxiafeng.badger.data.MergeChoice
 import top.mcxiafeng.badger.data.Tag
+import top.mcxiafeng.badger.data.account.AccountScopedContext
 import top.mcxiafeng.badger.data.ensureCollectionId
-import top.mcxiafeng.badger.di.IoDispatcher
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.FieldRepository
 import top.mcxiafeng.badger.data.repository.TagRepository
+import top.mcxiafeng.badger.di.IoDispatcher
+import top.mcxiafeng.badger.domain.ContactProfileCompletion
+import top.mcxiafeng.badger.domain.ParsePlatformInputUseCase
+import top.mcxiafeng.badger.network.NetworkResolveResult
+import top.mcxiafeng.badger.ocr.AiOcrConfig
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
-import org.opencv.OpenCV
-import com.king.wechat.qrcode.WeChatQRCodeDetector
+import top.mcxiafeng.badger.ocr.PLATFORM_FIELD_KEYS
+import javax.inject.Inject
 
-/**
- * 扫描页面的 ViewModel
- *
- * 承接扫描结果的保存/合并/附加编排（原在 ScannerPage Composable 内直调仓库），
- * 并为结果弹窗提供只读数据口（查重、联系人搜索、标签列表），UI 层不直接访问 Repository。
- */
 @HiltViewModel
 class ScannerViewModel @Inject constructor(
     private val contactRepository: ContactRepository,
     private val fieldRepository: FieldRepository,
     private val collectionRepository: CollectionRepository,
     private val tagRepository: TagRepository,
-    private val aiTagGenerator: AiTagGenerator,
+    private val completion: ContactProfileCompletion,
+    private val parseInput: ParsePlatformInputUseCase,
+    @param:AccountScopedContext private val accountContext: Context,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
+    val profileCompletionEnabled get() = completion.enabled
+    val aiOcrEnabled get() = AiOcrConfig.isAiOcrEnabled(accountContext)
 
-    // ========== 结果弹窗只读数据口 ==========
+    internal fun createPreview(
+        contents: List<String>, ocrInfo: ExtractedContactInfo?, importToProfile: Boolean,
+    ) = ScannerPreview(contents, ocrInfo, parseInput, completion.enabled, importToProfile)
 
-    /** 联系人选择器搜索 */
+    // 预览跟随弹窗协程，关闭即可取消。保存使用 viewModelScope，不受弹窗关闭影响。
+    internal suspend fun resolvePreview(preview: ScannerPreview) = preview.resolve(ioDispatcher)
+
+    /** 仅在用户确认拍照或选图后调用。OCR 上传授权与联系人资料补全相互独立。 */
+    internal suspend fun processPhoto(bitmap: Bitmap): ScannerPhotoResult =
+        withContext(ioDispatcher) { processScannerPhoto(accountContext, bitmap, parseInput) }
+
     fun searchContacts(query: String): Flow<List<Contact>> = contactRepository.searchContacts(query)
 
-    /** 「本次扫描标记」配置面板的标签列表 */
     fun observeAllTags(): Flow<List<Tag>> = tagRepository.observeAllTags()
 
     suspend fun upsertTag(name: String, color: Long, source: String = "manual"): Long =
@@ -68,169 +82,144 @@ class ScannerViewModel @Inject constructor(
         fieldRepository.getFieldValueMapByContact(contactId)
     }
 
-    // ========== 保存编排 ==========
+    internal suspend fun findDuplicates(name: String?, fields: Map<String, String>): ScanDuplicates {
+        if (fields.isEmpty()) return ScanDuplicates()
+        val identifiers = fields.mapValues { (key, value) -> scanFieldIdentity(key, value) }
+        // 仓库接收基本字段名，每轮对每类字段只查一个值，避免 phone_1 被当作数据库字段名。
+        val rounds = identifiers.entries.groupBy { it.key.removePrefix(stripFieldKeySuffix(it.key)) }
+        val existing = rounds.values.firstNotNullOfOrNull { round ->
+            val query = round.associate { stripFieldKeySuffix(it.key) to it.value }
+            checkDuplicate(name.orEmpty(), query).existingContact
+        } ?: return ScanDuplicates()
+        val previous = fieldRepository.scanStoredValues(existing.id)
+        val duplicateKeys = identifiers.filter { (key, value) -> value in previous[stripFieldKeySuffix(key)].orEmpty() }.keys
+        val matchedTypes = duplicateKeys.mapTo(mutableSetOf(), ::stripFieldKeySuffix)
+        val conflicts = identifiers.mapNotNull { (key, value) ->
+            val base = stripFieldKeySuffix(key)
+            val old = previous[base]?.firstOrNull() ?: return@mapNotNull null
+            // 同类电话或邮箱已有精确匹配时，其余所选新值可直接追加。
+            if (key in duplicateKeys || (base in matchedTypes && base !in PLATFORM_FIELD_KEYS)) null
+            else key to ConflictFieldInfo(old, value)
+        }.toMap()
+        Log.d(TAG, "扫描查重，重复数=${duplicateKeys.size}，冲突数=${conflicts.size}")
+        return ScanDuplicates(existing, duplicateKeys, conflicts, fields.size > duplicateKeys.size)
+    }
 
-    /**
-     * 保存扫描结果：合并到已有联系人或新建一批联系人，随后应用标记 Tag；
-     * 全新联系人批次再后台 AI 贴标签。UI 在调用后立即重置扫描状态（fire-and-forget）。
-     *
-     * @param sourceType 必须在 UI 重置状态前取好（qrCodeContents 非空为 "scan"，否则 "photo"）
-     */
+    /** 每项独立完成写入、扫描标记和补全入队。sourceType 与预览快照在弹窗关闭前传入。 */
     fun saveScanResults(
         selectedItems: List<Pair<String, ExtractedContactInfo>>,
         existingContact: Contact?,
         conflictResolutions: Map<String, MergeChoice>,
         markerConfig: ScanMarkerConfig,
         targetCollectionId: Long?,
-        sourceType: String
+        sourceType: String,
+        resolved: List<NetworkResolveResult> = emptyList(),
     ) {
-        val firstInfo = selectedItems.firstOrNull()?.second ?: return
-        val isNewContactBatch = existingContact == null
-        Log.d(TAG, "保存扫描结果: items=${selectedItems.size}, merge=${!isNewContactBatch}, sourceType=$sourceType")
+        if (selectedItems.isEmpty()) return
+        Log.d(TAG, "保存扫描结果，数量=${selectedItems.size}，合并=${existingContact != null}")
         viewModelScope.launch(ioDispatcher) {
-            val savedContactIds = mutableListOf<Long>()
-            if (existingContact != null) {
-                val entries = buildMergeEntries(contactRepository, fieldRepository, existingContact.id, firstInfo)
-                val newName = if (firstInfo.name != null && firstInfo.name != existingContact.name) firstInfo.name else null
-                val resolvedEntries = entries.map { entry ->
-                    val resolution = conflictResolutions[entry.fieldKey]
-                    if (resolution != null) entry.copy(selectedValue = resolution) else entry
-                }
-                val duplicateKeys = entries.filter { it.existingValue != null && it.existingValue == it.newValue }
-                    .map { it.fieldKey }.toSet()
-                mergeFieldsToContact(
-                    contactRepository = contactRepository,
-                    fieldRepository = fieldRepository,
-                    collectionRepository = collectionRepository,
-                    existingContact = existingContact,
-                    newInfo = firstInfo,
-                    mergeEntries = resolvedEntries,
-                    collectionId = ensureCollectionId(collectionRepository, targetCollectionId),
-                    sourceType = sourceType,
-                    qrCodeContent = selectedItems.firstOrNull()?.first,
-                    ocrResult = null,
-                    chosenName = newName,
-                    duplicateFieldKeys = duplicateKeys
-                )
-                savedContactIds += existingContact.id
-            } else {
-                selectedItems.forEach { (qrContent, info) ->
-                    val contact = Contact(
-                        name = info.name ?: "未知联系人",
-                        avatarUrl = info.avatarUrl
-                    )
-                    savedContactIds += saveScannedContact(
+            // 合并对话框对应单个目标，拍照多码在确认前已合为一项。
+            val items = if (existingContact == null) selectedItems else selectedItems.take(1)
+            for ((qrContent, info) in items) {
+                currentCoroutineContext().ensureActive()
+                val saved = if (existingContact == null) {
+                    val contact = Contact(name = info.name?.ifBlank { null } ?: UNKNOWN_CONTACT, avatarUrl = info.avatarUrl)
+                    saveScannedContact(
                         contactRepository, fieldRepository, collectionRepository,
                         contact, info, sourceType, qrContent, null, targetCollectionId
                     )
+                } else {
+                    mergeScan(existingContact, info, qrContent, conflictResolutions, targetCollectionId, sourceType)
                 }
+                applyMarkerTag(saved.contactId, markerConfig)
+                completeSavedScan(saved, existingContact == null, resolved)
             }
-            applyMarkerTag(savedContactIds, markerConfig)
-            if (isNewContactBatch) runAiTagging(savedContactIds)
         }
     }
 
-    /**
-     * 附加扫描字段到已有联系人（无可附加字段时仅 bump updateTime），
-     * 完成后（含标记 Tag）在主线程回调 [onFinished] 供 UI 提示并重置。
-     */
+    private suspend fun mergeScan(
+        existing: Contact, info: ExtractedContactInfo, qrContent: String,
+        choices: Map<String, MergeChoice>, collectionId: Long?, sourceType: String,
+    ): SavedScan {
+        val fields = buildMergeEntries(fieldRepository, existing.id, info).map { entry ->
+            choices[entry.fieldKey]?.let { entry.copy(selectedValue = it) } ?: entry
+        }
+        // 平台昵称、vCard 姓名和 OCR 结果都只能补空，不能覆盖已有姓名。
+        val chosenName = info.name?.takeIf { name ->
+            (existing.name.isBlank() || existing.name == UNKNOWN_CONTACT) && name.isNotBlank() && name != UNKNOWN_CONTACT
+        }
+        return mergeFieldsToContact(
+            contactRepository, fieldRepository, collectionRepository, existing, info, fields,
+            ensureCollectionId(collectionRepository, collectionId), sourceType, qrContent, null, chosenName
+        )
+    }
+
+    /** 无内容时仅更新时间与扫描标记，不触发首次询问或资料补全。 */
     fun attachToExisting(
         contact: Contact,
         info: ExtractedContactInfo,
         markerConfig: ScanMarkerConfig,
+        resolved: List<NetworkResolveResult> = emptyList(),
         onFinished: () -> Unit
     ) {
-        Log.d(TAG, "附加到已有联系人: contact=${contact.name}, platforms=${info.platforms}")
+        val fieldKeys = info.toFieldValues().filterValues { it.isNotBlank() }.keys.toList()
+        Log.d(TAG, "附加到已有联系人，字段数=${fieldKeys.size}")
         viewModelScope.launch(ioDispatcher) {
-            if (info.platforms.isNotEmpty() || info.phone != null || info.email != null) {
-                val fieldKeys = info.toFieldValues().keys.toList()
+            val saved = if (fieldKeys.isNotEmpty()) {
                 attachToExistingContact(
-                    contactRepository = contactRepository,
-                    fieldRepository = fieldRepository,
-                    collectionRepository = collectionRepository,
-                    existingContact = contact,
-                    info = info,
-                    selectedFields = fieldKeys,
-                    customFields = emptyMap(),
-                    networkResult = null
+                    contactRepository, fieldRepository, collectionRepository, contact, info, fieldKeys, emptyMap()
                 )
             } else {
-                // 没平台字段可附加:仅更新 contact.updateTime(原 addStyleOnly 的副作用)
-                contactRepository.updateContact(
-                    (contactRepository.getContactById(contact.id) ?: contact)
-                        .copy(updateTime = System.currentTimeMillis())
-                )
+                val latest = contactRepository.getContactById(contact.id) ?: contact
+                contactRepository.updateContact(latest.copy(updateTime = System.currentTimeMillis()))
+                null
             }
-            applyMarkerTag(listOf(contact.id), markerConfig)
+            applyMarkerTag(contact.id, markerConfig)
+            if (saved != null) completeSavedScan(saved, newContact = false, resolved)
             withContext(Dispatchers.Main) { onFinished() }
         }
     }
 
-    private suspend fun applyMarkerTag(contactIds: List<Long>, markerConfig: ScanMarkerConfig) {
-        if (!markerConfig.enabled || markerConfig.tagId == null) return
-        contactIds.forEach { cid ->
-            try {
-                tagRepository.addTagToContact(cid, markerConfig.tagId)
-                Log.d(TAG, "应用本次扫描标记 tagId=${markerConfig.tagId} -> contactId=$cid")
-            } catch (e: Exception) {
-                Log.e(TAG, "应用标记 Tag 失败 cid=$cid", e)
-            }
+    private suspend fun applyMarkerTag(contactId: Long, markerConfig: ScanMarkerConfig) {
+        val tagId = markerConfig.tagId ?: return
+        currentCoroutineContext().ensureActive()
+        try {
+            tagRepository.addTagToContact(contactId, tagId)
+            Log.d(TAG, "已应用本次扫描标记")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(TAG, "应用扫描标记失败，异常=${error.javaClass.simpleName}")
         }
     }
 
-    /** 全新联系人批次：后台逐个 AI 贴标签，失败降级本地匹配，静默不打扰用户。 */
-    private fun runAiTagging(contactIds: List<Long>) {
-        contactIds.forEach { cid ->
-            viewModelScope.launch(ioDispatcher) {
-                try {
-                    val bio = contactRepository.getContactById(cid)?.bio
-                    if (bio.isNullOrBlank()) {
-                        Log.d(TAG, "后台 AI 打标跳过: contactId=$cid 无 bio")
-                        return@launch
-                    }
-                    val existingTags = tagRepository.getAllTagsOnce()
-                    val candidates = try {
-                        aiTagGenerator.suggest(bio, existingTags)
-                    } catch (e: AiTagException) {
-                        Log.w(TAG, "后台 AI 失败,降级 fallbackLocal: cid=$cid, ${e.message}")
-                        aiTagGenerator.fallbackLocal(bio, existingTags)
-                    }
-                    candidates.forEach { c ->
-                        val tagId = if (c.matchedExisting && c.existingTagId != null) {
-                            c.existingTagId
-                        } else {
-                            tagRepository.upsertTag(c.name, c.color, source = "ai")
-                        }
-                        tagRepository.addTagToContact(cid, tagId)
-                    }
-                    Log.d(TAG, "后台 AI 打标完成: contactId=$cid, candidates=${candidates.size}")
-                } catch (e: Exception) {
-                    // [修复防御]: 后台静默失败,不打扰用户
-                    Log.e(TAG, "后台 AI 打标失败: contactId=$cid", e)
-                }
-            }
+    private suspend fun completeSavedScan(saved: SavedScan, newContact: Boolean, resolved: List<NetworkResolveResult>) {
+        currentCoroutineContext().ensureActive()
+        try {
+            val matches = if (completion.enabled.value) resolved.matchingEntries(saved.entries) else emptyList()
+            // 首次询问由服务负责，关闭开关只限制预览外发，不截断保存后的通知。
+            completion.afterSave(saved.contactId, saved.entries, newContact, matches)
+            Log.d(TAG, "扫描已保存，提交平台数=${saved.entries.size}，复用预览数=${matches.size}")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            Log.e(TAG, "扫描已保存，提交补全失败，异常=${error.javaClass.simpleName}")
         }
     }
-
-    // ========== 扫描库就绪兜底 ==========
 
     companion object {
         private const val TAG = "ScannerViewModelTester"
+        private const val UNKNOWN_CONTACT = "未知联系人"
         private val initMutex = Mutex()
         @Volatile
         private var openCvInitialized = false
 
-        /**
-         * 暴露给单测用的探针：判断 OpenCV/WeChatQRCode 是否已初始化。
-         * 生产代码请勿依赖此方法。
-         */
+        /** 仅供单测验证 OpenCV/WeChatQRCode 的幂等初始化。 */
         internal fun isOpenCvInitialized(): Boolean = openCvInitialized
     }
 
-    /**
-     * OpenCV/WeChatQRCode 幂等兜底初始化：页面进入时调用。
-     * Application 已后台预热，此处兜底预热失败或未完成的场景。
-     */
+    /** Application 已后台预热，此处兜底预热失败或未完成的场景。 */
     suspend fun ensureScannerReady() {
         if (openCvInitialized) return
         initMutex.withLock {

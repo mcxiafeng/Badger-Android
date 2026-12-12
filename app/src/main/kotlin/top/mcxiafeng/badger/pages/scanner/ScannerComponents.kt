@@ -26,13 +26,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import top.mcxiafeng.badger.ocr.AiOcrConfig
-import top.mcxiafeng.badger.ocr.AiOcrService
-import top.mcxiafeng.badger.ocr.AiOcrServiceResult
-import top.mcxiafeng.badger.ocr.ExtractedContactInfo
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -48,6 +41,7 @@ import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
 @Composable
 internal fun BoxScope.ScannerControls(
     selectedMode: Int,
+    hasCameraPermission: Boolean,
     isFlashOn: Boolean,
     showResultDialog: Boolean,
     animatedSwipe: Float,
@@ -132,7 +126,7 @@ internal fun BoxScope.ScannerControls(
     ) {
         IconButton(
             onClick = onFlashToggle,
-            enabled = !showResultDialog,
+            enabled = hasCameraPermission && !showResultDialog,
             backgroundColor = Color.White.copy(alpha = 0.2f)
         ) {
             Icon(
@@ -146,7 +140,7 @@ internal fun BoxScope.ScannerControls(
             // 多码模式：确认按钮
             val hasAccumulated = qrDetectionState.accumulatedContents.isNotEmpty()
             val hasTextBlocks = aiOcrEnabled && qrDetectionState.textBlockCount > 0
-            val canCollect = hasAccumulated || hasTextBlocks
+            val canCollect = hasCameraPermission && (hasAccumulated || hasTextBlocks)
             Box(
                 modifier = Modifier
                     .size(72.dp)
@@ -215,162 +209,3 @@ internal fun BoxScope.ScannerOverlays(
         )
     }
 }
-
-// ========== 图片处理辅助函数 ==========
-
-/**
- * 处理拍照/相册图片：二维码检测 + ML Kit OCR + AI 解析
- */
-internal suspend fun processPhotoBitmap(
-    context: android.content.Context,
-    bitmap: android.graphics.Bitmap,
-    aiOcrEnabled: Boolean,
-    onResult: (List<String>, ExtractedContactInfo?, String?) -> Unit
-) {
-    try {
-        Log.d("Tester", "processPhotoBitmap: 开始处理, bitmap=${bitmap.width}x${bitmap.height}, aiOcrEnabled=$aiOcrEnabled")
-
-        if (!aiOcrEnabled) {
-            val detectedQrCodes = withContext(Dispatchers.IO) { detectQrCodesFromBitmap(context, bitmap) }
-            Log.d("Tester", "processPhotoBitmap: AI未启用，二维码检测完成, 数量=${detectedQrCodes.size}")
-            withContext(Dispatchers.Main) { onResult(detectedQrCodes, null, null) }
-            return
-        }
-
-        val (detectedQrCodes, ocrText) = withContext(Dispatchers.IO) {
-            val qrBounds = detectQrCodesWithBounds(bitmap)
-            val codes = qrBounds.map { it.content }
-            Log.d("Tester", "processPhotoBitmap: 二维码检测完成, 数量=${codes.size}, 内容=${codes.map { it.take(50) }}")
-
-            val maskedBitmap = maskQrRegions(bitmap, qrBounds)
-            val needRecycleMasked = maskedBitmap !== bitmap
-            val text = recognizeTextFromBitmap(maskedBitmap)
-            if (needRecycleMasked) maskedBitmap.recycle()
-            Log.d("Tester", "processPhotoBitmap: ML Kit OCR 完成(已遮盖QR区域), 文字长度=${text.length}, 前200字=${text.take(200)}")
-            codes to text
-        }
-
-        val hasVision = AiOcrConfig.hasVisionModel(context)
-        val supportsVision = AiOcrConfig.supportsVision(context)
-        val model = AiOcrConfig.getModel(context)
-        Log.d("Tester", "processPhotoBitmap: AI已启用, hasVision=$hasVision, supportsVision=$supportsVision, model=$model")
-
-        val aiResult = if (hasVision) {
-            Log.d("Tester", "processPhotoBitmap: 使用 Vision 模式（发图片到AI）")
-            AiOcrService.recognizeImageWithFallback(context, bitmap)
-        } else {
-            if (ocrText.isNotBlank()) {
-                Log.d("Tester", "processPhotoBitmap: 使用纯文本模式（发OCR文字给AI）")
-                AiOcrService.recognizeFromTextWithFallback(context, ocrText)
-            } else {
-                Log.w("Tester", "processPhotoBitmap: 纯文本模式但OCR文字为空，跳过AI")
-                AiOcrServiceResult.Error("未识别到文字")
-            }
-        }
-        Log.d("Tester", "processPhotoBitmap: AI结果类型=${aiResult.javaClass.simpleName}")
-        withContext(Dispatchers.Main) {
-            when (aiResult) {
-                is AiOcrServiceResult.Success -> {
-                    val info = aiResult.data.toExtractedContactInfo(aiResult.rawText)
-                    Log.d("Tester", "processPhotoBitmap: AI成功, name=${info.name}, phone=${info.phone}, email=${info.email}, platforms=${info.platforms}, otherInfo=${info.otherInfo}")
-                    onResult(detectedQrCodes, info, null)
-                }
-                is AiOcrServiceResult.Error -> {
-                    Log.e("Tester", "processPhotoBitmap: AI失败, error=${aiResult.message}")
-                    onResult(detectedQrCodes, null, aiResult.message)
-                }
-            }
-        }
-    } catch (e: Throwable) {
-        Log.e("Tester", "processPhotoBitmap: 异常", e)
-        withContext(Dispatchers.Main) {
-            onResult(emptyList(), null, null)
-        }
-    }
-}
-
-/**
- * 多码模式确认时：只做OCR + AI，不做QR检测（QR码已从实时扫描累积）
- */
-internal suspend fun processBitmapOcrOnly(
-    context: android.content.Context,
-    bitmap: android.graphics.Bitmap,
-    onResult: (ExtractedContactInfo?, String?) -> Unit
-) {
-    try {
-        Log.d("Tester", "processBitmapOcrOnly: 开始OCR处理, bitmap=${bitmap.width}x${bitmap.height}")
-
-        val ocrText = withContext(Dispatchers.IO) {
-            val qrBounds = detectQrCodesWithBounds(bitmap)
-            val maskedBitmap = maskQrRegions(bitmap, qrBounds)
-            val needRecycleMasked = maskedBitmap !== bitmap
-            val text = recognizeTextFromBitmap(maskedBitmap)
-            if (needRecycleMasked) maskedBitmap.recycle()
-            Log.d("Tester", "processBitmapOcrOnly: ML Kit OCR 完成(已遮盖QR区域), 文字长度=${text.length}, 前200字=${text.take(200)}")
-            text
-        }
-
-        val hasVision = AiOcrConfig.hasVisionModel(context)
-        Log.d("Tester", "processBitmapOcrOnly: hasVision=$hasVision")
-
-        val aiResult = if (hasVision) {
-            Log.d("Tester", "processBitmapOcrOnly: 使用 Vision 模式（发图片到AI）")
-            AiOcrService.recognizeImageWithFallback(context, bitmap)
-        } else {
-            if (ocrText.isNotBlank()) {
-                Log.d("Tester", "processBitmapOcrOnly: 使用纯文本模式（发OCR文字给AI）")
-                AiOcrService.recognizeFromTextWithFallback(context, ocrText)
-            } else {
-                Log.w("Tester", "processBitmapOcrOnly: 纯文本模式但OCR文字为空，跳过AI")
-                AiOcrServiceResult.Error("未识别到文字")
-            }
-        }
-        Log.d("Tester", "processBitmapOcrOnly: AI结果类型=${aiResult.javaClass.simpleName}")
-        withContext(Dispatchers.Main) {
-            when (aiResult) {
-                is AiOcrServiceResult.Success -> {
-                    val info = aiResult.data.toExtractedContactInfo(aiResult.rawText)
-                    Log.d("Tester", "processBitmapOcrOnly: AI成功, name=${info.name}, phone=${info.phone}, email=${info.email}, platforms=${info.platforms}")
-                    onResult(info, null)
-                }
-                is AiOcrServiceResult.Error -> {
-                    Log.e("Tester", "processBitmapOcrOnly: AI失败, error=${aiResult.message}")
-                    onResult(null, aiResult.message)
-                }
-            }
-        }
-    } catch (e: Throwable) {
-        Log.e("Tester", "processBitmapOcrOnly: 异常", e)
-        withContext(Dispatchers.Main) {
-            onResult(null, null)
-        }
-    }
-}
-
-/**
- * 使用 ML Kit 中文 OCR 从 Bitmap 中提取文字
- */
-internal suspend fun recognizeTextFromBitmap(bitmap: android.graphics.Bitmap): String =
-    withContext(Dispatchers.IO) {
-        try {
-            val inputImage = com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0)
-            val recognizer = com.google.mlkit.vision.text.TextRecognition
-                .getClient(com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions.Builder().build())
-            val visionText = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-                recognizer.process(inputImage)
-                    .addOnSuccessListener { result ->
-                        Log.d("Tester", "ML Kit OCR 成功: 文字长度=${result.text.length}, 文本块数=${result.textBlocks.size}, 前200字=${result.text.take(200)}")
-                        cont.resume(result.text) {}
-                    }
-                    .addOnFailureListener { e ->
-                        Log.e("Tester", "ML Kit OCR 失败: ${e.message}", e)
-                        cont.resume("") {}
-                    }
-            }
-            recognizer.close()
-            visionText
-        } catch (e: Exception) {
-            Log.e("Tester", "ML Kit OCR 初始化失败: ${e.message}", e)
-            ""
-        }
-    }

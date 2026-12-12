@@ -211,13 +211,13 @@ internal fun ScanMarkerPickerDialog(
                                     scope.launch {
                                         try {
                                             val newId = viewModel.upsertTag(name, newTagColor.color.toArgbLong(), source = "manual")
-                                            Log.d(TAG, "新建标记 Tag: id=$newId name=$name")
+                                            Log.d(TAG, "新建扫描标记成功")
                                             onPicked(newId, name, newTagColor.color.toArgbLong())
                                             newTagName = ""
                                             showCreateField = false
                                             onDismiss()
                                         } catch (e: Exception) {
-                                            Log.e(TAG, "upsertTag failed", e)
+                                            Log.e(TAG, "创建扫描标记失败，异常=${e.javaClass.simpleName}")
                                         }
                                     }
                                 }
