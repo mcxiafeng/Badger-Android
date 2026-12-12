@@ -24,6 +24,7 @@ import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
+import top.mcxiafeng.badger.data.repository.PROFILE_BLOCK_PREFIX
 import top.mcxiafeng.badger.data.sync.workspaceTransaction
 import top.mcxiafeng.badger.utils.EncryptedPrefs
 import top.mcxiafeng.badger.utils.SafeLog
@@ -233,7 +234,9 @@ class LocalBackupManager @Inject constructor(
                     deleteTables(raw, TODO_TABLES)
                 }
                 if (!options.resolvedOrLegacy().fullDataClone) {
-                    raw.execSQL("DELETE FROM sync_state")
+                    if (options.contactsData == true) {
+                        raw.execSQL("DELETE FROM sync_state WHERE `key` NOT GLOB ?", arrayOf("$PROFILE_BLOCK_PREFIX*"))
+                    } else raw.execSQL("DELETE FROM sync_state")
                 }
             } finally {
                 raw.close()
@@ -526,14 +529,22 @@ class LocalBackupManager @Inject constructor(
         val restoreSyncState = sameAccount && options.resolvedOrLegacy().fullDataClone
         workspaceTransaction(db) {
             val sql = db.openHelper.writableDatabase
-            TABLE_DELETE_ORDER.filter { it in selected }.forEach { table -> sql.execSQL("DELETE FROM $table") }
+            TABLE_DELETE_ORDER.filter { it in selected }.forEach { table ->
+                // 单独恢复待办不能清除本机联系人的拒绝记录。
+                if (table == "sync_state" && options.contactsData != true) {
+                    sql.execSQL("DELETE FROM sync_state WHERE `key` NOT GLOB ?", arrayOf("$PROFILE_BLOCK_PREFIX*"))
+                } else sql.execSQL("DELETE FROM $table")
+            }
             TABLE_INSERT_ORDER.filter { it in selected }.forEach { table ->
-                if (table == "sync_state" && !restoreSyncState) {
-                    Log.d(TAG, "跨账号或部分备份恢复：同步账本不恢复，保持清空")
-                    return@forEach
-                }
                 val pathColumns = PATH_COLUMNS[table].orEmpty()
-                archive.rows[table].orEmpty().forEach { row ->
+                val rows = archive.rows[table].orEmpty()
+                val accepted = if (table == "sync_state" && !restoreSyncState) {
+                    Log.d(TAG, "部分恢复跳过同步账本，仅同账号联系人保留自动补全排除记录")
+                    if (!sameAccount || options.contactsData != true) emptyList() else rows.filter { row ->
+                        row.get("key")?.takeIf { it.isJsonPrimitive }?.asString?.startsWith(PROFILE_BLOCK_PREFIX) == true
+                    }
+                } else rows
+                accepted.forEach { row ->
                     pathColumns.forEach { column -> rewritePathColumn(row, column, rewrite) }
                     if (table == "sync_state") rewriteSyncStateRow(row, targetRoot, rewrite)
                     sql.insertRow(table, row)

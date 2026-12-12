@@ -61,8 +61,7 @@ class CreateContactPersistenceTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java)
             .allowMainThreadQueries().build()
-        contacts = ContactRepositoryImpl(db.contactDao(), db.contactFieldDao(), db.customFieldDao(),
-            db.contactFieldValueDao(), db.scanResultDao(), db.contactPlatformDao(), db.contactFtsDao())
+        contacts = ContactRepositoryImpl(db, mockk(relaxed = true))
         fields = FieldRepositoryImpl(db.contactFieldDao(), db.customFieldDao(), db.contactFieldValueDao(), db.contactPlatformDao(), db)
         tags = TagRepositoryImpl(db.tagDao(), db.contactTagDao(), db.tagFtsDao(), db.contactDao(), db)
         collections = CollectionRepositoryImpl(db.cardCollectionDao(), db.scanResultDao(), db.contactDao())
@@ -249,6 +248,25 @@ class CreateContactPersistenceTest {
         assertThat(contacts.getContactById(id)?.name).isEqualTo("新名字")
         assertThat(contacts.getContactById(id)?.bio).isEqualTo("新介绍")
         assertThat(contacts.getAllContacts().first()).hasSize(1)
+    }
+
+    @Test
+    fun noteOnlyEditPreservesIntroductionFilledAfterDraftWasOpened() = runBlocking<Unit> {
+        vm.updateName("姓名")
+        val id = vm.persist(vm.uiState.value.draft)
+        val handle = SavedStateHandle().apply { this[EDITING_ID_KEY] = id }
+        val editing = makeViewModel(handle)
+        editing.initializeEditing(id)
+        withTimeout(TEST_TIMEOUT_MS) { editing.uiState.first { it.editInitialized } }
+        editing.updateNote("只修改备注")
+        contacts.updateContactBio(id, "自我介绍：喜欢摄影")
+        val recreated = makeViewModel(SavedStateHandle(handle.keys().associateWith { handle.get<Any>(it) }))
+        recreated.initializeEditing(id)
+        awaitReady(recreated)
+        recreated.save()
+        withTimeout(TEST_TIMEOUT_MS) { recreated.uiState.first { it.savedContactId != null } }
+        assertThat(contacts.getContactById(id)?.note).isEqualTo("只修改备注")
+        assertThat(contacts.getContactById(id)?.bio).isEqualTo("自我介绍：喜欢摄影")
     }
 
     @Test

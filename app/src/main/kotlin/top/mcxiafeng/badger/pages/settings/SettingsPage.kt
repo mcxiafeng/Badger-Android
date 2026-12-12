@@ -59,6 +59,7 @@ fun SettingsPage(
     configuredServerUrl: String? = null,
     // 必须显式传入 App 根创建的实例：entry 内 hiltViewModel() 拿不到 App 根的更新弹窗宿主
     updateViewModel: AppUpdateViewModel,
+    completionPreferences: (@Composable () -> Unit)? = null,
 ) {
     val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
     LaunchedEffect(Unit) {
@@ -79,6 +80,7 @@ fun SettingsPage(
             onNavigateToServerAddresses = onNavigateToServerAddresses,
             configuredServerUrl = configuredServerUrl,
             updateViewModel = updateViewModel,
+            completionPreferences = completionPreferences,
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             chromePadding = innerPadding,
         )
@@ -91,6 +93,7 @@ private fun SettingsList(
     onNavigateToServerAddresses: () -> Unit,
     configuredServerUrl: String?,
     updateViewModel: AppUpdateViewModel,
+    completionPreferences: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
     chromePadding: PaddingValues = PaddingValues(),
 ) {
@@ -117,6 +120,7 @@ private fun SettingsList(
         item(key = "card_tools_card") {
             Card(insideMargin = PaddingValues()) {
                 SettingsEntry("NFC 设置", "配置 NFC 碰一碰", SettingsPageRoute.NfcSettings, onNavigateToSubPage)
+                completionPreferences?.invoke()
                 SettingsEntry("AI 配置", "拍照识别名片 + 联系人标签推荐", SettingsPageRoute.AiOcr, onNavigateToSubPage)
                 SettingsEntry("高德地图配置", "可选的联网行政区划查询", SettingsPageRoute.Gaode, onNavigateToSubPage)
             }

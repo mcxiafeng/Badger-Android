@@ -3,6 +3,8 @@ package top.mcxiafeng.badger.data.repository
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coVerify
+import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -24,13 +26,13 @@ import top.mcxiafeng.badger.testutil.InMemoryDatabaseRule
 @Config(sdk = [28])
 class AddContactPlatformsTest {
     @get:Rule val database = InMemoryDatabaseRule(ApplicationProvider.getApplicationContext<Context>())
+    private val changes = mockk<ContactProfileChanges>(relaxed = true)
     private lateinit var repository: ContactRepositoryImpl
 
     @Before
     fun setUp() {
         val db = database.db
-        repository = ContactRepositoryImpl(db.contactDao(), db.contactFieldDao(), db.customFieldDao(),
-            db.contactFieldValueDao(), db.scanResultDao(), db.contactPlatformDao(), db.contactFtsDao())
+        repository = ContactRepositoryImpl(db, changes)
     }
 
     @Test
@@ -41,6 +43,7 @@ class AddContactPlatformsTest {
             "octocat", "https://example.org/avatar.png")
 
         assertThat(repository.addContactPlatforms(CONTACT_ID, mapOf("github" to entry))).isEqualTo(AddPlatformsResult.Saved)
+        coVerify(exactly = 1) { changes.saved(CONTACT_ID, mapOf("github" to entry)) }
         val stored = repository.getContactPlatforms(CONTACT_ID).single()
         assertThat(stored.displayName).isEqualTo(entry.displayName)
         assertThat(stored.jumpLink).isEqualTo(entry.jumpLink)
