@@ -21,6 +21,18 @@ class AccountStore @Inject constructor(@ApplicationContext context: Context) {
     private val active = MutableStateFlow(restoreActive())
     val scopeFlow: StateFlow<AccountScope> = active.asStateFlow()
 
+    // 即使快速切回原空间导致 scopeFlow 合并了中间值，先前授权的后台任务也必须失效。
+    private val selection = MutableStateFlow(0L)
+    internal val selectionVersion: StateFlow<Long> = selection.asStateFlow()
+
+    private fun select(scope: AccountScope) {
+        if (active.value.key != scope.key) {
+            selection.value++
+            Log.d(TAG, "Space changed; invalidating outstanding background work")
+        }
+        active.value = scope
+    }
+
     fun current(): AccountScope = active.value
     fun localScope(): AccountScope = local
 
@@ -42,7 +54,7 @@ class AccountStore @Inject constructor(@ApplicationContext context: Context) {
         val scope = AccountScope.remote(serverId, userId, dataEpoch, username, baseUrl)
         check(prefs.edit().putString(REGISTRY_PREFIX + scope.key, gson.toJson(scope))
             .putString(ACTIVE_KEY, scope.key).commit()) { "Could not persist active account space" }
-        active.value = scope
+        select(scope)
         Log.d(TAG, "Remote space activated; previous generations retained")
         return scope
     }
@@ -50,7 +62,7 @@ class AccountStore @Inject constructor(@ApplicationContext context: Context) {
     @Synchronized
     fun switchToLocal(): AccountScope {
         check(prefs.edit().putString(ACTIVE_KEY, local.key).commit()) { "Could not persist local space selection" }
-        active.value = local
+        select(local)
         Log.d(TAG, "Local space activated")
         return local
     }

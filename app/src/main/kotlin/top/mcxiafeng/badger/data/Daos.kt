@@ -7,6 +7,14 @@ import kotlinx.coroutines.flow.Flow
 
 internal const val CONTACT_ID_SQL_BATCH_SIZE = 900
 
+// GLOB 的 * 也能匹配非数字，必须同时排除带其他字符的后缀。
+private const val QQ_IMPORT_PLATFORM_KEY = "lower(replace(p.platformKey, ' ', ''))"
+private const val QQ_IMPORT_FIELD_KEY = "lower(replace(f.fieldKey, ' ', ''))"
+private const val QQ_IMPORT_FIELD_MATCH = """($QQ_IMPORT_FIELD_KEY IN (:keys) OR
+    ($QQ_IMPORT_FIELD_KEY GLOB 'qq_[0-9]*' AND $QQ_IMPORT_FIELD_KEY NOT GLOB 'qq_*[^0-9]*'))"""
+
+data class QqImportField(@Embedded val record: ContactFieldValue, val fieldKey: String)
+
 /**
  * 联系人数据访问对象
  *
@@ -51,6 +59,30 @@ interface ContactDao {
     /** 根据 ID 获取单个联系人 */
     @Query("SELECT * FROM contacts WHERE id = :id")
     suspend fun getContactById(id: Long): Contact?
+
+    // 同步仍读取旧 platforms。按主键分批检查所有可能持有 QQ 的人，包括本人和仅有链接的记录。
+    @Query("""
+        SELECT c.* FROM contacts c WHERE c.id > :afterId AND (
+            c.platforms IS NOT NULL OR EXISTS (
+                SELECT 1 FROM contact_platforms p WHERE p.contactId = c.id
+                AND ($QQ_IMPORT_PLATFORM_KEY IN (:keys) OR
+                    ($QQ_IMPORT_PLATFORM_KEY GLOB 'qq_[0-9]*' AND $QQ_IMPORT_PLATFORM_KEY NOT GLOB 'qq_*[^0-9]*'))
+            ) OR EXISTS (
+                SELECT 1 FROM contact_field_values v JOIN contact_fields f ON f.id = v.fieldId
+                WHERE v.contactId = c.id AND $QQ_IMPORT_FIELD_MATCH
+            )
+        ) ORDER BY c.id LIMIT :limit
+    """)
+    suspend fun getQqImportOwners(afterId: Long, limit: Int, keys: List<String>): List<Contact>
+
+    @Query("SELECT * FROM contacts WHERE id IN (:ids)")
+    suspend fun getQqImportTargets(ids: List<Long>): List<Contact>
+
+    @Query("""
+        SELECT v.*, f.fieldKey FROM contact_field_values v JOIN contact_fields f ON f.id = v.fieldId
+        WHERE v.contactId IN (:ids) AND $QQ_IMPORT_FIELD_MATCH ORDER BY v.id
+    """)
+    suspend fun getQqImportFields(ids: List<Long>, keys: List<String>): List<QqImportField>
 
     /** 观察单个联系人（含"我的名片"id=-1，列表查询已排除该行） */
     @Query("SELECT * FROM contacts WHERE id = :id")
@@ -340,6 +372,8 @@ interface CardCollectionDao {
     suspend fun deleteCollection(collection: CardCollection)
 }
 
+data class QqImportMembership(val contactId: Long, val collectionId: Long)
+
 /**
  * 扫描结果的数据访问对象
  */
@@ -361,6 +395,13 @@ interface ScanResultDao {
      */
     @Query("SELECT DISTINCT collectionId FROM scan_results WHERE contactId = :contactId")
     fun getContactCollectionIds(contactId: Long): Flow<List<Long>>
+
+    @Query("SELECT DISTINCT contactId, collectionId FROM scan_results WHERE contactId IN (:ids)")
+    suspend fun getQqImportMemberships(ids: List<Long>): List<QqImportMembership>
+
+    /** 导入回执只计入实际写入的归属。 */
+    @Insert
+    suspend fun insertQqImportMembership(result: ScanResult): Long
 
     /** 插入扫描记录 */
     @Insert
@@ -473,6 +514,13 @@ interface ContactPlatformDao {
     @Query("SELECT * FROM contact_platforms WHERE contactId = :contactId")
     fun observePlatformsByContact(contactId: Long): Flow<List<ContactPlatform>>
 
+    // 导入遇到占用时必须让整批回滚，不能使用常规平台编辑的 REPLACE。
+    @Insert
+    suspend fun insertImportedPlatform(platform: ContactPlatform): Long
+
+    @Update
+    suspend fun updateImportedPlatform(platform: ContactPlatform): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlatform(platform: ContactPlatform): Long
 
@@ -498,13 +546,6 @@ interface ContactPlatformDao {
         LIMIT 5
     """)
     suspend fun findDuplicatesByPlatform(platformKey: String, value: String, excludeId: Long): List<Contact>
-
-    /**
-     * 批量查重（QAuxv 导入）：返回 platformKey 指定的所有匹配 value 的平台条目。
-     * 调用方自行按 (value → contactId) 聚合。
-     */
-    @Query("SELECT * FROM contact_platforms WHERE platformKey = :platformKey AND value IN (:values)")
-    suspend fun getPlatformsByKeyAndValues(platformKey: String, values: List<String>): List<ContactPlatform>
 }
 
 @Dao
@@ -635,6 +676,10 @@ interface TagDao {
  */
 @Dao
 interface ContactTagDao {
+    /** 导入已在事务内排除既有标签，剩余关系必须全部插入成功。 */
+    @Insert
+    suspend fun insertQqImportTags(refs: List<ContactTagCrossRef>): List<Long>
+
     /** 把指定标签关联到指定联系人（REPLACE 用于幂等：重复关联不报错） */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCrossRef(ref: ContactTagCrossRef)

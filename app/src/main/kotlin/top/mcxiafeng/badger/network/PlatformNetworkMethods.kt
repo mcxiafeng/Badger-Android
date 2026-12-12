@@ -7,6 +7,7 @@ import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import top.mcxiafeng.badger.utils.BILIBILI_HEADERS
 import top.mcxiafeng.badger.utils.HttpUtil
@@ -80,7 +81,12 @@ object PlatformNetworkMethods {
     private const val QQ_TAG = "PlatformNetworkMethodsTester"
     private const val QQ_PROFILE_URL = "https://xiaoapi.cn/v1/qzone_info.php"
     private const val QQ_PROFILE_SUCCESS = 200
-    private val qqNumberPattern = Regex("[0-9]{5,11}")
+    private const val QQ_NUMBER = "[1-9][0-9]{4,10}"
+    private val qqNumberPattern = Regex(QQ_NUMBER)
+    private val qqAccountFields = setOf("qq", "uin")
+    private val qqAvatarAccountFields = qqAccountFields + setOf("dst_uin", "nk")
+
+    internal fun isValidQqNumber(value: String): Boolean = qqNumberPattern.matches(value)
 
     /**
      * 从扫描结果中提取 QQ 号
@@ -91,20 +97,16 @@ object PlatformNetworkMethods {
      */
     suspend fun getQQCode(result: String): String? {
         // 纯 QQ 号
-        if (qqNumberPattern.matches(result)) return result
+        if (isValidQqNumber(result)) return result
         // tool.gljlw.com 链接模板：从 ?qq= 参数提取 QQ 号
         if (result.contains("gljlw.com")) {
-            val paramMatch = Regex("""[?&]qq=(\d{5,11})""").find(result)
+            val paramMatch = Regex("""[?&]qq=($QQ_NUMBER)(?=[&#]|$)""").find(result)
             if (paramMatch != null) return paramMatch.groupValues[1]
         }
         if (result.contains("qq.com")) {
-            val code = extractQQCodeFromUrl(result)
-            if (code != null) return code
-
-            val extracted = extractQQCodeFromNetwork(result)
-            return extracted?.toString()
+            return extractQQCodeFromUrl(result) ?: extractQQCodeFromNetwork(result)
         } else if (result.startsWith("mqq://")) {
-            val uidMatch = Regex("""(?:uid|uin)=(\d+)""").find(result)
+            val uidMatch = Regex("""(?:uid|uin)=($QQ_NUMBER)(?=[&#]|$)""").find(result)
             return uidMatch?.groupValues?.get(1)
         }
         return null
@@ -113,9 +115,9 @@ object PlatformNetworkMethods {
     /** 从 URL 中正则提取 QQ 号（不发起网络请求） */
     fun extractQQCodeFromUrl(urlStr: String): String? {
         val patterns = listOf(
-            Regex("""qzone\.qq\.com/(\d+)"""),
-            Regex("""uin=(\d{5,11})"""),
-            Regex("""/(\d{5,11})(?:\?|/|$)""")
+            Regex("""qzone\.qq\.com/($QQ_NUMBER)(?=[/?#]|$)"""),
+            Regex("""uin=($QQ_NUMBER)(?=[&#]|$)"""),
+            Regex("""/($QQ_NUMBER)(?=[/?#]|$)""")
         )
         for (pattern in patterns) {
             val match = pattern.find(urlStr)
@@ -125,15 +127,15 @@ object PlatformNetworkMethods {
     }
 
     /** 从 QQ 个人资料页 HTML 中提取 QQ 号（网络请求） */
-    private suspend fun extractQQCodeFromNetwork(urlStr: String): Long? {
+    private suspend fun extractQQCodeFromNetwork(urlStr: String): String? {
         val html = HttpUtil.get(urlStr) ?: return null
-        val match = Regex("""uin\s*[:=]\s*["']?(\d{5,11})["']?""").find(html)
-        return match?.groupValues?.get(1)?.toLongOrNull()
+        val match = Regex("""uin\s*[:=]\s*["']?($QQ_NUMBER)(?![0-9a-zA-Z])""").find(html)
+        return match?.groupValues?.get(1)
     }
 
     /** 通过慕名 API 获取 QQ 昵称、空间简介和头像。 */
     suspend fun getQQProfile(qqCode: String): QQUser? {
-        if (!qqNumberPattern.matches(qqCode)) {
+        if (!isValidQqNumber(qqCode)) {
             Log.d(QQ_TAG, "Skipping QQ profile lookup for invalid number")
             return null
         }
@@ -151,18 +153,29 @@ object PlatformNetworkMethods {
             return null
         }
 
-        val code = (root?.get("code") as? JsonPrimitive)?.asString?.toIntOrNull()
-        val data = root?.get("data") as? JsonObject
+        if (root == null) {
+            Log.d(QQ_TAG, "QQ 资料响应缺少根对象")
+            return null
+        }
+        val code = (root.get("code") as? JsonPrimitive)?.asString?.toIntOrNull()
+        val data = root.get("data") as? JsonObject
         val user = data?.get("user_info") as? JsonObject
-        if (code != QQ_PROFILE_SUCCESS || user == null) {
-            Log.d(QQ_TAG, "QQ profile response unavailable: code=$code")
+        if (code != QQ_PROFILE_SUCCESS || data == null || user == null) {
+            Log.d(QQ_TAG, "QQ profile response unavailable")
             return null
         }
 
+        val avatar = qqProfileAvatarUrl(user.nonBlankString("head_url"))
+        if (!listOf(root, data, user).all { it.matchesQqAccount(qqCode) } ||
+            avatar != null && qqAvatarAccountFields.any { key -> avatar.queryParameterValues(key).any { it != qqCode } }
+        ) {
+            Log.w(QQ_TAG, "丢弃账号不匹配的 QQ 资料")
+            return null
+        }
         return QQUser(
             nickname = user.nonBlankString("name"),
             description = user.nonBlankString("qzone_desc"),
-            avatarUrl = qqProfileAvatarUrl(user.nonBlankString("head_url"))
+            avatarUrl = avatar?.toString()
         ).also { Log.d(QQ_TAG, "QQ profile parsed: hasAvatar=${it.avatarUrl != null}") }
     }
 
@@ -172,13 +185,20 @@ object PlatformNetworkMethods {
     private fun JsonObject.nonBlankString(key: String): String? =
         (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.asString?.trim()?.takeIf { it.isNotEmpty() }
 
-    private fun qqProfileAvatarUrl(value: String?): String? {
+    private fun JsonObject.matchesQqAccount(number: String): Boolean = qqAccountFields.all { key ->
+        val value = get(key) ?: return@all true
+        value.isJsonNull || (value as? JsonPrimitive)?.asString?.trim() == number
+    }
+
+    private fun qqProfileAvatarUrl(value: String?): HttpUrl? {
         val url = value?.toHttpUrlOrNull() ?: return null
-        if (!url.host.endsWith(".qlogo.cn") || url.username.isNotEmpty() || url.password.isNotEmpty()) {
+        if (!url.host.endsWith(".qlogo.cn") || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            url.port != HttpUrl.defaultPort(url.scheme)
+        ) {
             return null
         }
         // 慕名 API 返回 HTTP 头像地址，QQ 头像服务也支持 HTTPS。
-        return url.newBuilder().scheme("https").build().toString()
+        return url.newBuilder().scheme("https").build()
     }
 
     // ========== X (Twitter) ==========

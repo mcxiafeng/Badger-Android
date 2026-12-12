@@ -4,107 +4,179 @@ import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.ui.text.style.TextAlign
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import top.mcxiafeng.badger.data.QAuxvConflictAction
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
+import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
+import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.TopAppBar
+import top.mcxiafeng.badger.ui.glass.TopBarTitleWeight
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowDialog
+import java.util.UUID
 
 @Composable
-internal fun QAuxvImportPage(onBack: () -> Unit, viewModel: QAuxvImportViewModel = hiltViewModel()) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent(), viewModel::acceptFile)
-    QAuxvImportScreen(
-        state = state,
-        onBack = {
-            when (state.stage) {
-                QAuxvImportStage.Conflicts -> viewModel.backToSelection()
-                QAuxvImportStage.Importing -> Unit
-                else -> { viewModel.cancelReading(); onBack() }
-            }
-        },
-        onPickFile = { if (viewModel.requestFile()) launcher.launch("*/*") },
-        onToggle = viewModel::toggle,
-        onToggleAll = viewModel::toggleAll,
-        onContinue = viewModel::continueImport,
-        onChooseAction = viewModel::chooseAction,
-        onConfirm = viewModel::confirmImport,
-    )
-}
-
-@Composable
-internal fun QAuxvImportScreen(
-    state: QAuxvImportUiState,
+internal fun QAuxvImportPage(
     onBack: () -> Unit,
-    onPickFile: () -> Unit,
-    onToggle: (Long) -> Unit,
-    onToggleAll: () -> Unit,
-    onContinue: () -> Unit,
-    onChooseAction: (Long?, QAuxvConflictAction) -> Unit,
-    onConfirm: () -> Unit,
+    onContact: (Long) -> Unit,
+    viewModel: QAuxvImportViewModel = hiltViewModel(),
 ) {
-    NavigationBackHandler(
-        state = rememberNavigationEventState(currentInfo = NavigationEventInfo.None),
-        isBackEnabled = state.stage == QAuxvImportStage.Conflicts || state.busy,
-        onBackCompleted = {
-            Log.d("QAuxvImportPageTester", "Back requested at stage=${state.stage}")
-            if (state.stage != QAuxvImportStage.Importing) onBack()
-        },
-    )
-    Scaffold(topBar = { QAuxvImportTopBar(state, onBack) }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when (state.stage) {
-                QAuxvImportStage.Selection, QAuxvImportStage.Conflicts ->
-                    QAuxvReviewContent(state, onToggle, onToggleAll, onContinue, onChooseAction, onConfirm)
-                QAuxvImportStage.Reading, QAuxvImportStage.Importing -> QAuxvImportProgressContent(state)
-                else -> QAuxvImportStatusContent(state, onPickFile, onBack)
+    // Bind each callback to the request that launched it, even if the activity is recreated.
+    var nextId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
+    val id = nextId
+    val launcher = key(id) {
+        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            viewModel.acceptFile(id, uri)
+            if (nextId == id) nextId = UUID.randomUUID().toString()
+        }
+    }
+    QAuxvImportScreen(viewModel, onBack, onContact) {
+        if (id == nextId && viewModel.requestFile(id)) {
+            try {
+                launcher.launch("*/*")
+            } catch (failure: RuntimeException) {
+                Log.e("QAuxvImportPageTester", "文件选择器启动失败，类型=${failure.javaClass.simpleName}")
+                viewModel.acceptFile(id, null, launchFailed = true)
+                nextId = UUID.randomUUID().toString()
             }
         }
     }
 }
 
 @Composable
-private fun QAuxvImportTopBar(state: QAuxvImportUiState, onBack: () -> Unit) {
-    val enabled = state.stage != QAuxvImportStage.Importing
-    TopAppBar(title = state.pageTitle(), navigationIcon = {
-        IconButton(onClick = {
-            Log.d("QAuxvImportPageTester", "Toolbar back at stage=${state.stage}")
-            onBack()
-        }, enabled = enabled,
-            modifier = Modifier.semantics(mergeDescendants = true) {
-                contentDescription = "返回"
-                role = Role.Button
-                if (!enabled) disabled()
-            },
-            minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, null,
-                tint = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant)
+internal fun QAuxvImportScreen(
+    viewModel: QAuxvImportViewModel,
+    onBack: () -> Unit,
+    onContact: (Long) -> Unit,
+    onPickFile: () -> Unit,
+) {
+    val screen = viewModel.state.collectAsStateWithLifecycle()
+    val state by screen
+    NavigationBackHandler(
+        state = rememberNavigationEventState(currentInfo = NavigationEventInfo.None),
+        isBackEnabled = state.handlesBack,
+        onBackCompleted = viewModel::back,
+    )
+    Scaffold(topBar = {
+        QAuxvImportTopBar(state, onCancel = viewModel::askDiscard) {
+            if (state.handlesBack) viewModel.back() else onBack()
+        }
+    }) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
+            contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = BadgerSize.contentMaxWidth).fillMaxSize()) {
+                key(state.draft?.source?.batchId) {
+                    QAuxvImportBody(state, viewModel, onContact, onPickFile)
+                }
+            }
+        }
+        QqImportSheet(screen, viewModel)
+        if (state.discarding) {
+            WindowDialog(show = true, title = "取消本次导入？", summary = "本批选择、关联和归属设置将被清除。",
+                onDismissRequest = viewModel::back) {
+                DialogButtonRow(negativeText = "继续", positiveText = "放弃", onNegative = viewModel::back,
+                    onPositive = viewModel::discard, isDestructive = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QAuxvImportBody(
+    state: QAuxvImportUiState,
+    viewModel: QAuxvImportViewModel,
+    onContact: (Long) -> Unit,
+    onPickFile: () -> Unit,
+) {
+    val selectionScroll = rememberLazyListState()
+    val previewScroll = rememberLazyListState()
+    when (state.stage) {
+        QAuxvImportStage.File, QAuxvImportStage.Invalidated -> QqFileContent(state, onPickFile, viewModel::resume)
+        QAuxvImportStage.Reading -> QqProgress("正在读取好友文件")
+        QAuxvImportStage.Selection -> QqSelection(state, viewModel, selectionScroll)
+        QAuxvImportStage.Preview -> QqReview(state, viewModel, previewScroll)
+        QAuxvImportStage.Saving -> QqProgress("正在核对并保存联系人")
+        QAuxvImportStage.Finished -> {
+            val receipt = requireNotNull(state.receipt)
+            QqResult(receipt, state.enrichmentProgress, state.notice, onRestart = { viewModel.newBatch(receipt) }) { id ->
+                if (viewModel.canOpen(receipt, id)) onContact(id)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QAuxvImportTopBar(state: QAuxvImportUiState, onCancel: () -> Unit, onBack: () -> Unit) {
+    val enabled = state.stage != QAuxvImportStage.Saving
+    val canCancel = state.stage == QAuxvImportStage.Selection || state.stage == QAuxvImportStage.Preview
+    val separateTitle = canCancel && useStackedQqLayout()
+    TopAppBar(title = if (separateTitle) "" else state.stage.title, navigationIcon = {
+        if (state.stage != QAuxvImportStage.Finished) {
+            IconButton(onClick = onBack, enabled = enabled,
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = "返回"
+                    role = Role.Button
+                    if (!enabled) disabled()
+                },
+                minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null,
+                    tint = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant)
+            }
+        }
+    }, actions = {
+        if (canCancel) {
+            BadgerTextAction("取消", onCancel, enabled = !state.checking, style = MiuixTheme.textStyles.body2)
+        }
+    }, bottomContent = {
+        if (separateTitle) {
+            Text(state.stage.title, Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg),
+                style = MiuixTheme.textStyles.title3, fontWeight = TopBarTitleWeight, textAlign = TextAlign.Center)
         }
     })
 }
 
-private fun QAuxvImportUiState.pageTitle(): String = when (stage) {
-    QAuxvImportStage.Selection -> "选择好友"
-    QAuxvImportStage.Conflicts -> "处理重复 QQ"
-    QAuxvImportStage.Importing -> "正在导入"
-    else -> "导入 QQ 好友"
+@Composable
+internal fun QqImportFooter(
+    text: String, enabled: Boolean = true, option: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+) {
+    HorizontalDivider()
+    if (option != null) Box(Modifier.padding(horizontal = BadgerSpacing.lg)) { option() }
+    TextButton(text, onClick, enabled = enabled, minHeight = BadgerSize.minimumTouchTarget,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.sm),
+        colors = ButtonDefaults.textButtonColorsPrimary())
 }

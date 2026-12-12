@@ -73,7 +73,7 @@ data class QQUser(
  */
 object ContactNetworkResolver {
 
-    private const val TAG = "ContactNetworkResolver"
+    private const val TAG = "ContactNetworkResolverTester"
 
     /**
      * 根据扫描内容从网络获取联系人详细信息
@@ -98,7 +98,7 @@ object ContactNetworkResolver {
             PlatformAdapterRegistry.resolveContentType(result)
         }
 
-        Log.i("Tester", "getResultInfo: type=$contentType, url=$resolvedUrl")
+        Log.d(TAG, "解析平台资料，类型=$contentType")
 
         if (contentType == ContactType.None) return null
 
@@ -121,7 +121,7 @@ object ContactNetworkResolver {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "getResultInfo failed", e)
+            Log.e(TAG, "解析平台资料失败，类型=$contentType，异常=${e.javaClass.simpleName}")
             return null
         }
 
@@ -151,7 +151,7 @@ object ContactNetworkResolver {
             val jumpLink = buildPlatformLink(key, value)
             platformEntries[key] = PlatformEntry(jumpLink = jumpLink, value = value)
         }
-        Log.d("Tester", "toContactAndInfo: platformEntries=$platformEntries")
+        Log.d(TAG, "已转换平台信息，字段数=${platformEntries.size}")
 
         val contact = Contact(
             name = result.nickname.ifBlank { "未知联系人" },

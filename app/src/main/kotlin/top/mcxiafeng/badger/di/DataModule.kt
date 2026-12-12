@@ -10,6 +10,8 @@ import top.mcxiafeng.badger.data.repository.ContactRepository
 import top.mcxiafeng.badger.data.repository.ContactRepositoryImpl
 import top.mcxiafeng.badger.data.repository.FieldRepository
 import top.mcxiafeng.badger.data.repository.FieldRepositoryImpl
+import top.mcxiafeng.badger.data.repository.QqImportRepository
+import top.mcxiafeng.badger.data.repository.QqImportRepositoryImpl
 import top.mcxiafeng.badger.data.repository.UserProfileRepository
 import top.mcxiafeng.badger.data.repository.UserProfileRepositoryImpl
 import dagger.hilt.android.scopes.ViewModelScoped
@@ -21,6 +23,10 @@ abstract class DataModule {
     @Binds
     @ViewModelScoped
     abstract fun bindContactRepository(impl: ContactRepositoryImpl): ContactRepository
+
+    @Binds
+    @ViewModelScoped
+    abstract fun bindQqImportRepository(impl: QqImportRepositoryImpl): QqImportRepository
 
     @Binds
     @ViewModelScoped
