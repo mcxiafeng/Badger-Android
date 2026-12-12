@@ -1,25 +1,20 @@
 package top.mcxiafeng.badger.pages.settings
 
-import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
-
-
+import android.content.Context
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -28,7 +23,9 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,17 +36,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.launch
+import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ocr.AiOcrConfig
 import top.mcxiafeng.badger.ocr.AiOcrService
 import top.mcxiafeng.badger.ocr.ModelInfo
@@ -80,7 +76,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.mcxiafeng.badger.ui.designsystem.BadgerShapes
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
 
-private const val TAG = "AiOcrSettings"
+private const val TAG = "AiOcrSettingsPageTester"
 
 /** 模型列表弹窗骨架行数：与弹窗内首屏模型行数接近 */
 private const val AI_OCR_SKELETON_ROW_COUNT = 5
@@ -91,20 +87,22 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
     val topAppBarScrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
     val floatingBarBottomPadding = LocalFloatingBarBottomPadding.current
 
-    var aiApiEndpoint by rememberSaveable { mutableStateOf(AiOcrConfig.getApiBaseUrl(context)) }
-    var aiApiPath by rememberSaveable { mutableStateOf(AiOcrConfig.getApiPath(context)) }
-    var aiApiKey by rememberSaveable { mutableStateOf(AiOcrConfig.getApiKey(context)) }
+    var aiApiEndpoint by remember(context) { mutableStateOf(AiOcrConfig.getApiBaseUrl(context)) }
+    var aiApiPath by remember(context) { mutableStateOf(AiOcrConfig.getApiPath(context)) }
+    var aiApiKey by remember(context) { mutableStateOf(AiOcrConfig.getApiKey(context)) }
     var aiApiKeyVisible by remember { mutableStateOf(false) }
     var aiModel by rememberSaveable { mutableStateOf(AiOcrConfig.getModel(context)) }
     var aiSupportsVision by remember { mutableStateOf(AiOcrConfig.supportsVision(context)) }
     var aiAutoFallback by remember { mutableStateOf(AiOcrConfig.isAutoFallback(context)) }
 
-    // === AI Tag 槽 UI 状态 ===
-    var aiTagEnabled by remember { mutableStateOf(AiOcrConfig.isAiTagEnabled(context)) }
-    var aiTagModel by rememberSaveable { mutableStateOf(AiOcrConfig.getTagModel(context)) }
-    var aiTagPrivacyAgreed by remember { mutableStateOf(AiOcrConfig.isAiTagPrivacyAgreed(context)) }
-    var isTestingTag by remember { mutableStateOf(false) }
-    var tagTestResult by remember { mutableStateOf<String?>(null) }
+    val tagSettings: AiTagSettingsViewModel = hiltViewModel()
+    DisposableEffect(tagSettings) {
+        tagSettings.refresh()
+        onDispose { tagSettings.cancelTest() }
+    }
+    LaunchedEffect(aiApiEndpoint, aiApiPath, aiApiKey, aiModel, aiSupportsVision, aiAutoFallback) {
+        tagSettings.updateOcr()
+    }
 
     var showModelDialog by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
@@ -141,9 +139,10 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
             )
         }
     ) { innerPadding ->
+        val viewport = settingsViewport(innerPadding)
         LazyColumn(
-            modifier = Modifier.scrollTopFade(),
-            contentPadding = mergePagePadding(innerPadding,
+            modifier = viewport.modifier.scrollTopFade(),
+            contentPadding = mergePagePadding(viewport.contentPadding,
                 PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp + floatingBarBottomPadding)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -187,7 +186,8 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
                                                     aiApiEndpoint = ""
                                                     AiOcrConfig.setApiEndpoint(context, "")
                                                 }
-                                                Log.d(TAG, "Provider selected: ${preset.name}")
+                                                tagSettings.refresh()
+                                                Log.d(TAG, "已更新供应商")
                                                 showProviderPopup = false
                                             }
                                         )
@@ -196,44 +196,24 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
                             }
                         }
 
-                        // API 地址（自定义时显示）
                         if (isCustomPreset) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(text = "API 地址", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                            Spacer(Modifier.height(4.dp))
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                TextField(cornerRadius = BadgerRadius.surface,
-                                    value = aiApiEndpoint,
-                                    onValueChange = {
-                                        aiApiEndpoint = it
-                                        AiOcrConfig.setApiEndpoint(context, it)
-                                        Log.d(TAG, "Endpoint updated: $it")
-                                    },
-                                    label = "https://api.openai.com/v1",
-                                    useLabelAsPlaceholder = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                TextField(cornerRadius = BadgerRadius.surface,
-                                    value = aiApiPath,
-                                    onValueChange = {
-                                        aiApiPath = it
-                                        AiOcrConfig.setApiPath(context, it)
-                                        Log.d(TAG, "API path updated: $it")
-                                    },
-                                    label = "/chat/completions",
-                                    useLabelAsPlaceholder = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "完整地址：${aiApiEndpoint.trimEnd('/')}${if (aiApiPath.startsWith("/")) aiApiPath else "/$aiApiPath"}",
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            AiServiceAddressFields(
+                                address = aiApiEndpoint,
+                                path = aiApiPath,
+                                resolved = AiOcrConfig.getApiEndpoint(context),
+                                onAddressChange = {
+                                    aiApiEndpoint = it
+                                    AiOcrConfig.setApiEndpoint(context, it)
+                                    tagSettings.refresh()
+                                    Log.d(TAG, "已更新服务地址")
+                                },
+                                onPathChange = {
+                                    aiApiPath = it
+                                    AiOcrConfig.setApiPath(context, it)
+                                    tagSettings.refresh()
+                                    Log.d(TAG, "已更新接口路径")
+                                },
+                            )
                         }
 
                         // API Key
@@ -245,22 +225,24 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
                             onValueChange = {
                                 aiApiKey = it
                                 AiOcrConfig.setApiKey(context, it)
-                                Log.d(TAG, "API key updated")
+                                tagSettings.refresh()
+                                Log.d(TAG, "已更新密钥")
                             },
                             label = "粘贴你的 API Key",
                             useLabelAsPlaceholder = true,
                             visualTransformation = if (aiApiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
-                                IconButton(onClick = { aiApiKeyVisible = !aiApiKeyVisible }) {
+                                IconButton(onClick = { aiApiKeyVisible = !aiApiKeyVisible },
+                                    minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
                                     Icon(
                                         imageVector = if (aiApiKeyVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = if (aiApiKeyVisible) "隐藏" else "显示",
+                                        contentDescription = if (aiApiKeyVisible) "隐藏 API Key" else "显示 API Key",
                                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "API Key" }
                         )
 
                         // 模型
@@ -272,11 +254,11 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
                             onValueChange = {
                                 aiModel = it
                                 AiOcrConfig.setModel(context, it)
-                                Log.d(TAG, "Model updated: $it")
+                                Log.d(TAG, "已更新识别模型")
                             },
                             label = "如 deepseek-chat",
                             useLabelAsPlaceholder = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "拍照识别模型" }
                         )
                         Spacer(Modifier.height(8.dp))
                         TextButton(
@@ -300,7 +282,7 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
                                     val result = AiOcrService.testApi(context)
                                     isTesting = false
                                     testResult = result.getOrNull() ?: "连接失败: ${result.exceptionOrNull()?.message}"
-                                    Log.d(TAG, "Test API result: $testResult")
+                                    Log.d(TAG, "识别连接测试成功=${result.isSuccess}")
                                 }
                             }
                         )
@@ -385,100 +367,14 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
                 }
             }
 
-            // 帮助说明
-            item(key = "ai_ocr_help") {
-                Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                    Text(
-                        text = if (aiSupportsVision) "当前模式：图片识别。拍照后将图片直接发送给 AI 识别，更准确。" else "当前模式：文字识别。拍照后先用 OCR 提取文字，再发送给 AI 解析。",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        lineHeight = 1.5.em
-                    )
-                }
+            item(key = "ai_ocr_consent") {
+                val consent by tagSettings.ocr.collectAsState()
+                AiOcrConsent(consent) { tagSettings.updateOcr(it, consent.target) }
             }
 
-            // ========== AI 标签槽（与 OCR 共用 endpoint/key，model 独立） ==========
             item(key = "ai_tag_enable") {
-                Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-                    SwitchPreference(
-                        title = "启用 AI 标签",
-                        summary = "根据联系人自我介绍自动推荐 1~5 个标签",
-                        checked = aiTagEnabled,
-                        onCheckedChange = {
-                            aiTagEnabled = it
-                            AiOcrConfig.setAiTagEnabled(context, it)
-                            Log.d(TAG, "AI Tag enabled: $it")
-                        }
-                    )
-                }
-            }
-            if (aiTagEnabled) {
-                item(key = "ai_tag_model") {
-                    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                        Column {
-                            Text(
-                                text = "标签模型",
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            TextField(cornerRadius = BadgerRadius.surface,
-                                value = aiTagModel,
-                                onValueChange = {
-                                    aiTagModel = it
-                                    AiOcrConfig.setTagModel(context, it)
-                                    Log.d(TAG, "Tag model updated: $it")
-                                },
-                                label = "如 deepseek-chat",
-                                useLabelAsPlaceholder = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "与 OCR 共用上方配置的 API 地址与 Key，仅 model 独立。推荐 JSON 输出稳定的便宜模型。",
-                                style = MiuixTheme.textStyles.footnote2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                lineHeight = 1.5.em
-                            )
-                        }
-                    }
-                }
-                item(key = "ai_tag_privacy") {
-                    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-                        SwitchPreference(
-                            title = "同意把联系人自我介绍发送给 AI 服务",
-                            summary = "关闭时不调用 AI 标签，仅使用本地启发式匹配",
-                            checked = aiTagPrivacyAgreed,
-                            onCheckedChange = {
-                                aiTagPrivacyAgreed = it
-                                AiOcrConfig.setAiTagPrivacyAgreed(context, it)
-                                Log.d(TAG, "AI Tag privacy agreed: $it")
-                            }
-                        )
-                    }
-                }
-                item(key = "ai_tag_test") {
-                    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-                        ArrowPreference(
-                            title = "测试 AI 标签连接",
-                            summary = if (isTestingTag) "连接中..." else tagTestResult ?: "验证标签模型是否可用",
-                            onClick = {
-                                scope.launch {
-                                    isTestingTag = true
-                                    tagTestResult = null
-                                    Log.d(TAG, "Test AI Tag clicked")
-                                    // 复用现有 testApi — 它本身就是纯文本 prompt，
-                                    // 不依赖 vision，对 Tag 模型同样适用
-                                    val result = AiOcrService.testApi(context)
-                                    isTestingTag = false
-                                    tagTestResult = result.getOrNull()
-                                        ?: "连接失败: ${result.exceptionOrNull()?.message}"
-                                    Log.d(TAG, "Test AI Tag result: $tagTestResult")
-                                }
-                            }
-                        )
-                    }
-                }
+                val tagState by tagSettings.state.collectAsState()
+                AiTagSettings(tagState, tagSettings)
             }
         }
     }
@@ -487,11 +383,10 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
         ModelPickerDialog(
             context = context,
             currentModel = aiModel,
-            currentVisionEnabled = aiSupportsVision,
             onSelect = { model, supportsVision ->
                 aiModel = model
                 AiOcrConfig.setModel(context, model)
-                Log.d(TAG, "Model selected: $model, supportsVision: $supportsVision")
+                Log.d(TAG, "已选择识别模型，支持图片=$supportsVision")
                 if (supportsVision && !aiSupportsVision) {
                     showVisionHint = true
                 }
@@ -504,13 +399,11 @@ internal fun AiOcrSettingsPage(onBack: () -> Unit) {
 
 @Composable
 private fun ModelPickerDialog(
-    context: android.content.Context,
+    context: Context,
     currentModel: String,
-    currentVisionEnabled: Boolean,
     onSelect: (String, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val scope = rememberCoroutineScope()
     var models by remember { mutableStateOf<List<ModelInfo>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -525,7 +418,7 @@ private fun ModelPickerDialog(
         if (models.isEmpty()) {
             loadError = error ?: "未获取到模型"
             Toast.makeText(context, error ?: "未获取到模型", Toast.LENGTH_LONG).show()
-            Log.d(TAG, "Fetched 0 models, error=$error")
+            Log.d(TAG, "未获取到识别模型")
         } else {
             Toast.makeText(context, "获取到 ${models.size} 个模型", Toast.LENGTH_SHORT).show()
             Log.d(TAG, "Fetched ${models.size} models")

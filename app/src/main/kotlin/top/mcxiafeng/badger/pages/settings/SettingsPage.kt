@@ -3,7 +3,9 @@ package top.mcxiafeng.badger.pages.settings
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -13,6 +15,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.mcxiafeng.badger.BuildConfig
 import top.mcxiafeng.badger.domain.AppUpdateChannels
@@ -33,6 +37,19 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 private const val TAG = "SettingsPageTester"
+private val regularSettingsWidth = BadgerSize.minimumTouchTarget * 6
+
+@Composable
+internal fun compactSettingsWindow() =
+    LocalWindowInfo.current.containerDpSize.width < regularSettingsWidth * LocalDensity.current.fontScale
+
+internal data class SettingsViewport(val modifier: Modifier, val contentPadding: PaddingValues)
+
+/** 表单避开标题与系统按键；短设置首页在常规窗口保留全屏滚动。 */
+@Composable
+internal fun settingsViewport(chrome: PaddingValues, mainPage: Boolean = false): SettingsViewport = if (!mainPage || compactSettingsWindow()) {
+    SettingsViewport(Modifier.padding(chrome).consumeWindowInsets(chrome), PaddingValues())
+} else SettingsViewport(Modifier, chrome)
 
 @Composable
 fun SettingsPage(
@@ -77,9 +94,10 @@ private fun SettingsList(
     modifier: Modifier = Modifier,
     chromePadding: PaddingValues = PaddingValues(),
 ) {
+    val viewport = settingsViewport(chromePadding, mainPage = true)
     LazyColumn(
-        modifier = modifier.fillMaxSize().scrollTopFade(),
-        contentPadding = mergePagePadding(chromePadding,
+        modifier = modifier.then(viewport.modifier).fillMaxSize().scrollTopFade(),
+        contentPadding = mergePagePadding(viewport.contentPadding,
             PaddingValues(start = BadgerSpacing.md, end = BadgerSpacing.md,
                 top = BadgerSpacing.sm + BadgerSpacing.settingsContentTopOffset, bottom = BadgerSpacing.sm)),
         verticalArrangement = Arrangement.spacedBy(BadgerSpacing.cardGap),
