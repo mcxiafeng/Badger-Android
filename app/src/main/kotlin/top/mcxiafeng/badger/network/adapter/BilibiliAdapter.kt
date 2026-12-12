@@ -9,6 +9,7 @@ import top.mcxiafeng.badger.network.ContactType
 class BilibiliAdapter : PlatformAdapter {
 
     override val platformType = ContactType.Bilibili
+    override val automaticProfile = AutomaticProfile(Regex("[1-9][0-9]{0,18}")::matches, "hdslb.com")
     override val label = "B站"
     override val tagColor = 0xFF00A1D6L
 
