@@ -11,6 +11,8 @@ import top.mcxiafeng.badger.utils.HttpUtil
 class QqAdapter : PlatformAdapter {
 
     override val platformType = ContactType.QQ
+    override val automaticProfile = AutomaticProfile(PlatformNetworkMethods::isValidQqNumber, "qlogo.cn",
+        fallback = PlatformNetworkMethods::qqFallbackAvatarUrl, alternateLink = PlatformNetworkMethods::personalQqNumber)
     override val label = "QQ"
     override val tagColor = 0xFF12B7F5L
 

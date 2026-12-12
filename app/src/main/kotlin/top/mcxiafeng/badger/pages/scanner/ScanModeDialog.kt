@@ -14,6 +14,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.MergeChoice
+import top.mcxiafeng.badger.domain.ParsePlatformInputUseCase.Companion.personalCard
 import top.mcxiafeng.badger.ocr.BARE_DIGIT_ACCOUNT
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
 import top.mcxiafeng.badger.ocr.MAINLAND_PHONE
@@ -36,7 +37,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun ScanModeDialog(
     show: Boolean,
     qrCodeContents: List<String>,
-    resolveStates: MutableMap<String, QrResolveState>,
+    resolveStates: Map<String, QrResolveState>,
     isProcessingPhoto: Boolean = false,
     duplicateFieldKeys: Set<String> = emptySet(),
     conflictFieldMap: Map<String, ConflictFieldInfo> = emptyMap(),
@@ -192,17 +193,7 @@ internal fun ScanModeDialog(
                 TextButton(
                     text = "导入",
                     onClick = {
-                        val results = qrCodeContents.map { c ->
-                            val s = resolveStates[c]
-                            val info = s?.extractedInfo?.copy(avatarUrl = s.avatarUrl)
-                                ?: ExtractedContactInfo(
-                                    avatarUrl = s?.avatarUrl,
-                                    rawText = c,
-                                    platforms = if (c.startsWith("http")) mapOf("website" to c) else emptyMap(),
-                                    otherInfo = listOf(c)
-                                )
-                            c to info
-                        }
+                        val results = scanSelection(qrCodeContents, resolveStates)
                         onConfirm(results, null, emptyMap(), markerConfig)
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -233,7 +224,7 @@ internal fun ScanModeDialog(
                             )
                             Log.d(
                                 "ScanModeDialog",
-                                "重复联系人无可合并字段,点完成: contact=${existingContact.name}, marker=${markerConfig.tagName}"
+                                "重复联系人无可合并字段，启用标记=${markerConfig.enabled}"
                             )
                             onAttachToExisting(existingContact, info, markerConfig)
                         },
@@ -252,18 +243,7 @@ internal fun ScanModeDialog(
                                 if (conflictFieldMap.isNotEmpty()) {
                                     showConflictDialog = true
                                 } else {
-                                    val results = qrCodeContents.map { c ->
-                                        val s = resolveStates[c]
-                                        val info = s?.extractedInfo?.copy(avatarUrl = s.avatarUrl)
-                                            ?: ExtractedContactInfo(
-                                                avatarUrl = s?.avatarUrl,
-                                                rawText = c,
-                                                platforms = if (c.startsWith("http")) mapOf("website" to c) else emptyMap(),
-                                                otherInfo = listOf(c)
-                                            )
-                                        val filteredPlatforms = info.platforms.filterNot { duplicateFieldKeys.contains(it.key) }
-                                        c to info.copy(platforms = filteredPlatforms)
-                                    }
+                                    val results = scanSelection(qrCodeContents, resolveStates, duplicateFieldKeys)
                                     onConfirm(results, existingContact, conflictResolutions.toMap(), markerConfig)
                                 }
                             },
@@ -287,17 +267,7 @@ internal fun ScanModeDialog(
                     TextButton(
                         text = "添加新记录",
                         onClick = {
-                            val results = qrCodeContents.map { c ->
-                                val s = resolveStates[c]
-                                val info = s?.extractedInfo?.copy(avatarUrl = s.avatarUrl)
-                                    ?: ExtractedContactInfo(
-                                        avatarUrl = s?.avatarUrl,
-                                        rawText = c,
-                                        platforms = if (c.startsWith("http")) mapOf("website" to c) else emptyMap(),
-                                        otherInfo = listOf(c)
-                                    )
-                                c to info
-                            }
+                            val results = scanSelection(qrCodeContents, resolveStates)
                             onConfirm(results, null, emptyMap(), markerConfig)
                         },
                         modifier = Modifier.weight(1f),
@@ -348,7 +318,7 @@ internal fun ScanModeDialog(
                             TextButton(
                                 text = "保留新信息",
                                 onClick = {
-                                    Log.d("ScanModeDialog", "冲突解决: field=$fieldKey, choice=REPLACE")
+                                    Log.d("ScanModeDialog", "冲突解决: choice=REPLACE")
                                     conflictResolutions[fieldKey] = MergeChoice.REPLACE
                                 },
                                 modifier = Modifier.fillMaxWidth(),
@@ -357,18 +327,18 @@ internal fun ScanModeDialog(
                             TextButton(
                                 text = "保留旧信息",
                                 onClick = {
-                                    Log.d("ScanModeDialog", "冲突解决: field=$fieldKey, choice=KEEP")
+                                    Log.d("ScanModeDialog", "冲突解决: choice=KEEP")
                                     conflictResolutions[fieldKey] = MergeChoice.KEEP
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = if (resolution == MergeChoice.KEEP) ButtonDefaults.textButtonColorsPrimary() else ButtonDefaults.textButtonColors()
                             )
                         }
-                        if (resolution != MergeChoice.APPEND) {
+                        if (canAppendScanField(fieldKey) && resolution != MergeChoice.APPEND) {
                             BadgerTextAction(
                                 text = "全部保留",
                                 onClick = {
-                                    Log.d("ScanModeDialog", "冲突解决: field=$fieldKey, choice=APPEND")
+                                    Log.d("ScanModeDialog", "冲突解决: choice=APPEND")
                                     conflictResolutions[fieldKey] = MergeChoice.APPEND
                                 },
                                 modifier = Modifier.padding(vertical = 4.dp),
@@ -391,18 +361,7 @@ internal fun ScanModeDialog(
                     TextButton(
                         text = "确认",
                         onClick = {
-                            val results = qrCodeContents.map { c ->
-                                val s = resolveStates[c]
-                                val info = s?.extractedInfo?.copy(avatarUrl = s.avatarUrl)
-                                    ?: ExtractedContactInfo(
-                                        avatarUrl = s?.avatarUrl,
-                                        rawText = c,
-                                        platforms = if (c.startsWith("http")) mapOf("website" to c) else emptyMap(),
-                                        otherInfo = listOf(c)
-                                    )
-                                val filteredPlatforms = info.platforms.filterNot { duplicateFieldKeys.contains(it.key) }
-                                c to info.copy(platforms = filteredPlatforms)
-                            }
+                            val results = scanSelection(qrCodeContents, resolveStates, duplicateFieldKeys)
                             onConfirm(results, existingContact, conflictResolutions.toMap(), markerConfig)
                             showConflictDialog = false
                         },
@@ -422,16 +381,7 @@ internal fun ScanModeDialog(
             onDismiss = { showContactPicker = false },
             onContactSelected = { contact ->
                 showContactPicker = false
-                val content = qrCodeContents.firstOrNull()
-                val state = content?.let { resolveStates[it] }
-                val info = state?.extractedInfo?.copy(avatarUrl = state.avatarUrl)
-                    ?: ExtractedContactInfo(
-                        avatarUrl = state?.avatarUrl,
-                        rawText = content ?: "",
-                        platforms = if (content?.startsWith("http") == true) mapOf("website" to content) else emptyMap(),
-                        otherInfo = listOf(content ?: "")
-                    )
-                Log.d("ScanModeDialog", "附加到已有: contact=${contact.name}, info=$info")
+                val info = scanSelection(qrCodeContents, resolveStates).firstOrNull()?.second ?: return@ContactPickerDialog
                 onAttachToExisting(contact, info, markerConfig)
             }
         )
@@ -463,15 +413,9 @@ internal fun parseLocalContent(content: String): ExtractedContactInfo? {
         // 纯数字 5-15 位，可能是 QQ 号（规则与添加平台输入共用，见 PlatformFields.BARE_DIGIT_ACCOUNT）
         platforms["qq"] = content
         matched = true
-    } else if (content.contains("qq.com") || content.contains("tencent.com")) {
-        // QQ 相关链接，尝试提取 QQ 号
-        val qqMatch1 = Regex("\\d{5,15}").find(content)
-        val qqMatch3 = Regex("qq\\.com/(?:user|home)\\?qq=(\\d+)").find(content)
-
-        val qqValue = qqMatch1?.value ?: qqMatch3?.groupValues?.getOrNull(1)
-        qqValue?.let {
-            platforms["qq"] = it
-        }
+    } else {
+        val (key, account) = personalCard(content) ?: return null
+        platforms[key] = account
         matched = true
     }
 

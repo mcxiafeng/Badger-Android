@@ -2,6 +2,9 @@ package top.mcxiafeng.badger.network
 
 import android.app.Application
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coEvery
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -49,12 +52,37 @@ class ContactNetworkResolverTest {
     }
 
     @Test
-    fun qqRequestsDisableRedirectsAndRespectTimeoutWithoutChangingOtherHosts() {
+    fun publicCardsMustMatchTheRequestedAccountAndOnlyPersonalGitHubBiosAreUsable() = runTest {
+        mockkObject(HttpUtil)
+        try {
+            val bili = "https://space.bilibili.com/75001"
+            val github = "https://github.com/fixture-account"
+            val valid = """{"code":0,"data":{"card":{"mid":75001,"name":"示例用户","sign":"随手写的签名"}}}"""
+            val user = """{"login":"fixture-account","type":"User","name":"样例","bio":"我是插画师"}"""
+            coEvery { HttpUtil.get(any(), headers = any()) } returnsMany listOf(
+                valid, valid.replace("75001", "75002"), user, user.replace("User", "Organization"),
+                user.replace("fixture-account", "wrong-account"),
+            )
+            val matched = ContactNetworkResolver.getResultInfo(bili, type = ContactType.Bilibili)
+            assertThat(matched?.contactMap?.get("bilibili")).isEqualTo("75001")
+            assertThat(ContactNetworkResolver.getResultInfo(bili, type = ContactType.Bilibili)).isNull()
+            val personal = ContactNetworkResolver.getResultInfo(github, type = ContactType.GitHub)
+            assertThat(personal?.description).isEqualTo("我是插画师")
+            repeat(2) {
+                assertThat(ContactNetworkResolver.getResultInfo(github, type = ContactType.GitHub)?.description).isEmpty()
+            }
+        } finally {
+            unmockkObject(HttpUtil)
+        }
+    }
+
+    @Test
+    fun profileRequestsDisableRedirectsAndRespectTimeoutWithoutChangingOtherHosts() {
         val base = OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).build()
         val timeoutMs = 4_000L
         fun client(host: String) = HttpUtil.clientFor(Request.Builder().url("https://$host/").build(), timeoutMs, base)
 
-        for (host in listOf("xiaoapi.cn", "qlogo.cn", "q2.qlogo.cn")) {
+        for (host in listOf("xiaoapi.cn", "qlogo.cn", "q2.qlogo.cn", "api.bilibili.com", "api.github.com")) {
             val restricted = client(host)
             assertThat(restricted.followRedirects).isFalse()
             assertThat(restricted.followSslRedirects).isFalse()

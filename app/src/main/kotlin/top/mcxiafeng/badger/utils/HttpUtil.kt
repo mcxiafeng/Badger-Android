@@ -32,6 +32,7 @@ object HttpUtil {
     private const val MAX_QQ_RESPONSE_BYTES = 2L * 1024 * 1024
     private const val MAX_QQ_AVATAR_SIDE = 1024
     private val qqHosts = setOf("xiaoapi.cn", "qlogo.cn")
+    private val profileApiHosts = setOf("api.github.com", "api.bilibili.com")
 
     private fun Request.isQqService(): Boolean {
         val host = url.host.trimEnd('.')
@@ -45,7 +46,7 @@ object HttpUtil {
             BadgerApplication.getInstance(), DatabaseEntryPoint::class.java
         ).okHttpClient()
     ): OkHttpClient {
-        val restrictRedirects = request.isQqService()
+        val restrictRedirects = request.isQqService() || request.url.host in profileApiHosts
         if (!restrictRedirects && timeoutMs == DEFAULT_TIMEOUT) return base
         return base.newBuilder()
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -54,7 +55,7 @@ object HttpUtil {
             .apply {
                 if (restrictRedirects) {
                     // 号码只交给明确指定的服务，收到重定向就按请求失败处理。
-                    Log.d(TAG, "QQ 资料或头像请求已禁用自动重定向")
+                    Log.d(TAG, "平台资料或头像请求已禁用自动重定向")
                     followRedirects(false)
                     followSslRedirects(false)
                     callTimeout(timeoutMs, TimeUnit.MILLISECONDS)

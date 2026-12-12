@@ -107,6 +107,8 @@ import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.CollectionRepositoryImpl
 import top.mcxiafeng.badger.data.repository.ContactRepository
+import top.mcxiafeng.badger.data.repository.QqFriendPreviewReader
+import top.mcxiafeng.badger.data.repository.QqPreviewContact
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.pages.search.SearchSuggestionViewModel
 import top.mcxiafeng.badger.data.repository.UserProfileRepository
@@ -136,6 +138,8 @@ class PersonSearchInputTest {
     private val collectionOptions = MutableStateFlow(emptyList<CardCollection>())
     private val collectionRepository = mockk<CollectionRepository>(relaxed = true)
     private val searchHistory = MutableStateFlow(emptyList<SearchHistory>())
+    private val developer = MutableStateFlow(false)
+    private val preview = mockk<QqFriendPreviewReader>()
 
     @OptIn(DelicateCoilApi::class)
     @Before fun setup() {
@@ -171,7 +175,9 @@ class PersonSearchInputTest {
             flowOf(if (CONTACT_NAME.startsWith(firstArg<String>())) listOf(PersonContactSection("", 0, "", 0, 1)) else emptyList())
         }
         every { collectionRepository.getAllCollections() } returns collectionOptions
-        mountContacts { PersonViewModel(contacts, profile, tags, collectionRepository) }
+        every { preview.available } returns developer
+        every { preview.canRead() } answers { developer.value }
+        mountContacts { PersonViewModel(contacts, profile, tags, collectionRepository, preview) }
     }
 
     @OptIn(DelicateCoilApi::class)
@@ -549,14 +555,16 @@ class PersonSearchInputTest {
         row.assert(!SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
     }
 
-    @Test fun searchResultsEnterDirectlyAndKeepQueryAfterCancellingMultiSelect() {
+    private fun openContactSearchResult(): SemanticsNodeInteraction {
         openSearch()
         composeRule.onNode(hasSetTextAction()).performTextInput(CONTACT_NAME)
         awaitApplied(CONTACT_NAME)
-        val row = searchResult()
-        composeRule.waitUntil(WAIT_TIMEOUT_MS) { row.isDisplayed() }
-        composeRule.onNode(inSearch and hasText("多选")).performClick()
+        return searchResult().also { row -> composeRule.waitUntil(WAIT_TIMEOUT_MS) { row.isDisplayed() } }
+    }
 
+    @Test fun searchResultsEnterDirectlyAndKeepQueryAfterCancellingMultiSelect() {
+        val row = openContactSearchResult()
+        composeRule.onNode(inSearch and hasText("多选")).performClick()
         assertSelectedCount(0)
         row.assert(!SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
         row.performClick().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
@@ -564,6 +572,28 @@ class PersonSearchInputTest {
         composeRule.onNode(hasSetTextAction())
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(CONTACT_NAME)))
         row.assertIsDisplayed()
+    }
+
+    @Test fun searchQqPreviewRequiresDeveloperModeAndBackKeepsTheFilteredSelection() {
+        val row = QqPreviewContact(ROW.contact.id, CONTACT_NAME, listOf(QQ_ID))
+        coEvery { preview.read(setOf(row.id)) } returns listOf(row)
+        val result = openContactSearchResult()
+        composeRule.onNode(inSearch and hasText("多选")).performClick()
+        result.performClick()
+        val action = composeRule.onNodeWithText("预览加 QQ 好友")
+        action.assertDoesNotExist()
+        composeRule.runOnIdle { developer.value = true }
+        action.assertIsDisplayed().performClick()
+        val account = composeRule.onNodeWithText("QQ 号 $QQ_ID").assertIsDisplayed()
+        composeRule.runOnIdle { backDispatcher.onBackPressed() }
+        account.assertDoesNotExist()
+        assertSelectedCount(1)
+        action.performClick()
+        account.assertIsDisplayed()
+        composeRule.runOnIdle { developer.value = false }
+        account.assertDoesNotExist()
+        action.assertDoesNotExist()
+        assertEquals(CONTACT_NAME, viewModel.searchQuery.value)
     }
 
     @Test fun searchMultiSelectKeepsFilteredTargetsForRetryAndWritesOnlyMissingMembership() {
@@ -583,10 +613,7 @@ class PersonSearchInputTest {
                 storage.addContactsToCollections(firstArg(), secondArg())
             }
 
-            openSearch()
-            composeRule.onNode(hasSetTextAction()).performTextInput(CONTACT_NAME)
-            awaitApplied(CONTACT_NAME)
-            searchResult().performSemanticsAction(SemanticsActions.OnLongClick)
+            openContactSearchResult().performSemanticsAction(SemanticsActions.OnLongClick)
             composeRule.onNodeWithText("多选此联系人").performClick()
             assertSelectedCount(1)
             composeRule.onNode(inSearch and hasText("加入名片夹")).performClick()

@@ -55,6 +55,7 @@ class AccountContext(base: Context, val scope: AccountScope) : ContextWrapper(ba
         private val SAFE_SPACE_KEY = Regex("(?:local_[a-zA-Z0-9-]+|remote_[a-f0-9]{64})")
         val BUSINESS_PREFERENCES = setOf(
             "ai_ocr_config", "ai_ocr_credentials", "short_link_settings", "short_link_credentials", "social_prefs",
+            "gaode_credentials", "contact_completion",
         )
 
         fun find(context: Context): AccountContext? {

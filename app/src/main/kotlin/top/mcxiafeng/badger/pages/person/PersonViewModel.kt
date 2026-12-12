@@ -39,6 +39,8 @@ import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.UserProfile
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
+import top.mcxiafeng.badger.data.repository.QqFriendPreviewReader
+import top.mcxiafeng.badger.data.repository.QqPreviewContact
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.repository.UserProfileRepository
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
@@ -56,7 +58,21 @@ data class PersonSelectionState(
     val applying: Boolean = false,
     val batchError: String? = null,
     val targetCreation: BatchTargetCreation = BatchTargetCreation.Idle,
-)
+) {
+    internal val actionsEnabled: Boolean
+        get() = enabled && ids.isNotEmpty() && !selectingAll && !deleting && !applying &&
+            targetCreation != BatchTargetCreation.Creating
+}
+
+@Immutable
+internal sealed interface QqFriendPreviewState {
+    data object Loading : QqFriendPreviewState
+    data object Dismissed : QqFriendPreviewState
+    data object Failed : QqFriendPreviewState
+    data class Ready(val contacts: List<QqPreviewContact>) : QqFriendPreviewState {
+        val withNumber = contacts.count { it.numbers.isNotEmpty() }
+    }
+}
 
 @Immutable
 sealed interface BatchTargetCreation {
@@ -80,7 +96,9 @@ class PersonViewModel @Inject constructor(
     private val userProfileRepository: UserProfileRepository,
     private val tagRepository: TagRepository,
     private val collectionRepository: CollectionRepository,
+    private val qqPreviewReader: QqFriendPreviewReader? = null,
 ) : ViewModel() {
+    internal val qqPreviewAvailable = qqPreviewReader?.available ?: flowOf(false)
     private val _searchQuery = MutableStateFlow("")
     val searchQuery = _searchQuery.asStateFlow()
     private var sessionScope = newSessionScope()
@@ -228,6 +246,32 @@ class PersonViewModel @Inject constructor(
     } catch (error: Exception) {
         Log.e(TAG, "Could not load contact share platforms", error)
         Result.failure(error)
+    }
+
+    /** 引用也要匹配，避免退出再重新选中相同的联系人时复用旧结果。 */
+    internal fun canPreviewQqFriends(expected: PersonSelectionState): Boolean =
+        _selection.value === expected && expected.actionsEnabled &&
+            _searchQuery.value.trim() == _pagingSession.value.query && qqPreviewReader?.canRead() == true
+
+    internal suspend fun loadQqFriendPreview(expected: PersonSelectionState): QqFriendPreviewState {
+        if (!canPreviewQqFriends(expected)) {
+            Log.d(TAG, "联系人选择或预览权限已失效")
+            return QqFriendPreviewState.Dismissed
+        }
+        return try {
+            val contacts = qqPreviewReader?.read(expected.ids)
+            if (contacts == null || !canPreviewQqFriends(expected)) {
+                Log.d(TAG, "丢弃选择或空间变化前的 QQ 预览")
+                QqFriendPreviewState.Dismissed
+            } else {
+                QqFriendPreviewState.Ready(contacts)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.e(TAG, "本机 QQ 预览读取失败 (${error.javaClass.simpleName})")
+            if (canPreviewQqFriends(expected)) QqFriendPreviewState.Failed else QqFriendPreviewState.Dismissed
+        }
     }
 
     fun confirmSelectionDeletion() {

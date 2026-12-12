@@ -169,9 +169,10 @@ class TagRepositoryImpl @Inject constructor(
     override suspend fun reassignTagUsage(fromTagId: Long, toTagId: Long): Unit = withContext(Dispatchers.IO) {
         require(fromTagId != toTagId) { "fromTagId and toTagId must differ" }
         db.withTransaction {
-            checkNotNull(tagDao.getTagById(fromTagId)) { "源标签已不存在" }
+            val removed = checkNotNull(tagDao.getTagById(fromTagId)) { "源标签已不存在" }
             checkNotNull(tagDao.getTagById(toTagId)) { "目标标签已不存在" }
             val refs = contactTagDao.getCrossRefsByTag(fromTagId)
+            for (ref in refs) db.blockRemovedTags(ref.contactId, listOf(removed))
             contactTagDao.insertMissingCrossRefs(refs.map { it.copy(tagId = toTagId) })
             check(tagDao.deleteTagById(fromTagId) == 1) { "源标签已不存在" }
             refs.map { it.contactId }.distinct().forEach { contactDao.bumpContact(it) }
@@ -182,6 +183,8 @@ class TagRepositoryImpl @Inject constructor(
     override suspend fun forceDeleteTag(tagId: Long): List<Long> = withContext(Dispatchers.IO) {
         db.withTransaction {
             val affectedContactIds = contactTagDao.getContactIdsByTag(tagId).distinct()
+            val removed = checkNotNull(tagDao.getTagById(tagId)) { "标签已不存在，请刷新后重试" }
+            for (id in affectedContactIds) db.blockRemovedTags(id, listOf(removed))
             check(tagDao.deleteTagById(tagId) == 1) { "标签已不存在，请刷新后重试" }
             affectedContactIds.forEach { contactDao.bumpContact(it) }
             Log.d(TAG, "forceDeleteTag: tagId=$tagId affectedContacts=${affectedContactIds.size}")
@@ -238,21 +241,27 @@ class TagRepositoryImpl @Inject constructor(
             }
         }
 
-    override suspend fun removeTagFromContact(contactId: Long, tagId: Long) =
-        withContext(Dispatchers.IO) {
-            contactTagDao.removeCrossRef(contactId, tagId)
-            bumpContact(contactId)
-        }
-
-    override suspend fun clearContactTags(contactId: Long) = withContext(Dispatchers.IO) {
-        contactTagDao.clearContactTags(contactId)
-        bumpContact(contactId)
+    override suspend fun removeTagFromContact(contactId: Long, tagId: Long) {
+        removeTags(contactId, { it.tagId == tagId }) { contactTagDao.removeCrossRef(contactId, tagId) }
     }
 
-    override suspend fun clearContactTagsBySource(contactId: Long, source: String) = withContext(Dispatchers.IO) {
-        contactTagDao.clearCrossRefsBySource(contactId, source)
-        bumpContact(contactId)
-        Log.d(TAG, "clearContactTagsBySource: contact=$contactId source=$source")
+    override suspend fun clearContactTags(contactId: Long) {
+        removeTags(contactId, { true }) { contactTagDao.clearContactTags(contactId) }
+    }
+
+    override suspend fun clearContactTagsBySource(contactId: Long, source: String) =
+        removeTags(contactId, { it.source == source }) { contactTagDao.clearCrossRefsBySource(contactId, source) }
+
+    private suspend fun removeTags(
+        contactId: Long, matches: (ContactTagCrossRef) -> Boolean, remove: suspend () -> Unit,
+    ) = db.withTransaction {
+        val ids = contactTagDao.getCrossRefsForContacts(listOf(contactId)).filter(matches).mapTo(mutableSetOf()) { it.tagId }
+        val removed = contactTagDao.getTagsByContactOnce(contactId).filter { it.id in ids }
+        db.blockRemovedTags(contactId, removed)
+        remove()
+        contactDao.bumpContact(contactId)
+        Log.d(TAG, "已移除标签并记录用户选择，数量=${removed.size}")
+        removed.size
     }
 
     override suspend fun getCrossRefsForContacts(contactIds: List<Long>): List<ContactTagCrossRef> =
@@ -307,58 +316,10 @@ class TagRepositoryImpl @Inject constructor(
         contactId: Long,
         selected: List<AiTagGenerator.TagCandidate>,
         source: String,
-    ) = withContext(Dispatchers.IO) {
-        // [P1-5] 先去重：同名 candidate 多次勾选只算一次
-        val deduped = selected.distinctBy { it.name.trim() }.filter { it.name.isNotBlank() }
-        if (deduped.isEmpty()) {
-            Log.d(TAG, "applyAiTagCandidatesAtomic: empty after dedup, skip")
-            return@withContext
-        }
-        val now = System.currentTimeMillis()
-        db.withTransaction {
-            val refs = deduped.map { c ->
-                val tagId = if (c.matchedExisting && c.existingTagId != null) {
-                    c.existingTagId
-                } else {
-                    // upsertTag 内部已处理同名复用;AI 标签统一 source="ai"
-                    upsertTagInternal(c.name, c.color, source = "ai")
-                }
-                ContactTagCrossRef(
-                    contactId = contactId,
-                    tagId = tagId,
-                    source = source,
-                    confidence = c.confidence.takeIf { it in 0f..1f } ?: 1.0f,
-                    createTime = now,
-                )
-            }
-            contactTagDao.insertCrossRefs(refs)
-        }
-        bumpContact(contactId)
-        Log.d(TAG, "applyAiTagCandidatesAtomic: contact=$contactId applied=${deduped.size}")
-    }
-
-    /**
-     * [P1-5 / P1-9] 事务内 upsertTag（避免在事务外调用 withContext(Dispatchers.IO) 嵌套）。
-     * 同名 tag 不重复创建,返回旧 id;source 跟随传入。
-     */
-    private suspend fun upsertTagInternal(name: String, color: Long, source: String): Long {
-        val trimmed = name.trim()
-        require(trimmed.isNotEmpty()) { "tag name must not be blank" }
-        val existing = tagDao.getTagByName(trimmed)
-        return if (existing != null) {
-            Log.d(TAG, "upsertTagInternal: reuse existing tag id=${existing.id}")
-            existing.id
-        } else {
-            val tag = Tag(
-                name = trimmed,
-                color = color,
-                pinyinInitial = PinyinUtils.getContactPinyinInitial(trimmed),
-                source = source,
-            )
-            tagDao.insertTag(tag).also { newId ->
-                Log.d(TAG, "upsertTagInternal: created id=$newId source=$source")
-            }
-        }
+    ) = db.withTransaction {
+        if (selected.isEmpty()) return@withTransaction
+        val person = checkNotNull(contactDao.getContactById(contactId)) { "联系人已不存在" }
+        db.attachTagCandidates(person, selected, source, automatic = false)
     }
 
     /**

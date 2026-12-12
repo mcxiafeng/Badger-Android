@@ -5,6 +5,8 @@ import java.net.URI
 import java.net.URISyntaxException
 import javax.inject.Inject
 import top.mcxiafeng.badger.data.PlatformEntry
+import top.mcxiafeng.badger.network.adapter.PlatformAdapterRegistry
+import top.mcxiafeng.badger.ocr.PLATFORM_FIELDS
 import top.mcxiafeng.badger.ocr.ADDABLE_PLATFORMS
 import top.mcxiafeng.badger.ocr.BARE_DIGIT_ACCOUNT
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
@@ -105,6 +107,15 @@ class ParsePlatformInputUseCase @Inject constructor() {
     }
 
     companion object {
+        /** 只返回适配器在本地即可确定的个人名片，短链接仍交给显式的链接获取操作。 */
+        internal fun personalCard(raw: String): Pair<String, String>? {
+            if ("://" !in raw) return null
+            return PLATFORM_FIELDS.firstNotNullOfOrNull { field ->
+                val policy = PlatformAdapterRegistry.getAdapter(field.contactType)?.automaticProfile
+                policy?.linkedAccount(raw)?.let { field.fieldKey to it }
+            }
+        }
+
         private const val TAG = "ParsePlatformInputUseCaseTester"
         private val LABEL_PATTERN = Regex("^([^:：\\s]+)\\s*[:：]\\s*(.*)$")
         private val URL_PATTERN = Regex("https?://[^\\s<>\"，。；]+", RegexOption.IGNORE_CASE)

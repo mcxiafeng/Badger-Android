@@ -1,7 +1,7 @@
 package top.mcxiafeng.badger.pages.scanner
 
+import top.mcxiafeng.badger.domain.ParsePlatformInputUseCase.Companion.personalCard
 import top.mcxiafeng.badger.network.ContactType
-import top.mcxiafeng.badger.network.NetworkResolveResult
 import top.mcxiafeng.badger.ocr.ALIAS_TO_KEY_MAP
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
@@ -28,6 +28,60 @@ fun computeMergedName(
     ?: "未知联系人"
 }
 
+internal fun computeMergedAvatar(
+    codes: Map<String, QrResolveState>,
+    ocr: Map<String, QrResolveState>,
+    info: ExtractedContactInfo?,
+    priority: List<ContactType>,
+): String? {
+    val results = (codes.values + ocr.values).mapNotNull { it.networkResult }
+    return priority.firstNotNullOfOrNull { type ->
+        results.firstOrNull { it.type == type && it.avatarUrl.isNotBlank() }?.avatarUrl
+    } ?: results.firstOrNull { it.avatarUrl.isNotBlank() }?.avatarUrl ?: info?.avatarUrl
+}
+
+internal fun scanSelection(
+    contents: List<String>, states: Map<String, QrResolveState>, excluded: Set<String> = emptySet(),
+): List<Pair<String, ExtractedContactInfo>> = contents.map { content ->
+    // 每个码在开始异步解析之前已有可保存的本地结果。
+    val state = states.getValue(content)
+    val info = requireNotNull(state.extractedInfo)
+    content to info.copy(avatarUrl = info.avatarUrl ?: state.avatarUrl?.ifBlank { null }, platforms = info.platforms - excluded)
+}
+
+/** 取消勾选后，字段和从该账号得到的昵称、头像一起退出保存范围。 */
+internal fun selectedPhotoInfo(
+    fields: List<SelectableField>,
+    checked: Set<String>,
+    codes: Map<String, QrResolveState>,
+    ocr: Map<String, QrResolveState>,
+    local: ExtractedContactInfo?,
+    priority: List<ContactType>,
+    rawText: String,
+): ExtractedContactInfo {
+    val selected = fields.filter { it.key in checked }
+    val sources = selected.mapNotNull { it.sourceCode }.toSet()
+    val selectedText = local?.takeIf { selected.any { field -> field.sourceCode == null } }
+    // 本机提取账号后，保留其原始名片地址，不能借用其他码的原文。
+    val cardSource = selected.firstNotNullOfOrNull { field ->
+        field.sourceCode?.takeIf { personalCard(it) == (stripFieldKeySuffix(field.key) to field.value) }
+    }
+    val info = ExtractedContactInfo(
+        platforms = selected.associate { it.key to it.value },
+        rawText = cardSource ?: rawText.takeIf { it in sources } ?: sources.firstOrNull().orEmpty(),
+    )
+    val results = (codes.values + ocr.values).mapNotNull { it.networkResult }
+        .matchingEntries(buildPlatformEntries(info))
+    val includedCodes = codes.filter { (key, state) ->
+        key in sources && (state.networkResult == null || state.networkResult in results)
+    }
+    val includedOcr = ocr.filterValues { it.networkResult in results }
+    return info.copy(
+        name = computeMergedName(includedCodes, includedOcr, selectedText, priority),
+        avatarUrl = computeMergedAvatar(includedCodes, includedOcr, selectedText, priority),
+    )
+}
+
 /**
  * 从 resolveStates 和 ocrExtractedInfo 合并字段列表的纯函数逻辑。
  *
@@ -42,83 +96,53 @@ fun computeMergedFields(
 ): List<SelectableField> {
     val fields = mutableListOf<SelectableField>()
 
-    val allNetworkResults = resolveStates.values.mapNotNull { it.networkResult } +
-            ocrResolveStates.values.mapNotNull { it.networkResult }
-    for (result in allNetworkResults) {
-        if (result.type == ContactType.QQGroup) {
-            result.contactMap["qqGroup"]?.let { fields.add(SelectableField("qqGroup", "QQ群", it)) }
-            continue
-        }
-        if (result.type == ContactType.TelegramGroup) {
-            result.contactMap["telegramGroup"]?.let { fields.add(SelectableField("telegramGroup", "Telegram群", it)) }
-            continue
-        }
-        if (result.type == ContactType.None) continue
-        val def = PLATFORM_FIELDS.find { it.contactType == result.type } ?: continue
-        val value = result.contactMap[def.fieldKey] ?: continue
-        fields.add(SelectableField(def.fieldKey, def.displayName, value))
+    for ((code, state) in resolveStates) {
+        if (state.extractedInfo?.platforms.isNullOrEmpty()) fields.addResolved(state, code)
     }
-
-    // 从二维码本地解析结果提取
-    for (state in resolveStates.values) {
-        val info = state.extractedInfo ?: continue
-        info.phone?.let { phoneStr ->
-            phoneStr.split(",", "，", ";", " ").filter { it.isNotBlank() }.forEachIndexed { idx, phone ->
-                val key = if (idx == 0) "phone" else "phone_$idx"
-                fields.add(SelectableField(key, "电话", phone.trim()))
-            }
-        }
-        info.email?.let { fields.add(SelectableField("email", "邮箱", it)) }
-        for ((key, value) in info.platforms) {
-            val def = FIELD_DEF_MAP[key]
-            fields.add(SelectableField(key, def?.displayName ?: key, value))
-        }
+    for ((key, state) in ocrResolveStates) {
+        if (key !in ocrExtractedInfo?.platforms.orEmpty()) fields.addResolved(state, null)
     }
-
-    // 从 OCR 结果提取
-    ocrExtractedInfo?.let { info ->
-        info.phone?.let { phoneStr ->
-            phoneStr.split(",", "，", ";", " ").filter { it.isNotBlank() }.forEachIndexed { idx, phone ->
-                val key = if (idx == 0) "phone" else "phone_$idx"
-                fields.add(SelectableField(key, "电话", phone.trim()))
-            }
-        }
-        info.email?.let { fields.add(SelectableField("email", "邮箱", it)) }
-        for ((key, value) in info.platforms) {
-            val def = FIELD_DEF_MAP[key]
-            fields.add(SelectableField(key, def?.displayName ?: key, value))
-        }
-        info.otherInfo.forEach { otherItem ->
-            val colonIndex = otherItem.indexOfAny(charArrayOf(':', '：'))
-            if (colonIndex > 0) {
-                val key = otherItem.substring(0, colonIndex).lowercase().trim()
-                val value = otherItem.substring(colonIndex + 1).trim()
-                val fieldKey = ALIAS_TO_KEY_MAP[key]
-                if (fieldKey != null && value.isNotBlank()) {
-                    val def = FIELD_DEF_MAP[fieldKey]
-                    fields.add(SelectableField(fieldKey, def?.displayName ?: fieldKey, value))
-                }
-            }
-        }
-    }
+    for ((code, state) in resolveStates) state.extractedInfo?.let { fields.addExtracted(it, code) }
+    ocrExtractedInfo?.let { fields.addExtracted(it, null) }
 
     // 按优先级排序 → 去重
-    val sorted = fields.sortedBy { fieldOrder[it.key] ?: 99 }
-    return sorted
-        .fold(mutableListOf<SelectableField>() to (mutableSetOf<String>() to mutableSetOf<String>())) { (result, pair), field ->
-            val (seen, seenValues) = pair
-            val dedupeKey = "${field.key}:${field.value}"
-            val valueKey = field.value
-            if (dedupeKey !in seen && valueKey !in seenValues) {
-                seen.add(dedupeKey)
-                seenValues.add(valueKey)
-                if (result.any { it.key == field.key }) {
-                    val idx = result.count { it.key == field.key || it.key.startsWith("${field.key}_") }
-                    result.add(field.copy(key = "${field.key}_$idx"))
-                } else {
-                    result.add(field)
-                }
-            }
-            result to (seen to seenValues)
-        }.first
+    val sorted = fields.sortedBy { fieldOrder[stripFieldKeySuffix(it.key)] ?: Int.MAX_VALUE }
+    val seen = mutableSetOf<Pair<String, String>>()
+    val seenValues = mutableSetOf<String>()
+    val counts = mutableMapOf<String, Int>()
+    return sorted.mapNotNull { field ->
+        val base = stripFieldKeySuffix(field.key)
+        val account = if (field.value.isWebLink()) scanPlatformEntry(base, field.value).value else null
+        if (field.value in seenValues || !seen.add(base to (account ?: field.value))) return@mapNotNull null
+        seenValues.add(field.value)
+        val index = counts.getOrDefault(base, 0)
+        counts[base] = index + 1
+        field.copy(key = if (index == 0) base else "${base}_$index")
+    }
+}
+
+private fun MutableList<SelectableField>.addResolved(state: QrResolveState, source: String?) {
+    val result = state.networkResult ?: return
+    val def = PLATFORM_FIELDS.firstOrNull { it.contactType == result.type } ?: return
+    val value = result.contactMap[def.fieldKey] ?: return
+    add(SelectableField(def.fieldKey, def.displayName, value, source))
+}
+
+private fun MutableList<SelectableField>.addExtracted(info: ExtractedContactInfo, source: String?) {
+    info.phone?.split(",", "，", ";", " ")?.filter { it.isNotBlank() }?.forEach {
+        add(SelectableField("phone", "电话", it.trim(), source))
+    }
+    info.email?.let { add(SelectableField("email", "邮箱", it, source)) }
+    for ((key, value) in info.platforms) {
+        val base = stripFieldKeySuffix(key)
+        add(SelectableField(base, FIELD_DEF_MAP[base]?.displayName ?: base, value, source))
+    }
+    if (source != null) return
+    for (item in info.otherInfo) {
+        val colon = item.indexOfAny(charArrayOf(':', '：'))
+        if (colon <= 0) continue
+        val key = ALIAS_TO_KEY_MAP[item.substring(0, colon).trim().lowercase()] ?: continue
+        val value = item.substring(colon + 1).trim()
+        if (value.isNotBlank()) add(SelectableField(key, FIELD_DEF_MAP[key]?.displayName ?: key, value))
+    }
 }
