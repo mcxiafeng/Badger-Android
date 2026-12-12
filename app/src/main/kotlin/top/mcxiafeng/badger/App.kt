@@ -316,7 +316,14 @@ private fun AppRoutes(
         }
 
         entry<Route.QAuxvImport> {
-            QAuxvImportPage(onBack = { navController.pop() })
+            QAuxvImportPage(
+                onBack = { if (navController.backStack.lastOrNull() == Route.QAuxvImport) navController.pop() },
+                onContact = { id ->
+                    if (navController.backStack.lastOrNull() == Route.QAuxvImport && id > 0) {
+                        navController.pushUnique(Route.ContactDetail(id))
+                    }
+                },
+            )
         }
 
         entry<Route.ContactSearch>(transition = searchTransition) {

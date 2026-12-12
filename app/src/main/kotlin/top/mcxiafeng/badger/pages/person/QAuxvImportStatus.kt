@@ -1,189 +1,176 @@
 package top.mcxiafeng.badger.pages.person
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import top.mcxiafeng.badger.data.QAuxvConflictAction
-import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
+import top.mcxiafeng.badger.R
+import top.mcxiafeng.badger.data.QqImportAction
+import top.mcxiafeng.badger.data.QqImportDraft
+import top.mcxiafeng.badger.data.QqImportReceipt
+import top.mcxiafeng.badger.data.QqImportResultRow
+import top.mcxiafeng.badger.domain.QqEnrichmentProgress
+import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private const val PROGRESS_AVATAR_COUNT = 3
-private val ImportStatusSymbolSize = 80.dp
-private val EmptyGraphicMinHeight = 320.dp
+@Composable
+internal fun QqNotice(text: String) {
+    Text(text, Modifier.padding(vertical = BadgerSpacing.sm).semantics { liveRegion = LiveRegionMode.Polite },
+        color = MiuixTheme.colorScheme.error, style = MiuixTheme.textStyles.body2)
+}
 
 @Composable
-internal fun QAuxvImportCounts(inserted: Int, replaced: Int, skipped: Int, failed: Int = 0) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
-        QAuxvCount(inserted, "新增", QAuxvConflictAction.InsertAnyway.icon())
-        QAuxvCount(replaced, "替换", QAuxvConflictAction.Replace.icon())
-        QAuxvCount(skipped, "跳过", QAuxvConflictAction.Skip.icon())
-        if (failed > 0) QAuxvCount(failed, "失败", Icons.Outlined.ErrorOutline)
+internal fun QqProgress(text: String) {
+    Column(Modifier.fillMaxSize().padding(BadgerSpacing.lg), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md, Alignment.CenterVertically)) {
+        CircularProgressIndicator()
+        Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            textAlign = TextAlign.Center, style = MiuixTheme.textStyles.title4)
     }
 }
 
 @Composable
-private fun QAuxvCount(count: Int, label: String, icon: ImageVector) {
-    Column(Modifier.padding(horizontal = BadgerSpacing.md).semantics(mergeDescendants = true) {},
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(BadgerSpacing.xs)) {
-        Row(verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.xs)) {
-            Icon(icon, null, Modifier.size(BadgerRadius.icon), tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            Text(count.toString(), style = MiuixTheme.textStyles.title3)
-        }
-        Text(label, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-    }
-}
-
-@Composable
-internal fun QAuxvImportProgressContent(state: QAuxvImportUiState) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(BadgerSpacing.xl),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Row(horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.md),
-            modifier = Modifier.padding(bottom = BadgerSpacing.xl)) {
-            if (state.stage == QAuxvImportStage.Reading) CircularProgressIndicator()
-            else state.selectedEntries.filter { state.actions[it.uin] != QAuxvConflictAction.Skip }.take(PROGRESS_AVATAR_COUNT).forEach {
-                QAuxvFriendAvatar(it, state.avatarUrls[it.uin])
+internal fun QqFileContent(state: QAuxvImportUiState, onPickFile: () -> Unit, resume: (QqImportDraft) -> Unit) {
+    val draft = state.draft
+    val invalid = state.stage == QAuxvImportStage.Invalidated
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = BadgerSpacing.xl), contentAlignment = Alignment.Center) {
+        val artHeight = maxHeight / 3
+        Column(Modifier.widthIn(max = BadgerSize.contentMaxWidth / 2).fillMaxWidth()
+            .verticalScroll(rememberScrollState()).padding(vertical = BadgerSpacing.lg),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(BadgerSpacing.md)) {
+            if (!invalid && artHeight >= BadgerSize.coverIconSize && state.notice == null) {
+                Image(painterResource(R.drawable.qq_import_envelope), contentDescription = null,
+                    modifier = Modifier.heightIn(max = artHeight))
             }
-        }
-        Text(if (state.stage == QAuxvImportStage.Reading) "正在读取好友文件" else state.progress?.displayLabel() ?: "准备导入",
-            style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Center)
-        val progress = state.progress
-        if (progress != null && progress.total > 0) {
-            LinearProgressIndicator(progress = { progress.current.toFloat() / progress.total },
-                modifier = Modifier.padding(top = BadgerSpacing.xl))
-            Text("已处理 ${progress.current} / ${progress.total}",
-                modifier = Modifier.padding(top = BadgerSpacing.md), style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        } else if (state.stage == QAuxvImportStage.Importing) {
-            LinearProgressIndicator(modifier = Modifier.padding(top = BadgerSpacing.xl))
-        }
-    }
-}
-
-@Composable
-internal fun QAuxvImportStatusContent(state: QAuxvImportUiState, onPickFile: () -> Unit, onDone: () -> Unit) {
-    if (state.stage == QAuxvImportStage.Empty) {
-        QAuxvEmptyContent(onPickFile)
-        return
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(BadgerSpacing.xl),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        QAuxvStatusSymbol(state.statusIcon(), state.stage == QAuxvImportStage.WriteError ||
-            state.stage == QAuxvImportStage.ReadError || (state.result?.failed ?: 0) > 0)
-        Text(state.statusTitle(), style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = BadgerSpacing.xl).semantics { liveRegion = LiveRegionMode.Polite })
-        if (state.stage == QAuxvImportStage.Finished) {
-            val result = requireNotNull(state.result)
-            Box(Modifier.padding(vertical = BadgerSpacing.xl)) {
-                QAuxvImportCounts(result.inserted, result.replaced, result.skipped, result.failed)
+            if (state.notice != null) QqNotice(state.notice)
+            if (invalid) return@Column
+            if (draft == null) {
+                Text("从文件导入", style = MiuixTheme.textStyles.title2)
+                Text("支持 QQ 邮箱通讯录响应（TXT、JSON）、QAuxv 好友文件和带 QQ 号的 CSV、JSON 文件。",
+                    style = MiuixTheme.textStyles.body2, textAlign = TextAlign.Center,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            } else {
+                Text(draft.source.fileName, style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Center)
+                QqSummary("已选 ${draft.selectedUins.size} / ${draft.source.entries.size}")
             }
-            if (result.failed > 0) QAuxvStatusSummary("${result.failed} 条处理失败，可能已保存部分内容，请返回联系人核对。")
-        } else QAuxvStatusSummary(state.statusSummary())
-        val done = state.stage == QAuxvImportStage.Finished || state.stage == QAuxvImportStage.WriteError
-        TextButton(
-            text = if (done) "返回联系人" else if (state.stage == QAuxvImportStage.File) "选择文件" else "重新选择文件",
-            onClick = if (done) onDone else onPickFile,
-            modifier = Modifier.fillMaxWidth().padding(top = BadgerSpacing.xl),
-            colors = ButtonDefaults.textButtonColorsPrimary(),
-        )
-    }
-}
-
-@Composable
-private fun QAuxvEmptyContent(onPickFile: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().padding(BadgerSpacing.lg)) {
-        val showGraphic = maxHeight >= EmptyGraphicMinHeight &&
-            LocalDensity.current.fontScale <= IMPORT_LARGE_FONT_SCALE
-        Column(Modifier.fillMaxSize()) {
-            Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center) {
-                if (showGraphic) {
-                    QAuxvStatusSymbol(Icons.Outlined.PeopleOutline, false)
-                }
-                Text("未找到好友", style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = BadgerSpacing.md))
-                if (showGraphic) QAuxvStatusSummary("文件中没有可导入的 QQ 好友")
+            val label = when {
+                draft != null -> "继续选择好友"
+                state.notice != null -> "重新选择文件"
+                else -> "选择文件"
             }
-            TextButton(text = "重新选择文件", onClick = onPickFile, modifier = Modifier.fillMaxWidth(),
+            TextButton(label, { if (draft == null) onPickFile() else resume(draft) },
+                Modifier.fillMaxWidth().padding(top = BadgerSpacing.md), minHeight = BadgerSize.minimumTouchTarget,
                 colors = ButtonDefaults.textButtonColorsPrimary())
+            if (draft != null) BadgerTextAction("重新选择文件", onPickFile)
         }
     }
 }
 
 @Composable
-private fun QAuxvStatusSymbol(icon: ImageVector, error: Boolean) {
-    Box(Modifier.size(ImportStatusSymbolSize)
-        .background(MiuixTheme.colorScheme.surfaceContainer, CircleShape), contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(BadgerSize.minimumTouchTarget),
-            tint = if (error) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.primary)
+internal fun QqResult(
+    receipt: QqImportReceipt, progress: QqEnrichmentProgress?, notice: String?,
+    onRestart: () -> Unit, onContact: (Long) -> Unit,
+) {
+    val saved = receipt.counts.hasWrites
+    QqReviewList(receipt.counts, rememberLazyListState(), action = "开始新一批导入", onAction = onRestart) {
+        item(key = "result") {
+            Row(Modifier.fillMaxWidth().padding(top = BadgerSpacing.lg, bottom = BadgerSpacing.sm)
+                .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.sm, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (saved) Icon(Icons.Outlined.CheckCircle, null, tint = MiuixTheme.colorScheme.primary)
+                Text(if (saved) "已存本机" else "已跳过全部好友", style = MiuixTheme.textStyles.title4)
+            }
+            if (notice != null || progress != null) QqEnrichmentStatus(progress, notice)
+            QqSummary("处理明细", Modifier.padding(top = BadgerSpacing.sm))
+        }
+        itemsIndexed(receipt.rows, key = { _, item -> item.row.entry.uin }) { index, item ->
+            QqPanelPart(first = index == 0, last = index == receipt.rows.lastIndex) {
+                QqResultRow(item, onContact)
+            }
+        }
     }
 }
 
 @Composable
-private fun QAuxvStatusSummary(text: String) {
-    Text(text, Modifier.padding(top = BadgerSpacing.md), style = MiuixTheme.textStyles.body2,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary, textAlign = TextAlign.Center)
+private fun QqEnrichmentStatus(progress: QqEnrichmentProgress?, notice: String?) {
+    val terminal = notice != null || progress?.finished == true
+    Text(notice ?: requireNotNull(progress).summary(), Modifier.fillMaxWidth().semantics {
+        if (terminal) liveRegion = LiveRegionMode.Polite
+    }, textAlign = TextAlign.Center, style = MiuixTheme.textStyles.body2,
+        color = if (notice != null) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary)
 }
 
-private fun QAuxvImportUiState.statusIcon(): ImageVector = when (stage) {
-    QAuxvImportStage.Finished -> if ((result?.failed ?: 0) > 0) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle
-    QAuxvImportStage.ReadError, QAuxvImportStage.WriteError -> Icons.Outlined.ErrorOutline
-    QAuxvImportStage.Empty -> Icons.Outlined.PeopleOutline
-    else -> Icons.Outlined.FolderOpen
-}
-
-private fun QAuxvImportUiState.statusTitle(): String = when (stage) {
-    QAuxvImportStage.Finished -> when {
-        (result?.failed ?: 0) > 0 && result?.inserted == 0 && result.replaced == 0 -> "导入未完成"
-        (result?.failed ?: 0) > 0 -> "部分条目处理失败"
-        result?.inserted == 0 && result.replaced == 0 -> "已跳过所选好友"
-        else -> "导入完成"
+private fun QqEnrichmentProgress.summary(): String {
+    if (!cancelled && total == 0) return "没有可补全的资料"
+    if (!cancelled && !finished) {
+        val failures = if (failed > 0) " · 失败 $failed 位" else ""
+        return "正在补全资料 $processed/$total$failures"
     }
-    QAuxvImportStage.Empty -> "未找到好友"
-    QAuxvImportStage.ReadError -> "无法准备导入"
-    QAuxvImportStage.WriteError -> "导入未正常完成"
-    else -> "选择好友文件"
+    val unchanged = processed - updated - failed
+    return buildList {
+        if (cancelled) add("资料补全已停止（$processed/$total）")
+        if (updated > 0) add("已补全 $updated 位")
+        if (unchanged > 0) add(if (updated == 0) "$unchanged 位资料无变化" else "无变化 $unchanged 位")
+        if (failed > 0) add(if (updated == 0) "$failed 位补全失败" else "失败 $failed 位")
+    }.joinToString(" · ")
 }
 
-private fun QAuxvImportUiState.statusSummary(): String = when (stage) {
-    QAuxvImportStage.Empty -> "文件中没有可导入的 QQ 好友"
-    QAuxvImportStage.ReadError -> "尚未写入联系人，请重新选择文件或稍后再试。"
-    QAuxvImportStage.WriteError -> "可能已保存部分内容，请返回联系人核对后再操作。"
-    else -> "支持 QAuxiliary 导出的 JSON、CSV 文件"
+@Composable
+private fun QqResultRow(item: QqImportResultRow, onContact: (Long) -> Unit) {
+    val row = item.row
+    val id = item.contactId?.takeIf { it > 0 && row.action != QqImportAction.SKIP }
+    val target = row.target?.takeIf { id != null }
+    val name = target?.name ?: row.entry.displayName
+    val hint = remember(row) {
+        when {
+            row.skipReason != null -> row.skipReason.label()
+            row.linked -> "已关联${row.entry.displayName}的 QQ"
+            row.action == QqImportAction.CREATE -> row.addedNickname?.let { "QQ 昵称 · $it" } ?: "QQ ${row.entry.uin}"
+            row.addedNickname != null -> "已补入 QQ 昵称"
+            else -> "已更新名片夹或标签"
+        }
+    }
+    val link = if (id != null) Modifier.clickable(role = Role.Button, onClickLabel = "查看联系人") { onContact(id) }
+        else Modifier.semantics(mergeDescendants = true) {}
+    Row(Modifier.fillMaxWidth().then(link).padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+        QqAvatar(name, target?.avatarPath)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MiuixTheme.textStyles.body1)
+            QqSummary(hint)
+        }
+        QqActionLabel(row.action)
+        if (id != null) QqChevron()
+    }
 }

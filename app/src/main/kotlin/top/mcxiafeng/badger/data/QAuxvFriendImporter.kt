@@ -1,25 +1,20 @@
 package top.mcxiafeng.badger.data
 
 import android.util.Log
-import com.google.gson.JsonParser
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import java.io.IOException
 
-/**
- * 从 QAuxiliary 导出文件中解析出的单条好友记录（中间结构，不直接写 DB）。
- *
- * @property uin QQ 号
- * @property displayName 显示名（按用户决策：remark 优先 → nick → uin.toString）
- * @property rawRemark 原始备注（可能为空字符串或 null）
- * @property rawNick 原始昵称（可能为空字符串或 null）
- * @property status FriendRecord 状态码（3=历史好友 / 4=互为 / 5=我加对方 / 6=对方加我 / 7=黑名单 / 0,1,2=无效）
- */
+/** 关系状态只用于辨认好友。group 仅来自带明确字段名的文件。 */
 data class QAuxvFriendEntry(
     val uin: Long,
     val displayName: String,
     val rawRemark: String?,
     val rawNick: String?,
     val status: Int,
+    val group: QqSourceGroup? = null,
 ) {
-    /** 状态码中文标签，用于预览 Dialog 显示。 */
     val statusLabel: String
         get() = when (status) {
             0 -> "错误数据"
@@ -34,169 +29,268 @@ data class QAuxvFriendEntry(
         }
 }
 
-/**
- * QAuxv 导出文件解析器。
- *
- * 自动嗅探格式：trim 后以 '[' 开头视为 JSON，否则按 CSV 解析。
- * 失败抛 IllegalArgumentException，调用方负责转 Toast / UI 提示。
- *
- * 关于 CSV 转义规则（QAuxiliary `DebugUtils.csvenc`）：
- *   仅当字段含 `"` `,` `\r` `\n` `\t` ` ` 时用双引号包裹；quote 内的 `"` 写作 `""`。
- *   本解析器严格按此规则实现 splitCsvLine。
- */
+/** QQ 邮箱通讯录、QAuxv 数组和 CSV 共用字段校验、去重、冲突排除与分组处理。 */
 object QAuxvFriendImporter {
-    private const val TAG = "Tester"
+    private const val TAG = "QAuxvFriendImporterTester"
+    private const val MIN_QAUXV_COLUMNS = 3
+    private const val UNSPECIFIED_STATUS = 0
+    internal const val MAX_COLUMNS = 128
+    internal const val MAX_FIELD_CHARS = 4_096
+    internal const val MAX_ROWS = 20_000
 
-    /**
-     * 解析 QAuxv 导出文件内容。
-     *
-     * @param content 文件全文（UTF-8）
-     * @return 解析出的好友列表；已过滤 uin<=0、displayName 空的行；保留所有合法 status
-     */
-    fun parse(content: String): List<QAuxvFriendEntry> {
-        val trimmed = content.trimStart()
-        return if (trimmed.startsWith("[")) {
-            parseJson(content)
-        } else {
-            parseCsv(content)
-        }
+    internal data class Parsed(val entries: List<QAuxvFriendEntry>, val report: QqSourceReport)
+
+    private enum class Field { UIN, REMARK, NICK, STATUS, GROUP_NAME, GROUP_ID }
+
+    private val qauxvColumns = listOf(Field.UIN, Field.REMARK, Field.NICK, Field.STATUS)
+
+    private fun field(name: String): Field? = when (name.trim().lowercase()) {
+        "uin", "qq", "qq号", "qq号码" -> Field.UIN
+        "remark", "备注" -> Field.REMARK
+        "nick", "昵称" -> Field.NICK
+        "status", "关系状态" -> Field.STATUS
+        "group", "groupname", "group_name", "分组", "分组名称" -> Field.GROUP_NAME
+        "groupid", "group_id", "groupkey", "group_key", "分组id" -> Field.GROUP_ID
+        else -> null
     }
 
-    private fun parseJson(content: String): List<QAuxvFriendEntry> {
-        val root = try {
-            JsonParser.parseString(content)
-        } catch (e: Exception) {
-            Log.e(TAG, "parseJson: not valid JSON", e)
-            throw IllegalArgumentException("文件不是合法的 JSON 格式: ${e.message}")
-        }
-        if (!root.isJsonArray) {
-            throw IllegalArgumentException("JSON 根节点必须是数组")
-        }
-        val arr = root.asJsonArray
-        val result = ArrayList<QAuxvFriendEntry>(arr.size())
-        arr.forEachIndexed { idx, el ->
-            try {
-                val obj = el.asJsonObject
-                val uin = obj.get("uin")?.asLong ?: 0L
-                if (uin <= 0L) {
-                    Log.d(TAG, "parseJson[$idx]: skip invalid uin=$uin")
-                    return@forEachIndexed
-                }
-                val remark = obj.get("remark")?.takeIf { !it.isJsonNull }?.asString
-                val nick = obj.get("nick")?.takeIf { !it.isJsonNull }?.asString
-                val status = obj.get("status")?.takeIf { !it.isJsonNull }?.asInt ?: 0
-                val displayName = pickDisplayName(remark, nick, uin)
-                result.add(
-                    QAuxvFriendEntry(
-                        uin = uin,
-                        displayName = displayName,
-                        rawRemark = remark,
-                        rawNick = nick,
-                        status = status,
-                    )
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "parseJson[$idx]: skip malformed element", e)
-            }
-        }
-        Log.d(TAG, "parseJson: parsed ${result.size}/${arr.size()} entries")
-        return result
+    fun parse(content: String): List<QAuxvFriendEntry> = parseWithReport(content).entries
+
+    internal fun parseWithReport(content: String, checkActive: () -> Unit = {}): Parsed {
+        val text = content.removePrefix("\uFEFF").trimStart()
+        require(text.isNotEmpty() && '\u0000' !in text)
+        val rows = Records()
+        val mailResponse = text.startsWith('{')
+        if (mailResponse || text.startsWith('[')) parseJson(text, rows, checkActive)
+        else parseCsv(text, rows, checkActive)
+        checkActive()
+        return rows.finish(mailResponse)
     }
 
-    private fun parseCsv(content: String): List<QAuxvFriendEntry> {
-        // QAuxv 默认 LF；也容忍 CRLF / CR。规范化后按 LF 切行。
-        val normalized = content.replace("\r\n", "\n").replace('\r', '\n')
-        val lines = normalized.split('\n')
-        val result = ArrayList<QAuxvFriendEntry>(lines.size)
-        for ((idx, rawLine) in lines.withIndex()) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-            val fields = splitCsvLine(line)
-            // 已知顺序：uin, remark, nick, status；列数 < 3 视为无效行
-            if (fields.size < 3) {
-                Log.d(TAG, "parseCsv[$idx]: skip insufficient columns=${fields.size}")
-                continue
-            }
-            val uin = fields[0].trim().toLongOrNull() ?: run {
-                Log.d(TAG, "parseCsv[$idx]: skip non-numeric uin='${fields[0]}'")
-                continue
-            }
-            if (uin <= 0L) {
-                Log.d(TAG, "parseCsv[$idx]: skip invalid uin=$uin")
-                continue
-            }
-            val remark = fields[1].takeIf { it.isNotBlank() }
-            val nick = fields[2].takeIf { it.isNotBlank() }
-            val status = if (fields.size >= 4) {
-                fields[3].trim().toIntOrNull() ?: 0
-            } else 0
-            val displayName = pickDisplayName(remark, nick, uin)
-            if (displayName.isBlank()) continue
-            result.add(
-                QAuxvFriendEntry(
-                    uin = uin,
-                    displayName = displayName,
-                    rawRemark = remark,
-                    rawNick = nick,
-                    status = status,
-                )
-            )
-        }
-        Log.d(TAG, "parseCsv: parsed ${result.size} entries from ${lines.size} lines")
-        return result
-    }
-
-    /**
-     * 解析一行 CSV，支持 QAuxv `csvenc` 规则：
-     *   - 普通字段不含 `"` `,` `\r` `\n` `\t` ` ` 时直接是裸文本
-     *   - 包含特殊字符时整个字段用 `"` 包裹，内部 `"` 写作 `""`
-     *   - quote 模式下 `,` 不切列
-     */
-    internal fun splitCsvLine(line: String): List<String> {
-        val result = ArrayList<String>()
-        val current = StringBuilder()
-        var inQuote = false
-        var i = 0
-        while (i < line.length) {
-            val c = line[i]
-            when {
-                inQuote && c == '"' -> {
-                    // 可能是转义 "" 或 quote 结束
-                    if (i + 1 < line.length && line[i + 1] == '"') {
-                        current.append('"')
-                        i += 2
-                        continue
-                    } else {
-                        inQuote = false
-                        i++
+    private fun parseJson(text: String, rows: Records, checkActive: () -> Unit) {
+        try {
+            JsonReader(text.reader()).use { reader ->
+                reader.setStrictness(Strictness.STRICT)
+                if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                    QqMailAddressListReader(reader, checkActive).read { number, remark, groupId, groupName ->
+                        rows.add(mapOf(Field.UIN to number, Field.REMARK to remark,
+                            Field.GROUP_ID to groupId, Field.GROUP_NAME to groupName))
                     }
+                } else {
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        checkActive()
+                        rows.add(reader.readRecord())
+                    }
+                    reader.endArray()
                 }
-                !inQuote && c == '"' -> {
-                    // 字段起始 quote
-                    inQuote = true
-                    i++
+                require(reader.peek() == JsonToken.END_DOCUMENT)
+            }
+        } catch (error: IOException) {
+            // JsonReader 的异常信息可能含原字段或文件内容。
+            Log.e(TAG, "Malformed friend JSON (${error.javaClass.simpleName})")
+            throw IllegalArgumentException("Invalid friend JSON")
+        }
+    }
+
+    private fun JsonReader.readRecord(): Map<Field, String?>? {
+        if (peek() != JsonToken.BEGIN_OBJECT) {
+            skipValue()
+            return null
+        }
+        beginObject()
+        val values = mutableMapOf<Field, String?>()
+        var valid = true
+        while (hasNext()) {
+            val key = field(nextName())
+            when {
+                key == null -> skipValue()
+                key in values -> {
+                    valid = false
+                    skipValue()
                 }
-                !inQuote && c == ',' -> {
-                    result.add(current.toString())
-                    current.clear()
-                    i++
+                peek() == JsonToken.NULL -> {
+                    nextNull()
+                    values[key] = null
+                }
+                peek() == JsonToken.NUMBER && key == Field.GROUP_NAME -> {
+                    // 单独的数字组号没有展示名，保留为无组记录。
+                    skipValue()
+                    values[key] = null
+                }
+                peek() == JsonToken.STRING || peek() == JsonToken.NUMBER -> {
+                    // 直接取十进制文本，禁止 asLong 将小数、指数或溢出值截断成其他人的号码。
+                    values[key] = nextString()
                 }
                 else -> {
-                    current.append(c)
-                    i++
+                    valid = false
+                    skipValue()
                 }
             }
         }
-        result.add(current.toString())
-        return result
+        endObject()
+        return values.takeIf { valid }
     }
 
-    /**
-     * 用户决策：remark 优先 → nick → uin.toString。
-     */
-    private fun pickDisplayName(remark: String?, nick: String?, uin: Long): String {
-        return remark?.takeIf { it.isNotBlank() }
-            ?: nick?.takeIf { it.isNotBlank() }
-            ?: uin.toString()
+    private fun parseCsv(text: String, rows: Records, checkActive: () -> Unit) {
+        var header: List<Field?>? = null
+        var first = true
+        for (fields in csvRecords(text)) {
+            checkActive()
+            if (fields.size == 1 && fields.single().isBlank()) continue
+            if (first) {
+                first = false
+                header = csvHeader(fields)
+                if (header != null) continue
+            }
+            val invalidWidth = if (header == null) fields.size < MIN_QAUXV_COLUMNS else fields.size > header.size
+            if (invalidWidth) {
+                rows.add(null)
+                continue
+            }
+            val values = mutableMapOf<Field, String?>()
+            (header ?: qauxvColumns).forEachIndexed { index, key ->
+                if (key != null) values[key] = fields.getOrNull(index)?.takeIf { it.isNotBlank() }
+            }
+            rows.add(values)
+        }
+    }
+
+    private val otherIdentityColumns = setOf(
+        "id", "uid", "userid", "openid", "unionid", "email", "phone", "mobile",
+        "邮箱", "电子邮箱", "手机号", "手机号码", "电话", "电话号码",
+    )
+    private val knownRelationCodes = 0..7
+
+    private fun csvHeader(fields: List<String>): List<Field?>? {
+        val first = fields.first().trim()
+        if (first.toLongOrNull() != null || first.isNotEmpty() && first.all { it in '0'..'9' }) return null
+
+        val columns = fields.map(::field)
+        val identities = fields.map { it.trim().lowercase().filter(Char::isLetterOrDigit) in otherIdentityColumns }
+        if (columns.first() != null || identities.any { it }) {
+            // 其他身份列只可忽略。必须能确定首列、唯一 QQ 列和整行的表头方向，不能回退到位置解析。
+            val recognized = columns.filterNotNull()
+            require(columns.first() != null || identities.first())
+            require(Field.UIN in recognized && recognized.distinct().size == recognized.size)
+            require(fields.none { it.trim().toLongOrNull() != null })
+            Log.d(TAG, "Using explicit friend columns")
+            return columns
+        }
+
+        // 首号损坏时，只接受完整的旧四列记录。备注或昵称里的 QQ 字样不改变号码列。
+        require(fields.size == qauxvColumns.size)
+        val status = fields[qauxvColumns.indexOf(Field.STATUS)].trim().toIntOrNull()
+        require(status != null && status in knownRelationCodes)
+        require(columns.indices.none { columns[it] == Field.UIN && !fields[it].trim().equals("qq", ignoreCase = true) })
+        Log.d(TAG, "Keeping positional columns after a damaged first record")
+        return null
+    }
+
+    internal fun splitCsvLine(line: String): List<String> = csvRecords(line).single()
+
+    /** 仅在引号外切分记录，保留引号内的 CR、LF、逗号和转义双引号。 */
+    private fun csvRecords(text: String): Sequence<List<String>> = sequence {
+        var fields = mutableListOf<String>()
+        val value = StringBuilder()
+        var quoted = false
+        var closed = false
+        var index = 0
+        while (index < text.length) {
+            val char = text[index++]
+            when {
+                quoted && char != '"' -> value.append(char)
+                quoted && text.getOrNull(index) == '"' -> {
+                    value.append('"')
+                    index++
+                }
+                quoted -> {
+                    quoted = false
+                    closed = true
+                }
+                char == ',' || char == '\r' || char == '\n' -> {
+                    fields.add(value.toString())
+                    value.clear()
+                    closed = false
+                    if (char == ',') {
+                        checkLimit(fields.size < MAX_COLUMNS)
+                    } else {
+                        yield(fields)
+                        fields = mutableListOf()
+                        if (char == '\r' && text.getOrNull(index) == '\n') index++
+                    }
+                }
+                char == '"' -> {
+                    require(!closed && value.isEmpty())
+                    quoted = true
+                }
+                closed -> require(char == ' ' || char == '\t')
+                else -> value.append(char)
+            }
+            checkLimit(value.length <= MAX_FIELD_CHARS)
+        }
+        require(!quoted)
+        fields.add(value.toString())
+        yield(fields)
+    }
+
+    internal fun checkLimit(withinLimit: Boolean) {
+        if (!withinLimit) throw QqImportFileException(QqImportFileError.TOO_LARGE)
+    }
+
+    private class Records {
+        private val entries = mutableListOf<QAuxvFriendEntry>()
+        private var invalid = 0
+
+        fun add(values: Map<Field, String?>?) {
+            checkLimit(entries.size + invalid < MAX_ROWS)
+            val record = values?.let(::toEntry)
+            if (record != null) entries.add(record) else invalid++
+        }
+
+        fun finish(mailResponse: Boolean): Parsed {
+            var duplicates = 0
+            var conflicts = 0
+            val groups = mutableMapOf<String, String>()
+            val unique = entries.groupBy { it.uin }.values.mapNotNull { sameNumber ->
+                val first = sameNumber.first()
+                if (sameNumber.any { it.rawRemark != first.rawRemark || it.rawNick != first.rawNick || it.group != first.group }) {
+                    conflicts++
+                    return@mapNotNull null
+                }
+                first.group?.let { group ->
+                    val previous = groups.put(group.key, group.name)
+                    require(previous == null || previous == group.name)
+                }
+                duplicates += sameNumber.size - 1
+                // 状态只辅助辨认。记录间不一致时沿用缺失状态，选择页不显示关系提示。
+                if (sameNumber.all { it.status == first.status }) first else first.copy(status = UNSPECIFIED_STATUS)
+            }
+            Log.d(TAG, "Parsed rows=${unique.size}, duplicates=$duplicates, conflicts=$conflicts, invalid=$invalid")
+            val report = QqSourceReport(duplicates, conflicts, invalid,
+                mailGroupCount = groups.size.takeIf { mailResponse },
+                ungroupedFriends = if (mailResponse) unique.count { it.group == null } else 0)
+            return Parsed(unique, report)
+        }
+    }
+
+    private fun toEntry(values: Map<Field, String?>): QAuxvFriendEntry? {
+        for (value in values.values) {
+            if (value == null) continue
+            checkLimit(value.length <= MAX_FIELD_CHARS)
+            if ('\u0000' in value || value.any { it.isSurrogate() } && !Charsets.UTF_8.newEncoder().canEncode(value)) return null
+        }
+        val number = values[Field.UIN]?.trim() ?: return null
+        if (number.any { it !in '0'..'9' }) return null
+        val uin = number.toLongOrNull()?.takeIf { it > 0L } ?: return null
+        val remark = values[Field.REMARK]
+        val nick = values[Field.NICK]
+        val displayName = remark?.takeIf { it.isNotBlank() } ?: nick?.takeIf { it.isNotBlank() } ?: uin.toString()
+        val status = values[Field.STATUS]?.trim()?.toIntOrNull() ?: UNSPECIFIED_STATUS
+        val group = values[Field.GROUP_NAME]?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
+            val id = values[Field.GROUP_ID]?.trim()?.takeIf { it.isNotEmpty() }
+            QqSourceGroup(key = if (id == null) "name:$name" else "id:$id", name = name)
+        }
+        return QAuxvFriendEntry(uin, displayName, remark, nick, status, group)
     }
 }

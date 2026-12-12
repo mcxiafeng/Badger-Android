@@ -5,15 +5,20 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.domain.LoadPlatformProfileUseCase
+import top.mcxiafeng.badger.domain.ResolvePlatformEntryUseCase
 import top.mcxiafeng.badger.utils.HttpUtil
 
 class QqProfileLookupTest {
+    private val resolver = ResolvePlatformEntryUseCase()
+    private val account = PlatformEntry(value = QQ)
+
     @Before
     fun setUp() {
         mockkObject(HttpUtil)
@@ -26,12 +31,65 @@ class QqProfileLookupTest {
     }
 
     @Test
+    fun importUsesOnlyExplicitNumberAndFetchesAllFieldsOnce() = runTest {
+        val input = account.copy(originalLink = QM_FRIEND_LINK, jumpLink = QM_FRIEND_LINK,
+            displayName = "已有备注", avatarUrl = FALLBACK_AVATAR)
+        val profile = checkNotNull(resolver.resolveProfile("qq", input))
+
+        assertThat(profile.entry).isEqualTo(account.copy(displayName = "测试\"昵称\"", avatarUrl = PROFILE_AVATAR))
+        assertThat(profile.signature).isEqualTo("空间简介")
+        coVerify(exactly = 1) { HttpUtil.get(PROFILE_URL) }
+        coVerify(exactly = 1) { HttpUtil.get(any()) }
+    }
+
+    @Test
+    fun invalidOrMissingNumberNeverFallsBackToLookingUpTheLink() = runTest {
+        for (value in listOf(null, "012345", "1234", "123456789012", "１２３４５", "$QQ&extra=1", QQ_LINK)) {
+            assertThat(resolver.resolveProfile("qq", PlatformEntry(value = value, originalLink = QM_FRIEND_LINK))).isNull()
+        }
+        coVerify(exactly = 0) { HttpUtil.get(any()) }
+    }
+
+    @Test
+    fun conflictingAccountOrAvatarIdentifierRejectsTheWholeProfile() = runTest {
+        for (response in listOf(
+            PROFILE_RESPONSE.replace("\"qq\": \"$QQ\"", "\"qq\": 987654321"),
+            PROFILE_RESPONSE.replace("\"user_info\":", "\"uin\": \"987654321\", \"user_info\":"),
+            PROFILE_RESPONSE.replace("dst_uin=$QQ", "dst_uin=$QQ&dst_uin=987654321"),
+            PROFILE_RESPONSE.replace("dst_uin=$QQ", "nk=987654321")
+        )) {
+            coEvery { HttpUtil.get(PROFILE_URL) } returns response
+            assertThat(resolver.resolveProfile("qq", account)).isNull()
+        }
+    }
+
+    @Test
+    fun importKeepsRealAvatarAloneAndFiltersGeneratedNickname() = runTest {
+        coEvery { HttpUtil.get(PROFILE_URL) } returns
+            """{"code":200,"data":{"user_info":{"qq":$QQ,"name":"QQ用户$QQ","head_url":"$PROFILE_AVATAR"}}}"""
+        val profile = checkNotNull(resolver.resolveProfile("qq", account))
+        assertThat(profile.entry).isEqualTo(account.copy(avatarUrl = PROFILE_AVATAR))
+        assertThat(profile.signature).isNull()
+
+        coEvery { HttpUtil.get(PROFILE_URL) } returns
+            """{"code":200,"data":{"user_info":{"name":"$QQ","head_url":"$FALLBACK_AVATAR"}}}"""
+        assertThat(resolver.resolveProfile("qq", account)).isNull()
+    }
+
+    @Test
+    fun cancellationIsPropagatedInsteadOfReturningFallback() = runTest {
+        coEvery { HttpUtil.get(PROFILE_URL) } throws CancellationException("cancelled")
+        val failure = runCatching { resolver.resolveProfile("qq", account) }.exceptionOrNull()
+        assertThat(failure).isInstanceOf(CancellationException::class.java)
+    }
+
+    @Test
     fun scannedQqLink_usesProfileNameDescriptionAndHttpsAvatar() = runTest {
         val result = checkNotNull(ContactNetworkResolver.getResultInfo(QQ_LINK))
 
         assertThat(result.nickname).isEqualTo("测试\"昵称\"")
         assertThat(result.description).isEqualTo("空间简介")
-        assertThat(result.avatarUrl).isEqualTo("https://q2.qlogo.cn/headimg_dl?dst_uin=$QQ&spec=640")
+        assertThat(result.avatarUrl).isEqualTo(PROFILE_AVATAR)
         assertThat(result.contactMap).containsExactly("qq", QQ)
         coVerify(exactly = 1) { HttpUtil.get(PROFILE_URL) }
     }
@@ -42,7 +100,7 @@ class QqProfileLookupTest {
 
         assertThat(result.value).isEqualTo(QQ)
         assertThat(result.displayName).isEqualTo("测试\"昵称\"")
-        assertThat(result.avatarUrl).isEqualTo("https://q2.qlogo.cn/headimg_dl?dst_uin=$QQ&spec=640")
+        assertThat(result.avatarUrl).isEqualTo(PROFILE_AVATAR)
         assertThat(result.errorMessage).isNull()
         coVerify(exactly = 1) { HttpUtil.get(PROFILE_URL) }
     }
@@ -84,6 +142,7 @@ class QqProfileLookupTest {
             assertThat(result.nickname).isEmpty()
             assertThat(result.description).isEmpty()
             assertThat(result.avatarUrl).isEqualTo(FALLBACK_AVATAR)
+            assertThat(resolver.resolveProfile("qq", account)).isNull()
         }
     }
 
@@ -103,6 +162,7 @@ class QqProfileLookupTest {
         coEvery { HttpUtil.get(any()) } returns null
         val result = LoadPlatformProfileUseCase()("qq", PlatformEntry(value = QQ, jumpLink = QQ_LINK))
         assertThat(result).isNull()
+        assertThat(resolver("qq", account)).isEqualTo(account.copy(avatarUrl = FALLBACK_AVATAR))
     }
 
     @Test
@@ -118,6 +178,9 @@ class QqProfileLookupTest {
         val result = checkNotNull(LoadPlatformProfileUseCase()("qq", PlatformEntry(value = QQ, jumpLink = QQ_LINK)))
         assertThat(result.name).isNull()
         assertThat(result.signature).isEqualTo("空间简介")
+        val profile = checkNotNull(resolver.resolveProfile("qq", account))
+        assertThat(profile.entry).isEqualTo(account)
+        assertThat(profile.signature).isEqualTo("空间简介")
     }
 
     private companion object {
@@ -135,6 +198,7 @@ class QqProfileLookupTest {
             </script></head></html>
         """.trimIndent()
         const val PROFILE_URL = "https://xiaoapi.cn/v1/qzone_info.php?qq=$QQ"
+        const val PROFILE_AVATAR = "https://q2.qlogo.cn/headimg_dl?dst_uin=$QQ&spec=640"
         const val FALLBACK_AVATAR = "https://q1.qlogo.cn/g?b=qq&nk=$QQ&s=100"
         val PROFILE_RESPONSE = """
             {

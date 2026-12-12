@@ -1,0 +1,118 @@
+package top.mcxiafeng.badger.data
+
+/** 仅来自文件明确提供的分组。无分组的好友保留 null，不创建来源分组。 */
+data class QqSourceGroup(val key: String, val name: String)
+
+/** 重复和无效按记录数统计，资料冲突按被整体排除的号码数统计。 */
+data class QqSourceReport(
+    val duplicateRows: Int = 0,
+    val conflictingUins: Int = 0,
+    val invalidRows: Int = 0,
+    /** 仅 QQ 邮箱响应统计成功匹配的非空分组和无法确定原分组的好友。 */
+    val mailGroupCount: Int? = null,
+    val ungroupedFriends: Int = 0,
+)
+
+/** 一次选取产生一个新批次。entries 按来源顺序排列，号码唯一且为正。 */
+data class QqSourceBatch(
+    val scopeKey: String,
+    val batchId: String,
+    val fileName: String,
+    val entries: List<QAuxvFriendEntry>,
+    val report: QqSourceReport = QqSourceReport(),
+)
+
+enum class QqImportFileError { UNREADABLE, TOO_LARGE, INVALID_FORMAT, MAIL_LIST_UNAVAILABLE, SCOPE_CHANGED }
+
+class QqImportFileException(val reason: QqImportFileError) : Exception(reason.name)
+
+data class QqImportOptions(val collections: List<CardCollection>, val tags: List<Tag>)
+
+/** null 和空集表示本次不追加，绝不删除联系人原来的归属。 */
+data class QqImportAssignment(
+    val collectionId: Long? = null,
+    val tagIds: Set<Long> = emptySet(),
+)
+
+/**
+ * 每次更改选择、归属、关联或跳过都递增 revision。assignments 的 null 键仅作用于无组成员。
+ * links 为来源号码到联系人 ID 的手动关联。未选或主动跳过的号码不占用目标。
+ */
+data class QqImportDraft(
+    val source: QqSourceBatch,
+    val revision: Long = 0L,
+    val selectedUins: Set<Long> = emptySet(),
+    val assignments: Map<String?, QqImportAssignment> = emptyMap(),
+    val links: Map<Long, Long> = emptyMap(),
+    val skippedUins: Set<Long> = emptySet(),
+)
+
+enum class QqTargetBlock { HAS_QQ, RESERVED }
+
+/** 仅暴露本地头像与一条用于辨认联系人的平台摘要。block 仅用于手动关联选择器。 */
+data class QqImportTarget(
+    val contactId: Long,
+    val name: String,
+    val avatarPath: String? = null,
+    val platformName: String? = null,
+    val platformValue: String? = null,
+    val block: QqTargetBlock? = null,
+)
+
+data class QqImportTargetPage(val items: List<QqImportTarget>, val nextOffset: Int?)
+
+enum class QqImportAction { CREATE, UPDATE, SKIP }
+
+enum class QqImportSkipReason { USER, UNCHANGED, SELF, AMBIGUOUS, TARGET_UNAVAILABLE }
+
+/** 只列出将实际写入的差异。target 是写入前的联系人，linked 仅表示用户手动关联。 */
+data class QqImportRow(
+    val entry: QAuxvFriendEntry,
+    val action: QqImportAction,
+    val target: QqImportTarget? = null,
+    val linked: Boolean = false,
+    val skipReason: QqImportSkipReason? = null,
+    val addedQq: Boolean = false,
+    val addedNickname: String? = null,
+    val addedCollection: CardCollection? = null,
+    val addedTags: List<Tag> = emptyList(),
+)
+
+/** selected、skipped 按来源好友计数，created、updated 分别按不同的联系人计数。 */
+data class QqImportCounts(val selected: Int, val created: Int, val updated: Int, val skipped: Int)
+
+/** 只读预览。仓储私有实现持有草稿快照、完整匹配集合、目标和归属基线。 */
+interface QqImportPlan {
+    val scopeKey: String
+    val batchId: String
+    val revision: Long
+    val rows: List<QqImportRow>
+    val counts: QqImportCounts
+}
+
+/** 只有写入成功的行携带可导航的真实正 ID。跳过行的 contactId 始终为 null。 */
+data class QqImportResultRow(
+    val row: QqImportRow,
+    val contactId: Long?,
+    // 只在本批内存中持有提交时的账号身份，避免删除后重新添加同号时沿用旧授权。
+    val account: ContactPlatform? = null,
+    val missingAvatar: Boolean = false,
+)
+
+data class QqImportReceipt(
+    val scopeKey: String,
+    val batchId: String,
+    val rows: List<QqImportResultRow>,
+    val counts: QqImportCounts,
+    val selectionVersion: Long = 0L,
+)
+
+enum class QqImportError { SCOPE_CHANGED, INVALID_DRAFT, ASSIGNMENT_UNAVAILABLE, READ_FAILED, WRITE_FAILED, ALREADY_COMMITTED }
+
+class QqImportException(val reason: QqImportError) : Exception(reason.name)
+
+sealed interface QqImportCommitResult {
+    data class Saved(val receipt: QqImportReceipt) : QqImportCommitResult
+    data object ReviewRequired : QqImportCommitResult
+    data class Failed(val reason: QqImportError) : QqImportCommitResult
+}

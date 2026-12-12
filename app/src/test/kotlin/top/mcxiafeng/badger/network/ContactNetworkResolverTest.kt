@@ -1,13 +1,19 @@
 package top.mcxiafeng.badger.network
 
+import android.app.Application
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import top.mcxiafeng.badger.data.Contact
-import top.mcxiafeng.badger.ocr.ExtractedContactInfo
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+import top.mcxiafeng.badger.utils.HttpUtil
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class ContactNetworkResolverTest {
 
     // ========== extractBiliUid ==========
@@ -40,6 +46,38 @@ class ContactNetworkResolverTest {
     fun extractBiliUid_nonNumericId_returnsNull() {
         val result = PlatformNetworkMethods.extractBiliUid("https://space.bilibili.com/abc")
         assertThat(result).isNull()
+    }
+
+    @Test
+    fun qqRequestsDisableRedirectsAndRespectTimeoutWithoutChangingOtherHosts() {
+        val base = OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).build()
+        val timeoutMs = 4_000L
+        fun client(host: String) = HttpUtil.clientFor(Request.Builder().url("https://$host/").build(), timeoutMs, base)
+
+        for (host in listOf("xiaoapi.cn", "qlogo.cn", "q2.qlogo.cn")) {
+            val restricted = client(host)
+            assertThat(restricted.followRedirects).isFalse()
+            assertThat(restricted.followSslRedirects).isFalse()
+            assertThat(restricted.callTimeoutMillis).isEqualTo(timeoutMs.toInt())
+        }
+        assertThat(client("qlogo.cn.example.com").followRedirects).isTrue()
+        assertThat(client("qm.qq.com").followSslRedirects).isTrue()
+    }
+
+    @Test
+    fun malformedLinksAndAvatarFailuresDoNotLogInputOrExceptionMessages() = runTest {
+        val marker = "sensitive-test-marker"
+        // 不支持的协议在构造请求时失败，无需连接服务器。
+        val link = "invalid://qm.qq.com/q/$marker"
+        ShadowLog.clear()
+        assertThat(ContactNetworkResolver.getResultInfo(link, type = ContactType.QQ)).isNull()
+        assertThat(HttpUtil.downloadBitmap("invalid://q1.qlogo.cn/g?nk=$marker")).isNull()
+
+        val failures = ShadowLog.getLogsForTag("HttpUtilTester")
+        assertThat(failures).isNotEmpty()
+        assertThat(failures.all { it.throwable == null }).isTrue()
+        val logs = ShadowLog.getLogs().joinToString { "${it.msg} ${it.throwable}" }
+        assertThat(logs).doesNotContain(marker)
     }
 
     // ========== extractQQCodeFromUrl ==========
