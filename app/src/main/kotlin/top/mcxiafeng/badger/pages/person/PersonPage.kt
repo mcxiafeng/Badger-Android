@@ -35,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -107,7 +109,7 @@ internal fun PersonScreen(
     BackHandler(enabled = isActive && selection.enabled, onBack = viewModel::exitSelection)
     Scaffold(topBar = { PersonTopBar(viewModel, selection, contactCount, onSearch, onCreateContact, onImport) },
         floatingActionButton = { PersonScanButton(!hideMainNav, onScan) },
-        bottomBar = { PersonSelectionActionBar(viewModel, selection, batchVisibility) }) { padding ->
+        bottomBar = { PersonSelectionActionBar(viewModel, selection, batchVisibility, isActive) }) { padding ->
         val modifier = Modifier.fillMaxSize()
         val canPull = onRefresh != null && !selection.enabled
         val content: @Composable () -> Unit = {
@@ -132,9 +134,14 @@ private fun PersonTopBar(
         Log.d("PersonPageTester", "Top bar mode; selection=${selection.enabled}; contacts=$contactCount")
     }
     if (selection.enabled) {
-        // 多选模式栏：与 ContactSearchPage/CollectionDetailPage 同款——正常字号计数居中 + 关闭/全选
+        // 窄屏大字优先显示数量，两侧保留关闭和全选的点击区。
+        val compact = LocalWindowInfo.current.containerDpSize.width < BadgerSize.minimumTouchTarget * 6 * LocalDensity.current.fontScale
         SmallTopAppBar(
-            title = if (selection.applying) "正在添加…" else "已选择 ${selection.ids.size} 项",
+            title = when {
+                selection.applying -> "正在添加…"
+                compact -> "已选 ${selection.ids.size}"
+                else -> "已选择 ${selection.ids.size} 项"
+            },
             navigationIcon = {
                 IconButton(onClick = viewModel::exitSelection, enabled = !selection.applying && !selection.deleting,
                     minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {

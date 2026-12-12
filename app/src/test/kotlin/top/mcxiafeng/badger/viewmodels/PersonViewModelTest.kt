@@ -9,6 +9,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -25,9 +26,12 @@ import top.mcxiafeng.badger.data.ContactPlatform
 import top.mcxiafeng.badger.data.LetterCount
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.ContactRepository
+import top.mcxiafeng.badger.data.repository.QqFriendPreviewReader
+import top.mcxiafeng.badger.data.repository.QqPreviewContact
 import top.mcxiafeng.badger.data.repository.TagRepository
 import top.mcxiafeng.badger.data.repository.UserProfileRepository
 import top.mcxiafeng.badger.pages.person.PersonViewModel
+import top.mcxiafeng.badger.pages.person.QqFriendPreviewState
 import top.mcxiafeng.badger.testutil.MainDispatcherRule
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -52,7 +56,65 @@ class PersonViewModelTest {
     }
 
     @After fun close() { store.clear() }
-    private fun viewModel() = PersonViewModel(repository, userProfileRepository, tagRepository, collectionRepository).also { store.put("person", it) }
+    private fun viewModel(preview: QqFriendPreviewReader? = null) =
+        PersonViewModel(repository, userProfileRepository, tagRepository, collectionRepository, preview)
+            .also { store.put("person", it) }
+
+    private fun previewReader() = mockk<QqFriendPreviewReader> {
+        every { available } returns flowOf(true)
+        every { canRead() } returns true
+    }
+
+    @Test fun qqPreviewChecksPermissionAndQueryAgainAtClickTime() = runTest {
+        val reader = previewReader()
+        val vm = viewModel(reader)
+        vm.enterSelection()
+        assertThat(vm.loadQqFriendPreview(vm.selection.value)).isEqualTo(QqFriendPreviewState.Dismissed)
+        vm.toggleSelection(1L)
+        val selection = vm.selection.value
+        every { reader.canRead() } returns false
+        assertThat(vm.loadQqFriendPreview(selection)).isEqualTo(QqFriendPreviewState.Dismissed)
+        every { reader.canRead() } returns true
+        vm.updateSearchQuery("另一批联系人")
+        assertThat(vm.loadQqFriendPreview(selection)).isEqualTo(QqFriendPreviewState.Dismissed)
+        coVerify(exactly = 0) { reader.read(any()) }
+    }
+
+    @Test fun qqPreviewDropsLateResultsAfterReopeningAnIdenticalSelection() = runTest {
+        val reader = previewReader()
+        val response = CompletableDeferred<List<QqPreviewContact>>()
+        val ids = setOf(10L)
+        coEvery { reader.read(ids) } coAnswers { response.await() }
+        val vm = viewModel(reader)
+        vm.enterSelection(ids)
+        val previous = vm.selection.value
+        val result = async { vm.loadQqFriendPreview(previous) }
+        runCurrent()
+        coVerify(exactly = 1) { reader.read(ids) }
+        vm.exitSelection()
+        vm.enterSelection(ids)
+        response.complete(listOf(QqPreviewContact(10L, "旧选择", listOf("90001"))))
+        assertThat(result.await()).isEqualTo(QqFriendPreviewState.Dismissed)
+        assertThat(vm.selection.value.ids).isEqualTo(ids)
+    }
+
+    @Test fun qqPreviewKeepsSelectionForRetryAndDiscardsResultsAfterAccessChanges() = runTest {
+        val reader = previewReader()
+        val ids = setOf(10L, 20L)
+        val rows = listOf(QqPreviewContact(10L, "有号", listOf("90001", "90002")), QqPreviewContact(20L, "无号", emptyList()))
+        val vm = viewModel(reader)
+        vm.enterSelection(ids)
+        val selection = vm.selection.value
+        coEvery { reader.read(ids) } throws IllegalStateException("read failed")
+        assertThat(vm.loadQqFriendPreview(selection)).isEqualTo(QqFriendPreviewState.Failed)
+        coEvery { reader.read(ids) } returns rows
+        val ready = vm.loadQqFriendPreview(selection) as QqFriendPreviewState.Ready
+        assertThat(ready.contacts).containsExactlyElementsIn(rows).inOrder()
+        assertThat(ready.withNumber).isEqualTo(1)
+        every { reader.canRead() } returnsMany listOf(true, false)
+        assertThat(vm.loadQqFriendPreview(selection)).isEqualTo(QqFriendPreviewState.Dismissed)
+        assertThat(vm.selection.value).isSameInstanceAs(selection)
+    }
 
     @Test fun updateSearchQuery_updatesState() = runTest {
         val vm = viewModel()

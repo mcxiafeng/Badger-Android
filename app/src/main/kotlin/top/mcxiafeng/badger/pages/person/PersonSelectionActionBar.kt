@@ -51,6 +51,7 @@ internal fun rememberSelectionActionsVisibility(visible: Boolean): MutableTransi
 @Composable
 internal fun PersonSelectionActionBar(
     viewModel: PersonViewModel, selection: PersonSelectionState, visibility: MutableTransitionState<Boolean>,
+    isActive: Boolean = true,
 ) {
     val visible = visibility.targetState
     var dialog by rememberSaveable(visible) { mutableStateOf<SelectionDialog?>(null) }
@@ -66,9 +67,10 @@ internal fun PersonSelectionActionBar(
         exit = fadeOut(tween(BadgerMotion.DURATION_FAST)),
         label = "contactBatchActions",
     ) {
-        val enabled = visible && selection.ids.isNotEmpty() &&
-            !selection.selectingAll && !selection.deleting && !selection.applying
-        SelectionActionRow(visible, enabled) { action ->
+        val enabled = visible && selection.actionsEnabled
+        SelectionActionRow(visible, enabled, previewAction = {
+            if (visible && isActive) PersonQqPreviewAction(viewModel, selection, enabled && dialog == null)
+        }) { action ->
             if (dialog == null) {
                 Log.d("PersonSelectionActionBarTester", "Open $action for ${selection.ids.size} contacts")
                 dialog = action
@@ -97,11 +99,14 @@ internal fun PersonSelectionActionBar(
 }
 
 @Composable
-private fun SelectionActionRow(visible: Boolean, enabled: Boolean, onAction: (SelectionDialog) -> Unit) {
+private fun SelectionActionRow(
+    visible: Boolean, enabled: Boolean, previewAction: @Composable () -> Unit, onAction: (SelectionDialog) -> Unit,
+) {
     val semantics = if (visible) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }
     val insideMargin = PaddingValues(horizontal = BadgerSpacing.sm, vertical = BadgerSpacing.xs)
     Column(Modifier.fillMaxWidth().then(semantics).background(MiuixTheme.colorScheme.surfaceContainer)) {
         HorizontalDivider()
+        previewAction()
         Row(
             Modifier.fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout)
