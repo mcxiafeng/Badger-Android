@@ -73,9 +73,6 @@ import top.mcxiafeng.badger.pages.todo.TodoEditorPage
 import top.mcxiafeng.badger.pages.todo.TodoRoute
 import top.mcxiafeng.badger.pages.todo.TodoTypeManagerPage
 import top.mcxiafeng.badger.pages.scanner.ScannerPage
-import top.mcxiafeng.badger.pages.settings.CompletionFirstUse
-import top.mcxiafeng.badger.pages.settings.CompletionPreferences
-import top.mcxiafeng.badger.pages.settings.CompletionSettingsViewModel
 import top.mcxiafeng.badger.pages.settings.MyRoute
 import top.mcxiafeng.badger.pages.settings.SettingsPage as SettingsScreen
 import top.mcxiafeng.badger.pages.settings.SettingsSubPage
@@ -222,8 +219,6 @@ private fun AppRoutes(
         else navController.pushUnique(Route.ChoiceServer)
     }
     AccountUiHost(onImport = { navController.pushUnique(Route.Accounts("import")) }, viewModel = accountSync)
-    val completion: CompletionSettingsViewModel = hiltViewModel()
-    if (onboardingCompleted) CompletionFirstUse(completion)
 
     // 所有页面统一由 Miuix NavDisplay 渲染：
     // - 系统返回走 androidx.navigationevent 预测性返回（页面内部 BackHandler/对话框仍优先消费）；
@@ -381,7 +376,6 @@ private fun AppRoutes(
                 onNavigateToServerAddresses = { navController.pushUnique(Route.ServerAddresses) },
                 configuredServerUrl = configuredServerUrl,
                 updateViewModel = updateViewModel,
-                completionPreferences = { CompletionPreferences(completion) },
             )
         }
 
@@ -435,12 +429,8 @@ private fun AppRoutes(
                         Log.d("AppTester", "编辑名片已保存，返回详情页")
                         navController.pop()
                     } else {
-                        scope.launch {
-                            if (completion.prepareCreated(contactId) && navController.backStack.lastOrNull() == currentRoute) {
-                                Log.d("AppTester", "草稿已保存，本机资料已核对，进入名片详情")
-                                navController.replaceUnique(Route.ContactDetail(contactId))
-                            }
-                        }
+                        Log.d("AppTester", "草稿已保存，进入名片详情")
+                        navController.replaceUnique(Route.ContactDetail(contactId))
                     }
                 }
             )

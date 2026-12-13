@@ -31,9 +31,6 @@ interface PlatformAdapter {
     val canSync: Boolean
         get() = true
 
-    /** 仅为已核实账号格式和资料来源的个人平台开放后台查询。 */
-    val automaticProfile: AutomaticProfile? get() = null
-
     /**
      * 从原始链接/内容中解析出平台信息
      *

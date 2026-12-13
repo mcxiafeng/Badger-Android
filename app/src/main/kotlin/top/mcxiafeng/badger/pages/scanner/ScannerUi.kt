@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.scanner
 
+import android.util.Log
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
@@ -358,6 +359,7 @@ internal fun QrBoundingBoxOverlay(
             if (box.corners.size < 4) continue
 
             val corners = box.corners
+            Log.d("Tester", "QrBoundingBoxOverlay: draw box content=${box.content.take(20)}, corners=$corners")
 
             // 四边形连线（沿探测器返回的角点顺序围成四边形）
             val path = Path().apply {

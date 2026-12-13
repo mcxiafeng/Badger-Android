@@ -44,8 +44,8 @@ object QrImagePreprocessor {
     fun fitToMax(bitmap: Bitmap, maxDim: Int): Bitmap {
         if (bitmap.width <= maxDim && bitmap.height <= maxDim) return bitmap
         val scale = maxDim.toFloat() / max(bitmap.width, bitmap.height)
-        val w = (bitmap.width * scale).toInt().coerceAtLeast(1)
-        val h = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        val w = (bitmap.width * scale).toInt()
+        val h = (bitmap.height * scale).toInt()
         return Bitmap.createScaledBitmap(bitmap, w, h, true)
     }
 
@@ -87,7 +87,7 @@ object QrImagePreprocessor {
     fun rotateFromExifFile(bitmap: Bitmap, filePath: String): Bitmap {
         val exif = ExifInterface(filePath)
         val orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-        Log.d(TAG, "EXIF orientation=$orientation")
+        Log.d(TAG, "EXIF orientation=$orientation for $filePath")
         return applyExifRotation(bitmap, orientation)
     }
 

@@ -7,8 +7,8 @@ import android.graphics.Paint
 import android.util.Log
 import androidx.compose.ui.geometry.Offset
 import com.king.wechat.qrcode.WeChatQRCodeDetector
-import kotlinx.coroutines.CancellationException
-import org.opencv.core.Mat
+import top.mcxiafeng.badger.pages.scanner.QrCodeWithBounds
+import top.mcxiafeng.badger.pages.scanner.extractCornersFromMat
 
 /**
  * 从 Bitmap 中识别二维码，使用 WeChatQRCodeDetector。
@@ -28,10 +28,8 @@ fun detectQrCodesFromBitmap(context: Context, bitmap: Bitmap): List<String> {
         val filtered = results.filter { it.isNotEmpty() }
         Log.d("QrCodeUtils", "WeChatQRCode detected ${filtered.size} codes")
         return filtered
-    } catch (cancelled: CancellationException) {
-        throw cancelled
     } catch (e: Exception) {
-        Log.d("QrCodeUtils", "WeChatQRCode detection failed: ${e.javaClass.simpleName}")
+        Log.d("QrCodeUtils", "WeChatQRCode detection failed: ${e.message}")
         return emptyList()
     } finally {
         if (needRecycleWork) workBitmap.recycle()
@@ -50,10 +48,11 @@ fun detectQrCodesWithBounds(bitmap: Bitmap): List<QrCodeWithBounds> {
     val maxDim = 1000
     val workBitmap = QrImagePreprocessor.fitToMax(bitmap, maxDim)
     val needRecycleWork = workBitmap !== bitmap
-    val points = mutableListOf<Mat>()
+    val scaleX = if (needRecycleWork) bitmap.width.toFloat() / workBitmap.width else 1f
+    val scaleY = if (needRecycleWork) bitmap.height.toFloat() / workBitmap.height else 1f
+
     try {
-        val scaleX = if (needRecycleWork) bitmap.width.toFloat() / workBitmap.width else 1f
-        val scaleY = if (needRecycleWork) bitmap.height.toFloat() / workBitmap.height else 1f
+        val points = mutableListOf<org.opencv.core.Mat>()
         val results = WeChatQRCodeDetector.detectAndDecode(workBitmap, points)
         val filtered = results.mapIndexedNotNull { index, text ->
             if (text.isEmpty()) null
@@ -66,19 +65,14 @@ fun detectQrCodesWithBounds(bitmap: Bitmap): List<QrCodeWithBounds> {
                 QrCodeWithBounds(text, matCorners)
             }
         }
+        points.forEach { it.release() }
         Log.d("QrCodeUtils", "WeChatQRCode detected ${filtered.size} codes with bounds")
         return filtered
-    } catch (cancelled: CancellationException) {
-        throw cancelled
     } catch (e: Exception) {
-        Log.d("QrCodeUtils", "WeChatQRCode detection with bounds failed: ${e.javaClass.simpleName}")
+        Log.d("QrCodeUtils", "WeChatQRCode detection with bounds failed: ${e.message}")
         return emptyList()
     } finally {
-        try {
-            points.forEach { it.release() }
-        } finally {
-            if (needRecycleWork) workBitmap.recycle()
-        }
+        if (needRecycleWork) workBitmap.recycle()
     }
 }
 
@@ -94,23 +88,17 @@ fun maskQrRegions(bitmap: Bitmap, qrBounds: List<QrCodeWithBounds>, paddingPx: I
     if (qrBounds.isEmpty()) return bitmap
 
     val masked = bitmap.copy(Bitmap.Config.ARGB_8888, true)
-    var complete = false
-    try {
-        val canvas = Canvas(masked)
-        val paint = Paint().apply { color = android.graphics.Color.WHITE; style = Paint.Style.FILL }
+    val canvas = Canvas(masked)
+    val paint = Paint().apply { color = android.graphics.Color.WHITE; style = Paint.Style.FILL }
 
-        for (qr in qrBounds) {
-            if (qr.corners.size < 4) continue
-            val minX = (qr.corners.minOf { it.x } - paddingPx).coerceAtLeast(0f)
-            val minY = (qr.corners.minOf { it.y } - paddingPx).coerceAtLeast(0f)
-            val maxX = (qr.corners.maxOf { it.x } + paddingPx).coerceAtMost(bitmap.width.toFloat())
-            val maxY = (qr.corners.maxOf { it.y } + paddingPx).coerceAtMost(bitmap.height.toFloat())
-            canvas.drawRect(minX, minY, maxX, maxY, paint)
-        }
-        Log.d("QrCodeUtils", "maskQrRegions: masked ${qrBounds.size} QR regions")
-        complete = true
-        return masked
-    } finally {
-        if (!complete && masked !== bitmap) masked.recycle()
+    for (qr in qrBounds) {
+        if (qr.corners.size < 4) continue
+        val minX = (qr.corners.minOf { it.x } - paddingPx).coerceAtLeast(0f)
+        val minY = (qr.corners.minOf { it.y } - paddingPx).coerceAtLeast(0f)
+        val maxX = (qr.corners.maxOf { it.x } + paddingPx).coerceAtMost(bitmap.width.toFloat())
+        val maxY = (qr.corners.maxOf { it.y } + paddingPx).coerceAtMost(bitmap.height.toFloat())
+        canvas.drawRect(minX, minY, maxX, maxY, paint)
     }
+    Log.d("QrCodeUtils", "maskQrRegions: masked ${qrBounds.size} QR regions")
+    return masked
 }

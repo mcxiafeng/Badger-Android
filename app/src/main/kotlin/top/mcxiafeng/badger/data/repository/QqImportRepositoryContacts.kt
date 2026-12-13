@@ -30,7 +30,7 @@ private val qqLink = Regex("""^(?:https?://(?:(?:[a-z0-9-]+\.)*qq\.com/|tool\.gl
 private val qqParameter = Regex("""[?&](?:qq|uin|uid)=([0-9]+)(?=[&#]|$)""", RegexOption.IGNORE_CASE)
 private val qqProfilePath = Regex("""^https?://(?:[a-z0-9-]+\.)*qq\.com/([0-9]+)(?=[/?#]|$)""", RegexOption.IGNORE_CASE)
 
-internal fun String.isQqKey(): Boolean {
+private fun String.isQqKey(): Boolean {
     val key = replace(" ", "").lowercase()
     return key in qqKeys || numberedQqKey.matches(key)
 }

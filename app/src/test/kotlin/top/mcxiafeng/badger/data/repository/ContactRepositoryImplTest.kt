@@ -39,15 +39,10 @@ class ContactRepositoryImplTest {
         scanResultDao = mockk(relaxed = true)
         contactPlatformDao = mockk(relaxed = true)
         contactFtsDao = mockk(relaxed = true)
-        val db = mockk<AppDatabase>()
-        every { db.contactDao() } returns contactDao
-        every { db.contactFieldDao() } returns contactFieldDao
-        every { db.customFieldDao() } returns customFieldDao
-        every { db.contactFieldValueDao() } returns contactFieldValueDao
-        every { db.scanResultDao() } returns scanResultDao
-        every { db.contactPlatformDao() } returns contactPlatformDao
-        every { db.contactFtsDao() } returns contactFtsDao
-        repository = ContactRepositoryImpl(db, mockk(relaxed = true))
+        repository = ContactRepositoryImpl(
+            contactDao, contactFieldDao, customFieldDao,
+            contactFieldValueDao, scanResultDao, contactPlatformDao, contactFtsDao
+        )
     }
 
     @Test

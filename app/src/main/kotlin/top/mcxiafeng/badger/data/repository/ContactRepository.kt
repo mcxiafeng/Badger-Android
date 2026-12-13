@@ -51,11 +51,7 @@ interface ContactRepository {
 
     suspend fun insertContact(contact: Contact): Long
 
-    /** 更新姓名和头像等身份资料，不接收可能来自旧快照的备注或自介。 */
     suspend fun updateContact(contact: Contact)
-
-    /** 编辑器只提交改动过的文本字段。null 表示未编辑，空串表示主动清空。 */
-    suspend fun updateContactText(contactId: Long, name: String?, note: String?, bio: String?)
 
     /** Null name keeps the current name; null avatar path and URL keep the current avatar. */
     suspend fun updateContactIdentity(contactId: Long, name: String?, avatarPath: String?, avatarUrl: String?)

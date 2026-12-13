@@ -16,7 +16,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLog
 import top.mcxiafeng.badger.data.AppDatabase
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
@@ -311,29 +310,6 @@ class LocalBackupManagerTest {
         assertThat(count("SELECT COUNT(*) FROM contacts WHERE id = 1 AND name = '张三'")).isEqualTo(1)
         assertThat(count("SELECT COUNT(*) FROM todos WHERE id = 'local-todo'")).isEqualTo(1)
         assertThat(count("SELECT COUNT(*) FROM sync_state")).isEqualTo(0)
-    }
-
-    @Test
-    fun partialRestorePreservesExclusions() = runTest {
-        val scope = accounts.switchToLocal()
-        seedBusinessData(scope)
-        val key = "local/profile-block/1/100/bio"
-        sqlOf().execSQL("INSERT INTO sync_state (`key`, value) VALUES (?, '1')", arrayOf(key))
-        val onlyTodos = exportArchive(BackupOptions(contactsData = false, todos = true, prefs = false, credentials = false))
-        val onlyContacts = exportArchive(BackupOptions(contactsData = true, todos = false, prefs = false, credentials = false))
-        try {
-            manager.restore(ByteArrayInputStream(onlyTodos))
-        } catch (error: IllegalArgumentException) {
-            val cause = ShadowLog.getLogsForTag("LocalBackupManagerTester").lastOrNull { it.throwable != null }?.throwable
-            throw AssertionError("Todo-only backup could not open", cause ?: error)
-        }
-        val dao = databases.open(scope).syncStateDao()
-        assertThat(dao.get(key)).isEqualTo("1")
-        assertThat(dao.get("water/observed")).isNull()
-        dao.delete(key)
-        manager.restore(ByteArrayInputStream(onlyContacts))
-        assertThat(dao.get(key)).isEqualTo("1")
-        assertThat(dao.get("water/observed")).isNull()
     }
 
     @Test

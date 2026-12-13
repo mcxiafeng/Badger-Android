@@ -119,13 +119,12 @@ class CreateContactViewModel @Inject constructor(
         }
     }
 
-    fun updateName(value: String) = edit(NAME_EDITED) { copy(name = limit(value, CONTACT_NAME_LIMIT)) }
-    fun updateNote(value: String) = edit(NOTE_EDITED) { copy(note = limit(value, CONTACT_NOTE_LIMIT)) }
-    fun updateBio(value: String) = edit(BIO_EDITED) { copy(bio = value) }
+    fun updateName(value: String) = edit { copy(name = limit(value, CONTACT_NAME_LIMIT)) }
+    fun updateNote(value: String) = edit { copy(note = limit(value, CONTACT_NOTE_LIMIT)) }
+    fun updateBio(value: String) = edit { copy(bio = value) }
 
-    private fun edit(field: String? = null, change: ContactDraft.() -> ContactDraft) {
+    private fun edit(change: ContactDraft.() -> ContactDraft) {
         if (!checkAccount() || !_uiState.value.editable) return
-        if (field != null && editingContactId != null) savedStateHandle[field] = true
         _uiState.update { it.copy(draft = it.draft.change(), error = null, dirty = true) }
         savedStateHandle[DRAFT_KEY] = ContactDraftCodec.encode(_uiState.value.draft)
         savedStateHandle[OWNER_KEY] = accountScope.key
@@ -185,16 +184,18 @@ class CreateContactViewModel @Inject constructor(
     }
 
     /** 编辑：只更新联系人的姓名/备注/介绍三列，其余（头像/字段/平台/标签/名片夹）一律不触碰。 */
-    internal suspend fun persistUpdate(id: Long, draft: ContactDraft): Long {
+    internal suspend fun persistUpdate(id: Long, draft: ContactDraft): Long = withContext(Dispatchers.IO) {
         require(draft.canSave)
         requireActiveAccount()
-        contactRepository.updateContactText(id,
-            draft.name.trim().takeIf { savedStateHandle.contains(NAME_EDITED) },
-            draft.note.trim().takeIf { savedStateHandle.contains(NOTE_EDITED) },
-            draft.bio.trim().takeIf { savedStateHandle.contains(BIO_EDITED) },
-        )
-        Log.d(TAG, "联系人已保存，未编辑的文本字段予以保留")
-        return id
+        val existing = contactRepository.getContactById(id) ?: error("Contact no longer exists")
+        contactRepository.updateContact(existing.copy(
+            name = draft.name.trim(),
+            note = draft.note.trim().ifBlank { null },
+            bio = draft.bio.trim().ifBlank { null },
+            updateTime = System.currentTimeMillis(),
+        ))
+        Log.d(TAG, "联系人文本已更新: id=$id")
+        id
     }
 
     private fun checkAccount(): Boolean {
@@ -220,9 +221,6 @@ class CreateContactViewModel @Inject constructor(
             savedStateHandle.remove<Long>(SAVED_ID_KEY)
             savedStateHandle.remove<Long>(EDITING_ID_KEY)
             savedStateHandle.remove<Boolean>(EDIT_INIT_KEY)
-            savedStateHandle.remove<Boolean>(NAME_EDITED)
-            savedStateHandle.remove<Boolean>(NOTE_EDITED)
-            savedStateHandle.remove<Boolean>(BIO_EDITED)
             Log.d(TAG, "忽略其他账号的恢复草稿")
         }
         savedStateHandle[OWNER_KEY] = accountScope.key
@@ -246,8 +244,5 @@ class CreateContactViewModel @Inject constructor(
         const val SAVED_ID_KEY = "contact_draft_saved_id"
         const val EDITING_ID_KEY = "contact_draft_editing_id"
         const val EDIT_INIT_KEY = "contact_draft_edit_initialized"
-        const val NAME_EDITED = "contact_draft_name_edited"
-        const val NOTE_EDITED = "contact_draft_note_edited"
-        const val BIO_EDITED = "contact_draft_bio_edited"
     }
 }

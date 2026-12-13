@@ -6,9 +6,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.components.ViewModelComponent
 import top.mcxiafeng.badger.data.repository.CollectionRepository
 import top.mcxiafeng.badger.data.repository.CollectionRepositoryImpl
-import top.mcxiafeng.badger.data.repository.ContactProfileChanges
 import top.mcxiafeng.badger.data.repository.ContactRepository
-import top.mcxiafeng.badger.domain.ContactProfileCompletion
 import top.mcxiafeng.badger.data.repository.ContactRepositoryImpl
 import top.mcxiafeng.badger.data.repository.FieldRepository
 import top.mcxiafeng.badger.data.repository.FieldRepositoryImpl
@@ -21,9 +19,6 @@ import dagger.hilt.android.scopes.ViewModelScoped
 @Module
 @InstallIn(ViewModelComponent::class)
 abstract class DataModule {
-
-    @Binds
-    abstract fun bindContactProfileChanges(impl: ContactProfileCompletion): ContactProfileChanges
 
     @Binds
     @ViewModelScoped

@@ -3,7 +3,6 @@ package top.mcxiafeng.badger.domain
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import io.mockk.mockk
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
@@ -39,7 +38,10 @@ class SaveScannedContactUseCaseTest {
     @Before
     fun setUp() {
         val db = database.db
-        contactRepository = ContactRepositoryImpl(db, mockk(relaxed = true))
+        contactRepository = ContactRepositoryImpl(
+            db.contactDao(), db.contactFieldDao(), db.customFieldDao(),
+            db.contactFieldValueDao(), db.scanResultDao(), db.contactPlatformDao(), db.contactFtsDao(),
+        )
         val fieldRepository = FieldRepositoryImpl(
             db.contactFieldDao(), db.customFieldDao(), db.contactFieldValueDao(), db.contactPlatformDao(), db,
         )

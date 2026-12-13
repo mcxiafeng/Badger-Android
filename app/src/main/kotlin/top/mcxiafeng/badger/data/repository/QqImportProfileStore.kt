@@ -99,13 +99,12 @@ internal class QqImportProfileStore(private val db: AppDatabase, private val che
         }
     }
 
-    private suspend fun QqLocalContact.needs(item: QqImportResultRow): QqProfileNeeds {
+    private fun QqLocalContact.needs(item: QqImportResultRow): QqProfileNeeds {
         val expected = checkNotNull(item.account)
         return QqProfileNeeds(
             nickname = expected.displayName.isNullOrBlank() && !hasNickname,
             platformAvatar = expected.avatarUrl.isNullOrBlank() && !hasPlatformAvatar,
-            contactAvatar = item.missingAvatar && contact.avatarPath.isNullOrBlank() && contact.avatarUrl.isNullOrBlank() &&
-                !db.isProfileBlocked(contact, "avatar"),
+            contactAvatar = item.missingAvatar && contact.avatarPath.isNullOrBlank() && contact.avatarUrl.isNullOrBlank(),
         )
     }
 

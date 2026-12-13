@@ -1,7 +1,6 @@
 package top.mcxiafeng.badger.data.repository
 
 import android.util.Log
-import androidx.room.withTransaction
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -18,13 +17,19 @@ import top.mcxiafeng.badger.data.PersonContactRow
 import top.mcxiafeng.badger.data.PersonContactSection
 import top.mcxiafeng.badger.data.PersonContactAnchor
 import top.mcxiafeng.badger.data.PersonContactQueries
-import top.mcxiafeng.badger.data.AppDatabase
+import top.mcxiafeng.badger.data.ContactDao
+import top.mcxiafeng.badger.data.ContactFieldDao
 import top.mcxiafeng.badger.data.ContactFieldDisplay
+import top.mcxiafeng.badger.data.ContactFieldValueDao
+import top.mcxiafeng.badger.data.ContactFtsDao
 import top.mcxiafeng.badger.data.ContactPlatform
+import top.mcxiafeng.badger.data.ContactPlatformDao
 import top.mcxiafeng.badger.data.ContactWithFields
+import top.mcxiafeng.badger.data.CustomFieldDao
 import top.mcxiafeng.badger.data.DuplicateCheckResult
 import top.mcxiafeng.badger.data.LetterCount
 import top.mcxiafeng.badger.data.PlatformEntry
+import top.mcxiafeng.badger.data.ScanResultDao
 import top.mcxiafeng.badger.ocr.PLATFORM_FIELD_KEYS
 import top.mcxiafeng.badger.network.PlatformIdExtractor
 import top.mcxiafeng.badger.utils.PinyinUtils
@@ -36,23 +41,16 @@ internal fun ContactPlatform.fillMissingProfile(resolved: PlatformEntry) = copy(
     avatarUrl = avatarUrl?.takeIf(String::isNotBlank) ?: resolved.avatarUrl,
 )
 
-/** 仅在保存成功、释放联系人写锁后通知。空平台集合表示只处理本机新保存的自介。 */
-interface ContactProfileChanges {
-    suspend fun saved(contactId: Long, entries: Map<String, PlatformEntry>)
-    fun invalidate(contactId: Long)
-}
-
 class ContactRepositoryImpl @Inject constructor(
-    private val db: AppDatabase,
-    private val changes: ContactProfileChanges,
+    private val contactDao: ContactDao,
+    private val contactFieldDao: ContactFieldDao,
+    private val customFieldDao: CustomFieldDao,
+    private val contactFieldValueDao: ContactFieldValueDao,
+    private val scanResultDao: ScanResultDao,
+    private val contactPlatformDao: ContactPlatformDao,
+    private val contactFtsDao: ContactFtsDao
 ) : ContactRepository {
-    private val contactDao = db.contactDao()
-    private val contactFieldDao = db.contactFieldDao()
-    private val customFieldDao = db.customFieldDao()
-    private val contactFieldValueDao = db.contactFieldValueDao()
-    private val scanResultDao = db.scanResultDao()
-    private val contactPlatformDao = db.contactPlatformDao()
-    private val contactFtsDao = db.contactFtsDao()
+
     private val contactMutex = AccountWriteLocks.forDao(contactDao)
 
     // ========== 联系人基本操作 ==========
@@ -168,45 +166,18 @@ class ContactRepositoryImpl @Inject constructor(
         contactDao.insertContact(withPinyin)
     }
 
-    override suspend fun updateContact(contact: Contact) = contactMutex.withLock {
-        db.withTransaction {
-            val latest = contactDao.getContactById(contact.id) ?: return@withTransaction
-            if (latest.createTime != contact.createTime || latest.updateTime > contact.updateTime) {
-                Log.d("ContactRepositoryImplTester", "跳过身份已变化或过期的联系人快照")
-                return@withTransaction
-            }
-            if (contact.avatarPath.isNullOrBlank() && contact.avatarUrl.isNullOrBlank() &&
-                (!latest.avatarPath.isNullOrBlank() || !latest.avatarUrl.isNullOrBlank())) {
-                db.blockProfile(latest, "avatar")
-            }
-            // 头像同步等操作可能携带旧备注和自介。仅文本编辑器可显式提交这些字段。
-            contactDao.updateContact(latest.copy(name = contact.name, avatarUrl = contact.avatarUrl,
-                avatarPath = contact.avatarPath, updateTime = contact.updateTime,
-                pinyinInitial = normalizePinyinInitial(contact.name, contact.pinyinInitial)))
-            contactDao.bumpContact(contact.id)
-        }
-    }
-
-    override suspend fun updateContactText(contactId: Long, name: String?, note: String?, bio: String?) {
-        require(name == null || name.isNotBlank())
-        val changed = contactMutex.withLock {
-            db.withTransaction {
-                val latest = checkNotNull(contactDao.getContactById(contactId)) { "联系人已不存在" }
-                val next = latest.copy(name = name ?: latest.name,
-                    note = if (note == null) latest.note else note.ifBlank { null },
-                    bio = if (bio == null) latest.bio else bio.ifBlank { null })
-                if (next == latest) return@withTransaction false
-                if (latest.bio != next.bio) {
-                    changes.invalidate(contactId)
-                    if (next.bio.isNullOrBlank()) db.blockProfile(latest, "bio")
-                }
-                contactDao.updateContact(next.copy(pinyinInitial = normalizePinyinInitial(next.name, latest.pinyinInitial),
-                    updateTime = System.currentTimeMillis()))
-                Log.d("ContactRepositoryImplTester", "已按最新记录保存改动过的文本字段")
-                latest.bio != next.bio
-            }
-        }
-        if (changed && contactId > 0 && !bio.isNullOrBlank()) changes.saved(contactId, emptyMap())
+    override suspend fun updateContact(contact: Contact) = withContext(Dispatchers.IO) {
+        // [修复防御]: 改名后必须重算 pinyinInitial。
+        // 旧实现"只有 isBlank 才补"是契约漏洞——前端 ViewModel 改了 name 但 pinyinInitial
+        // 仍是旧值时,sort 桶就会错乱(主列表按 pinyinInitial ASC,桶内按 name ASC,导致
+        // "Bob" 这种 B 名字插在 S 桶里;侧栏 getLetterIndex 也 GROUP BY 在错误的 pinyinInitial
+        // 上)。这里做 name 是否真的变了 + pinyinInitial 与重算结果是否一致,任一不符就重算并写回。
+        val normalized = contact.copy(
+            pinyinInitial = normalizePinyinInitial(contact.name, contact.pinyinInitial)
+        )
+        contactDao.updateContact(normalized)
+        // 兜底触发 PagingSource/Flow 重发，处理 Room 同值更新不通知下游的问题
+        contactDao.bumpContact(normalized.id)
     }
 
     override suspend fun updateContactIdentity(
@@ -228,29 +199,24 @@ class ContactRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun updateContactBio(contactId: Long, bio: String?) {
-        val changed = contactMutex.withLock {
-            db.withTransaction {
-                val existing = contactDao.getContactById(contactId) ?: return@withTransaction false
-                if (existing.bio == bio) return@withTransaction false
-                changes.invalidate(contactId)
-                if (bio.isNullOrBlank()) db.blockProfile(existing, "bio")
+    override suspend fun updateContactBio(contactId: Long, bio: String?) = contactMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val existing = contactDao.getContactById(contactId) ?: return@withContext
+            // Only the saved bio changes; share the lock with remote application across the complete read/write.
+            if (existing.bio != bio) {
                 contactDao.updateContact(existing.copy(bio = bio, updateTime = System.currentTimeMillis()))
+                contactDao.bumpContact(contactId)
                 Log.d("ContactRepositoryImplTester", "个人介绍已更新，其他字段保留")
-                true
-            }
+            } else Log.d("ContactRepositoryImplTester", "个人介绍未变化，跳过重复写入")
         }
-        if (changed && contactId > 0 && !bio.isNullOrBlank()) changes.saved(contactId, emptyMap())
     }
 
-    override suspend fun deleteContact(contact: Contact) = contactMutex.withLock {
-        changes.invalidate(contact.id)
+    override suspend fun deleteContact(contact: Contact) = withContext(Dispatchers.IO) {
         contactDao.deleteContact(contact)
     }
 
-    override suspend fun deleteByIds(ids: List<Long>) = contactMutex.withLock {
-        Log.d("ContactRepositoryImplTester", "批量删除前取消资料补全，人数=${ids.size}")
-        ids.forEach(changes::invalidate)
+    override suspend fun deleteByIds(ids: List<Long>) = withContext(Dispatchers.IO) {
+        Log.d("ContactRepositoryImplTester", "Delete contacts atomically in bounded batches; count=${ids.size}")
         contactDao.deleteContactsInBatches(ids)
     }
 
@@ -277,14 +243,7 @@ class ContactRepositoryImpl @Inject constructor(
 
     override suspend fun updateContactPlatform(contactId: Long, fieldKey: String, entry: PlatformEntry) {
         contactMutex.withLock {
-            db.withTransaction {
-                val previous = contactPlatformDao.getPlatformsByContact(contactId).firstOrNull { it.platformKey == fieldKey }
-                if (previous != null) {
-                    changes.invalidate(contactId)
-                    if (previous.value != entry.value || entry.jumpLink.isBlank() && entry.value.isNullOrBlank()) {
-                        removeLegacyCopies(previous)
-                    }
-                }
+            withContext(Dispatchers.IO) {
                 if (entry.jumpLink.isBlank() && entry.value.isNullOrBlank()) {
                     contactPlatformDao.deleteByContactAndKey(contactId, fieldKey)
                 } else {
@@ -324,13 +283,7 @@ class ContactRepositoryImpl @Inject constructor(
     override suspend fun addContactPlatforms(
         contactId: Long,
         entries: Map<String, PlatformEntry>
-    ): AddPlatformsResult {
-        val result = contactMutex.withLock { insertPlatforms(contactId, entries) }
-        if (result == AddPlatformsResult.Saved && contactId > 0) changes.saved(contactId, entries)
-        return result
-    }
-
-    private suspend fun insertPlatforms(contactId: Long, entries: Map<String, PlatformEntry>): AddPlatformsResult =
+    ): AddPlatformsResult = contactMutex.withLock {
         withContext(Dispatchers.IO) {
             require(entries.isNotEmpty() && entries.all { (key, entry) ->
                 key.isNotBlank() && (entry.jumpLink.isNotBlank() || !entry.value.isNullOrBlank())
@@ -358,36 +311,12 @@ class ContactRepositoryImpl @Inject constructor(
             Log.d("ContactRepositoryImplTester", "批量添加完成: count=${entries.size}")
             AddPlatformsResult.Saved
         }
-
-    override suspend fun removeContactPlatform(contactId: Long, fieldKey: String) = contactMutex.withLock {
-        db.withTransaction {
-            changes.invalidate(contactId)
-            contactPlatformDao.getPlatformsByContact(contactId).firstOrNull { it.platformKey == fieldKey }
-                ?.let { removeLegacyCopies(it) }
-            contactPlatformDao.deleteByContactAndKey(contactId, fieldKey)
-        }
     }
 
-    /** 旧扫码可能同时写入平台表和普通字段。只清除同一账号的精确副本，不影响其他账号。 */
-    private suspend fun removeLegacyCopies(previous: ContactPlatform) {
-        val id = previous.contactId
-        val key = previous.platformKey
-        val values = listOfNotNull(previous.value, previous.jumpLink, previous.originalLink)
-            .map(String::trim).filter(String::isNotBlank).toSet()
-        if (values.isEmpty()) return
-        val person = contactDao.getContactById(id) ?: return
-        val old = person.platforms?.get(key)
-        val oldIdentity = old?.value?.takeIf(String::isNotBlank) ?: old?.jumpLink?.takeIf(String::isNotBlank) ?: old?.originalLink
-        if (oldIdentity?.trim() in values) {
-            val remaining = person.platforms.orEmpty() - key
-            contactDao.updateContact(person.copy(platforms = remaining.ifEmpty { null }))
+    override suspend fun removeContactPlatform(contactId: Long, fieldKey: String) = contactMutex.withLock {
+        withContext(Dispatchers.IO) {
+            contactPlatformDao.deleteByContactAndKey(contactId, fieldKey)
         }
-        val field = contactFieldDao.getFieldByKey(key) ?: return
-        val copies = contactFieldValueDao.getFieldValuesByContactOnce(id).filter {
-            it.fieldId == field.id && it.customFieldId == null && it.value.trim() in values
-        }
-        copies.forEach { contactFieldValueDao.deleteFieldValue(it) }
-        Log.d("ContactRepositoryImplTester", "移除旧平台字段副本，数量=${copies.size}")
     }
 
     override suspend fun getAllContactPlatformsGrouped(): Map<Long, List<ContactPlatform>> =
@@ -449,7 +378,7 @@ class ContactRepositoryImpl @Inject constructor(
         }
 
         if (fieldValues.isEmpty() && customFieldValues.isEmpty()) {
-            Log.d("ContactRepositoryImplTester", "姓名查重完成，命中=${bestMatch != null}")
+            Log.d("Tester", "checkDuplicate: name-only match, bestScore=$bestScore, bestMatch=${bestMatch?.id}, matchedFields=$matchedFields")
             return@withContext DuplicateCheckResult(
                 isDuplicate = bestScore >= 1.0f,
                 existingContact = bestMatch,
@@ -485,7 +414,7 @@ class ContactRepositoryImpl @Inject constructor(
             } else {
                 // 组合搜索：FTS 匹配 name + LIKE 匹配字段值/二维码/OCR
                 val ftsQuery = escapeFtsQuery(value)
-                Log.d("ContactRepositoryImplTester", "字段查重，使用全文检索=${ftsQuery.isNotEmpty()}")
+                Log.d("Tester", "checkDuplicate: value='$value', ftsQuery='$ftsQuery'")
 
                 val potentialDuplicates = buildList {
                     addAll(scanResultDao.findPotentialDuplicates(value, null))
@@ -520,7 +449,7 @@ class ContactRepositoryImpl @Inject constructor(
             }
         }
 
-        Log.d("ContactRepositoryImplTester", "查重完成，命中=${bestMatch != null}，字段数=${matchedFields.size}")
+        Log.d("Tester", "checkDuplicate: bestScore=$bestScore, bestMatch=${bestMatch?.id}, matchedFields=$matchedFields")
 
         DuplicateCheckResult(
             isDuplicate = bestScore >= 1.0f,

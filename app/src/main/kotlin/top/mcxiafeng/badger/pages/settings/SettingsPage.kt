@@ -3,9 +3,7 @@ package top.mcxiafeng.badger.pages.settings
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -15,8 +13,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.mcxiafeng.badger.BuildConfig
 import top.mcxiafeng.badger.domain.AppUpdateChannels
@@ -37,19 +33,6 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 private const val TAG = "SettingsPageTester"
-private val regularSettingsWidth = BadgerSize.minimumTouchTarget * 6
-
-@Composable
-internal fun compactSettingsWindow() =
-    LocalWindowInfo.current.containerDpSize.width < regularSettingsWidth * LocalDensity.current.fontScale
-
-internal data class SettingsViewport(val modifier: Modifier, val contentPadding: PaddingValues)
-
-/** 表单避开标题与系统按键；短设置首页在常规窗口保留全屏滚动。 */
-@Composable
-internal fun settingsViewport(chrome: PaddingValues, mainPage: Boolean = false): SettingsViewport = if (!mainPage || compactSettingsWindow()) {
-    SettingsViewport(Modifier.padding(chrome).consumeWindowInsets(chrome), PaddingValues())
-} else SettingsViewport(Modifier, chrome)
 
 @Composable
 fun SettingsPage(
@@ -59,7 +42,6 @@ fun SettingsPage(
     configuredServerUrl: String? = null,
     // 必须显式传入 App 根创建的实例：entry 内 hiltViewModel() 拿不到 App 根的更新弹窗宿主
     updateViewModel: AppUpdateViewModel,
-    completionPreferences: (@Composable () -> Unit)? = null,
 ) {
     val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
     LaunchedEffect(Unit) {
@@ -80,7 +62,6 @@ fun SettingsPage(
             onNavigateToServerAddresses = onNavigateToServerAddresses,
             configuredServerUrl = configuredServerUrl,
             updateViewModel = updateViewModel,
-            completionPreferences = completionPreferences,
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             chromePadding = innerPadding,
         )
@@ -93,14 +74,12 @@ private fun SettingsList(
     onNavigateToServerAddresses: () -> Unit,
     configuredServerUrl: String?,
     updateViewModel: AppUpdateViewModel,
-    completionPreferences: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
     chromePadding: PaddingValues = PaddingValues(),
 ) {
-    val viewport = settingsViewport(chromePadding, mainPage = true)
     LazyColumn(
-        modifier = modifier.then(viewport.modifier).fillMaxSize().scrollTopFade(),
-        contentPadding = mergePagePadding(viewport.contentPadding,
+        modifier = modifier.fillMaxSize().scrollTopFade(),
+        contentPadding = mergePagePadding(chromePadding,
             PaddingValues(start = BadgerSpacing.md, end = BadgerSpacing.md,
                 top = BadgerSpacing.sm + BadgerSpacing.settingsContentTopOffset, bottom = BadgerSpacing.sm)),
         verticalArrangement = Arrangement.spacedBy(BadgerSpacing.cardGap),
@@ -120,9 +99,8 @@ private fun SettingsList(
         item(key = "card_tools_card") {
             Card(insideMargin = PaddingValues()) {
                 SettingsEntry("NFC 设置", "配置 NFC 碰一碰", SettingsPageRoute.NfcSettings, onNavigateToSubPage)
-                completionPreferences?.invoke()
                 SettingsEntry("AI 配置", "拍照识别名片 + 联系人标签推荐", SettingsPageRoute.AiOcr, onNavigateToSubPage)
-                SettingsEntry("高德地图配置", "国内和海外行政区划查询", SettingsPageRoute.Gaode, onNavigateToSubPage)
+                SettingsEntry("高德地图配置", "可选的联网行政区划查询", SettingsPageRoute.Gaode, onNavigateToSubPage)
             }
         }
         item(key = "general_card") {

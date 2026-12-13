@@ -58,7 +58,7 @@ internal fun MergeConflictDialog(
     onDismiss: () -> Unit,
     onConfirm: (updatedEntries: List<FieldMergeEntry>, chosenName: String?) -> Unit
 ) {
-    Log.d("MergeConflictDialogTester", "合并候选数=${mergeEntries.size}，匹配数=${matchFields.size}")
+    Log.d("Tester", "MergeConflictDialog: contactId=${existingContact.id}, entries=${mergeEntries.size}, newName=$newName, matchFields=$matchFields")
     var entries by remember(mergeEntries) { mutableStateOf(mergeEntries) }
     var chosenName by remember {
         mutableStateOf(
@@ -164,7 +164,7 @@ internal fun MergeConflictDialog(
                     text = "更新",
                     onClick = {
                         val resolvedName = if (chosenName == MergeChoice.REPLACE) newName else null
-                        Log.d("MergeConflictDialogTester", "确认合并，条目数=${entries.size}")
+                        Log.d("Tester", "MergeConflictDialog: 确认合并 entries=${entries.size}, resolvedName=$resolvedName")
                         onConfirm(entries, resolvedName)
                     },
                     modifier = Modifier.weight(1f),
@@ -232,7 +232,7 @@ private fun ConflictFieldRow(
             ActionChip("用旧的", entry.selectedValue == MergeChoice.KEEP, { onChoiceChange(MergeChoice.KEEP) }, Modifier.weight(1f))
             ActionChip("用新的", entry.selectedValue == MergeChoice.REPLACE, { onChoiceChange(MergeChoice.REPLACE) }, Modifier.weight(1f))
         }
-        if (canAppendScanField(entry.fieldKey) && entry.selectedValue != MergeChoice.APPEND) {
+        if (entry.selectedValue != MergeChoice.APPEND) {
             BadgerTextAction(
                 text = "都保留",
                 onClick = { onChoiceChange(MergeChoice.APPEND) },

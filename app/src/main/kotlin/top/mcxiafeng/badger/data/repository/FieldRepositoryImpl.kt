@@ -2,7 +2,6 @@ package top.mcxiafeng.badger.data.repository
 
 import android.util.Log
 import androidx.room.withTransaction
-import androidx.sqlite.db.SimpleSQLiteQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.withLock
@@ -53,11 +52,9 @@ class FieldRepositoryImpl @Inject constructor(
         contactFieldDao.updateField(field)
     }
 
-    override suspend fun deleteField(field: ContactField) = editFields {
-        val current = contactFieldDao.getFieldById(field.id) ?: return@editFields
-        if (!current.isSystem) {
-            current.profileKey()?.let { blockBeforeCascade(current.id, it, custom = false) }
-            contactFieldDao.deleteField(current)
+    override suspend fun deleteField(field: ContactField) = withContext(Dispatchers.IO) {
+        if (!field.isSystem) {
+            contactFieldDao.deleteField(field)
         }
     }
 
@@ -85,10 +82,8 @@ class FieldRepositoryImpl @Inject constructor(
         customFieldDao.updateCustomField(field)
     }
 
-    override suspend fun deleteCustomField(field: CustomField) = editFields {
-        val current = customFieldDao.getCustomFieldById(field.id) ?: return@editFields
-        current.profileKey()?.let { blockBeforeCascade(current.id, it, custom = true) }
-        customFieldDao.deleteCustomField(current)
+    override suspend fun deleteCustomField(field: CustomField) = withContext(Dispatchers.IO) {
+        customFieldDao.deleteCustomField(field)
     }
 
     override suspend fun setCustomFieldEnabled(id: Long, enabled: Boolean) = withContext(Dispatchers.IO) {
@@ -109,45 +104,12 @@ class FieldRepositoryImpl @Inject constructor(
         contactFieldValueDao.insertFieldValue(value)
     }
 
-    override suspend fun updateFieldValue(value: ContactFieldValue) = editFields {
-        val current = currentRow(value) ?: return@editFields
-        if (value.value.isBlank()) blockRemovedValue(current)
-        contactFieldValueDao.updateFieldValue(current.copy(value = value.value, updateTime = value.updateTime))
+    override suspend fun updateFieldValue(value: ContactFieldValue) = withContext(Dispatchers.IO) {
+        contactFieldValueDao.updateFieldValue(value)
     }
 
-    override suspend fun deleteFieldValue(value: ContactFieldValue) = editFields {
-        val current = currentRow(value) ?: return@editFields
-        blockRemovedValue(current)
-        contactFieldValueDao.deleteFieldValue(current)
-    }
-
-    private suspend fun editFields(edit: suspend () -> Unit) = contactMutex.withLock { db.withTransaction(edit) }
-
-    private suspend fun currentRow(value: ContactFieldValue): ContactFieldValue? =
-        contactFieldValueDao.getFieldValuesByContactOnce(value.contactId).singleOrNull {
-            it.id == value.id && it.fieldId == value.fieldId && it.customFieldId == value.customFieldId
-        }
-
-    private suspend fun blockRemovedValue(value: ContactFieldValue) {
-        val key = value.fieldId?.let { contactFieldDao.getFieldById(it)?.profileKey() }
-            ?: value.customFieldId?.let { customFieldDao.getCustomFieldById(it)?.profileKey() }
-        if (key != null) blockRemovedKey(value.contactId, key)
-    }
-
-    private suspend fun blockRemovedKey(contactId: Long, key: String) {
-        val person = contactDao.getContactById(contactId) ?: return
-        db.blockProfile(person, key)
-        if (key == "region") db.syncStateDao().delete(regionPathKey(contactId))
-    }
-
-    // 删除字段定义时，外键会连同值一起删除。只给确实受影响的联系人记录拒绝。
-    private suspend fun blockBeforeCascade(id: Long, key: String, custom: Boolean) {
-        val column = if (custom) "customFieldId" else "fieldId"
-        val owners = contactDao.getPersonContactIds(SimpleSQLiteQuery(
-            "SELECT DISTINCT contactId FROM contact_field_values WHERE $column = ? AND contactId > 0", arrayOf(id),
-        ))
-        for (owner in owners) blockRemovedKey(owner, key)
-        Log.d("FieldRepositoryImplTester", "已记录级联删除涉及的联系人数量=${owners.size}")
+    override suspend fun deleteFieldValue(value: ContactFieldValue) = withContext(Dispatchers.IO) {
+        contactFieldValueDao.deleteFieldValue(value)
     }
 
     override suspend fun saveContactFieldValues(contactId: Long, fieldValues: Map<Long, String>) = withContext(Dispatchers.IO) {
@@ -180,8 +142,10 @@ class FieldRepositoryImpl @Inject constructor(
         contactId: Long,
         fieldKey: String,
         newValue: String,
-    ) = editFields {
-        writeFieldValue(contactId, fieldKey, newValue)
+    ) {
+        withContext(Dispatchers.IO) {
+            contactMutex.withLock { writeFieldValue(contactId, fieldKey, newValue) }
+        }
     }
 
     override suspend fun getContactRegionPath(contactId: Long): List<String> = db.withTransaction {
@@ -191,33 +155,42 @@ class FieldRepositoryImpl @Inject constructor(
         if (saved.startsWith(stamp)) saved.removePrefix(stamp).lines() else emptyList()
     }
 
-    override suspend fun updateContactRegion(contactId: Long, country: String?, name: String, path: List<String>) = editFields {
-        val currentCountry = currentFieldValue(contactId, "country")?.value?.trim()?.ifEmpty { null }
-        check(country == currentCountry) { "保存期间国家已变化" }
-        val field = writeFieldValue(contactId, "region", name)
-        val key = regionPathKey(contactId)
-        if (name.isNotBlank() && path.isNotEmpty()) {
-            val value = "${field.id}:${field.updateTime}\n" + path.joinToString("\n")
-            db.syncStateDao().put(SyncStateEntity(key, value))
-        } else if (name.isNotBlank()) {
-            db.syncStateDao().delete(key)
+    override suspend fun updateContactRegion(contactId: Long, country: String?, name: String, path: List<String>) {
+        contactMutex.withLock {
+            db.withTransaction {
+                val currentCountry = getFieldValueByContactAndKey(contactId, "country")?.trim()?.ifEmpty { null }
+                check(country == currentCountry) { "保存期间国家已变化" }
+                val field = writeFieldValue(contactId, "region", name)
+                val key = regionPathKey(contactId)
+                if (path.isEmpty()) {
+                    db.syncStateDao().delete(key)
+                } else {
+                    val value = "${field.id}:${field.updateTime}\n" + path.joinToString("\n")
+                    db.syncStateDao().put(SyncStateEntity(key, value))
+                }
+                contactDao.bumpContact(contactId)
+            }
+            Log.d("FieldRepositoryImplTester", "地区已保存，区划路径层级=${path.size}")
         }
-        contactDao.bumpContact(contactId)
-        Log.d("FieldRepositoryImplTester", "地区已保存，区划路径层级=${path.size}")
     }
 
     // 区划路径是本机元数据，按联系人所在库保存，并随字段版本失效。
     private fun regionPathKey(contactId: Long) = "local/region-path/$contactId"
 
-    override suspend fun updateContactCountry(contactId: Long, country: String) = editFields {
-        val previous = currentFieldValue(contactId, "country")?.value?.trim()
-        if (previous == country && country.isNotBlank()) return@editFields
-        writeFieldValue(contactId, "country", country)
-        val clearRegion = !previous.isNullOrEmpty() && !currentFieldValue(contactId, "region")?.value.isNullOrEmpty()
-        if (clearRegion) writeFieldValue(contactId, "region", "", clearedByCountryChange = true)
-        db.syncStateDao().delete(regionPathKey(contactId))
-        contactDao.bumpContact(contactId)
-        Log.d("FieldRepositoryImplTester", "国家已更新，清除旧地区=$clearRegion")
+    override suspend fun updateContactCountry(contactId: Long, country: String) {
+        contactMutex.withLock {
+            db.withTransaction {
+                val previous = getFieldValueByContactAndKey(contactId, "country")?.trim()
+                if (previous == country) return@withTransaction
+                writeFieldValue(contactId, "country", country)
+                val clearRegion = !previous.isNullOrEmpty() &&
+                    !getFieldValueByContactAndKey(contactId, "region").isNullOrEmpty()
+                if (clearRegion) writeFieldValue(contactId, "region", "")
+                db.syncStateDao().delete(regionPathKey(contactId))
+                contactDao.bumpContact(contactId)
+                Log.d("FieldRepositoryImplTester", "国家已更新，清除旧地区=$clearRegion")
+            }
+        }
     }
 
     private suspend fun currentFieldValue(contactId: Long, fieldKey: String): ContactFieldValue? {
@@ -225,14 +198,9 @@ class FieldRepositoryImpl @Inject constructor(
         return contactFieldValueDao.getFieldValuesByContactOnce(contactId).firstOrNull { it.fieldId == fieldId }
     }
 
-    private suspend fun writeFieldValue(
-        contactId: Long, fieldKey: String, newValue: String, clearedByCountryChange: Boolean = false,
-    ): ContactFieldValue {
+    private suspend fun writeFieldValue(contactId: Long, fieldKey: String, newValue: String): ContactFieldValue {
         val field = contactFieldDao.getFieldByKey(fieldKey)
             ?: error("ContactField with key='$fieldKey' not found. Did seedDefaults run?")
-        if (newValue.isBlank() && !clearedByCountryChange) {
-            field.profileKey()?.let { blockRemovedKey(contactId, it) }
-        }
         val existing = contactFieldValueDao.getFieldValuesByContactOnce(contactId)
             .firstOrNull { it.fieldId == field.id }
         if (existing != null) {

@@ -2,7 +2,6 @@ package top.mcxiafeng.badger.pages.scanner
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
@@ -26,16 +25,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
-import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
+import top.mcxiafeng.badger.ocr.AiOcrConfig
 import top.mcxiafeng.badger.ocr.ExtractedContactInfo
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.glass.Scaffold
@@ -96,7 +93,7 @@ fun ScannerPage(
     // ========== 状态变量 ==========
     var selectedMode by remember { mutableIntStateOf(0) }  // 0=多码, 1=扫码，默认扫码
     var isFlashOn by remember { mutableStateOf(false) }
-    var capturedImage by remember { mutableStateOf<Bitmap?>(null) }
+    var capturedImage by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var scanResult by remember { mutableStateOf<String?>(null) }
     var ocrExtractedInfo by remember { mutableStateOf<ExtractedContactInfo?>(null) }
     var aiOcrError by remember { mutableStateOf<String?>(null) }
@@ -131,14 +128,8 @@ fun ScannerPage(
         onBack()
     }
 
-    // 从系统或应用设置返回时重新读取，拒绝相机权限后仍可通过相册和手动输入添加。
-    var aiOcrEnabled by remember(viewModel) { mutableStateOf(false) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        hasCameraPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        if (!hasCameraPermission) isFlashOn = false
-        aiOcrEnabled = viewModel.aiOcrEnabled
-        Log.d("ScannerPageTester", "恢复扫码页，相机可用=$hasCameraPermission，识别已授权=$aiOcrEnabled")
-    }
+    // AI 文字识别功能状态
+    var aiOcrEnabled by remember { mutableStateOf(AiOcrConfig.isAiOcrEnabled(context)) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     // 模式切换时重置多码状态
@@ -155,35 +146,37 @@ fun ScannerPage(
         }
     }
 
-    fun processPhoto(bitmap: Bitmap, accumulatedCodes: List<String>? = null) {
-        capturedImage = bitmap
-        isProcessingPhoto = true
-        aiOcrError = null
-        photoNoResult = false
-        Log.d("ScannerPageTester", "开始更新拍照预览，复用多码=${accumulatedCodes != null}")
-        scope.launch {
-            val result = viewModel.processPhoto(bitmap)
-            if (capturedImage !== bitmap) return@launch
-            qrCodeContents = accumulatedCodes ?: result.codes
-            ocrExtractedInfo = result.info
-            aiOcrError = result.error
-            photoNoResult = qrCodeContents.isEmpty() && result.info == null && result.error == null
-            isProcessingPhoto = false
-            isOcrCapturePending = false
-            result.error?.let { Toast.makeText(context, "AI 识别失败：$it", Toast.LENGTH_LONG).show() }
-        }
-    }
-
     // 相册选取器
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        if (uri != null) {
-            val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        uri?.let {
+            var bitmap = BitmapFactory.decodeStream(
+                context.contentResolver.openInputStream(it)
+            )
             if (bitmap != null) {
-                processPhoto(QrImagePreprocessor.rotateFromExifStream(bitmap) {
+                bitmap = top.mcxiafeng.badger.pages.scanner.QrImagePreprocessor.rotateFromExifStream(bitmap) {
                     context.contentResolver.openInputStream(uri)
-                })
+                }
+                capturedImage = bitmap
+                Log.d("ScannerPageTester", "相册预览更新；旧展示位图由GC回收，允许弹层完成退出")
+                isProcessingPhoto = true
+                aiOcrError = null
+                photoNoResult = false
+                scope.launch(Dispatchers.IO) {
+                    processPhotoBitmap(context, bitmap, aiOcrEnabled) { codes, info, error ->
+                        isProcessingPhoto = false
+                        qrCodeContents = codes
+                        ocrExtractedInfo = info
+                        aiOcrError = error
+                        if (codes.isEmpty() && info == null && error == null) {
+                            photoNoResult = true
+                        }
+                        if (error != null) {
+                            Toast.makeText(context, "AI 识别失败：$error", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         }
     }
@@ -255,8 +248,50 @@ fun ScannerPage(
                     isFlashOn = isFlashOn,
                     isScanningPaused = showResultDialog,
                     onImageCaptured = { bitmap ->
-                        val codes = if (isOcrCapturePending) qrDetectionState.accumulatedContents.toList() else null
-                        processPhoto(bitmap, codes)
+                        if (isOcrCapturePending) {
+                            // 多码模式确认按钮触发：拍照做OCR，QR码用累积的
+                            Log.d("ScannerPage", "多码模式OCR拍照回调: 开始OCR处理")
+                            isProcessingPhoto = true
+                            aiOcrError = null
+                            capturedImage = bitmap
+                            Log.d("ScannerPageTester", "OCR拍照预览更新；旧展示位图由GC回收，允许弹层完成退出")
+                            scope.launch(Dispatchers.IO) {
+                                processBitmapOcrOnly(context, bitmap) { info, error ->
+                                    isProcessingPhoto = false
+                                    ocrExtractedInfo = info
+                                    aiOcrError = error
+                                    qrCodeContents = qrDetectionState.accumulatedContents.toList()
+                                    if (qrCodeContents.isEmpty() && info == null && error == null) {
+                                        photoNoResult = true
+                                    }
+                                    if (error != null) {
+                                        Toast.makeText(context, "AI 识别失败：$error", Toast.LENGTH_LONG).show()
+                                    }
+                                    isOcrCapturePending = false
+                                }
+                            }
+                        } else {
+                            // 相册选图流程（不应走到这里，相册走 processPhotoBitmap）
+                            capturedImage = bitmap
+                            Log.d("ScannerPageTester", "拍照预览更新；旧展示位图由GC回收，允许弹层完成退出")
+                            isProcessingPhoto = true
+                            aiOcrError = null
+                            photoNoResult = false
+                            scope.launch(Dispatchers.IO) {
+                                processPhotoBitmap(context, bitmap, aiOcrEnabled) { codes, info, error ->
+                                    isProcessingPhoto = false
+                                    qrCodeContents = codes
+                                    ocrExtractedInfo = info
+                                    aiOcrError = error
+                                    if (codes.isEmpty() && info == null && error == null) {
+                                        photoNoResult = true
+                                    }
+                                    if (error != null) {
+                                        Toast.makeText(context, "AI 识别失败：$error", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        }
                     },
                     onQrCodeDetected = { content ->
                         qrCodeContents = listOf(content)
@@ -270,6 +305,9 @@ fun ScannerPage(
                         val mapper = buildBitmapToComposeMapper(bitmapSize, previewViewSize)
                         val rawBoxes = detections.map { detection ->
                             val mappedCorners = detection.corners.map { corner -> mapper(corner) }
+                            if (detection.corners.isNotEmpty()) {
+                                Log.d("ScannerPage", "  QR[${detection.content.take(20)}] raw=${detection.corners.first()} → mapped=${mappedCorners.first()}")
+                            }
                             QrBoundingBox(detection.content, mappedCorners, isVisible = true)
                         }
                         val smoothedBoxes = bboxSmoother.smoothQrBoxes(rawBoxes)
@@ -314,20 +352,19 @@ fun ScannerPage(
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("相机未开启，可从相册选图或手动输入", color = Color.White,
-                        modifier = Modifier.padding(horizontal = BadgerSpacing.xl), textAlign = TextAlign.Center)
+                    Text("请求相机权限中...", color = Color.White)
                 }
             }
 
-            if (hasCameraPermission) ScannerOverlays(selectedMode, qrDetectionState, aiOcrEnabled)
+            // 覆盖层：根据模式切换
+            ScannerOverlays(selectedMode, qrDetectionState, aiOcrEnabled)
         }
         if (resultDim > 0f) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = resultDim)))
         }
 
-        ScannerControls(
+            ScannerControls(
             selectedMode = selectedMode,
-            hasCameraPermission = hasCameraPermission,
             isFlashOn = isFlashOn,
             showResultDialog = showResultDialog,
             animatedSwipe = animatedSwipe,
@@ -338,7 +375,7 @@ fun ScannerPage(
             onModeClick = { mode -> selectedMode = mode },
             onFlashToggle = { isFlashOn = !isFlashOn },
             onCaptureClick = {
-                if (aiOcrEnabled) {
+                if (aiOcrEnabled && AiOcrConfig.isConfigured(context)) {
                     isOcrCapturePending = true
                     takePhotoTrigger++
                 } else if (qrDetectionState.accumulatedContents.isNotEmpty()) {
@@ -363,7 +400,7 @@ fun ScannerPage(
                 photoNoResult = photoNoResult,
                 isImportToProfile = onImportToProfile != null,
                 onDismiss = resetScannerState,
-                onConfirm = { selectedItems, existingContact, conflictResolutions, markerConfig, resolved ->
+                onConfirm = { selectedItems, existingContact, conflictResolutions, markerConfig ->
                     if (onImportToProfile != null) {
                         onImportToProfile(selectedItems)
                         resetScannerState()
@@ -378,13 +415,12 @@ fun ScannerPage(
                         conflictResolutions = conflictResolutions,
                         markerConfig = markerConfig,
                         targetCollectionId = targetCollectionId,
-                        sourceType = sourceType,
-                        resolved = resolved,
+                        sourceType = sourceType
                     )
                     resetScannerState()
                 },
-                onAttachToExisting = { contact, info, markerConfig, resolved ->
-                    viewModel.attachToExisting(contact, info, markerConfig, resolved) {
+                onAttachToExisting = { contact, info, markerConfig ->
+                    viewModel.attachToExisting(contact, info, markerConfig) {
                         val msg = if (markerConfig.enabled && markerConfig.tagId != null) {
                             "已添加到 ${contact.name}\n已自动添加标签：${markerConfig.tagName}"
                         } else {

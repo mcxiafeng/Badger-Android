@@ -11,8 +11,6 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import top.mcxiafeng.badger.utils.BILIBILI_HEADERS
 import top.mcxiafeng.badger.utils.HttpUtil
-import java.net.URI
-import java.net.URISyntaxException
 import java.net.URLEncoder
 
 /**
@@ -48,25 +46,33 @@ object PlatformNetworkMethods {
      */
     suspend fun getBiliBiliInfo(urlStr: String): Map<String, String>? {
         val uid = extractBiliUid(urlStr)?.trim() ?: return null
-        Log.d("PlatformNetworkMethodsTester", "读取 B 站公开名片")
+        Log.i("Tester", "getBiliBiliInfo: uid=$uid")
         val json = HttpUtil.get(
             "https://api.bilibili.com/x/web-interface/card?mid=$uid",
             headers = BILIBILI_HEADERS + mapOf("Accept" to "application/json")
         ) ?: return null
+        Log.i("Tester", "getBiliBiliInfo HttpUtil: uid=${json}")
         return try {
-            val root = JsonParser.parseString(json) as? JsonObject ?: return null
-            if ((root.get("code") as? JsonPrimitive)?.asString?.toDoubleOrNull() != 0.0) return null
-            val data = root.get("data") as? JsonObject ?: return null
-            val card = data.get("card") as? JsonObject ?: return null
-            if ((card.get("mid") as? JsonPrimitive)?.asString != uid) {
-                Log.w("PlatformNetworkMethodsTester", "丢弃身份未能核实的 B 站资料")
-                return null
-            }
-            mapOf("mid" to uid, "name" to card.nonBlankString("name").orEmpty(),
-                "face" to card.nonBlankString("face").orEmpty(), "sign" to card.nonBlankString("sign").orEmpty())
-        } catch (error: JsonParseException) {
-            Log.e("PlatformNetworkMethodsTester", "B 站名片格式错误，类型=${error.javaClass.simpleName}")
-            null
+            val gson = com.google.gson.Gson()
+            val root = gson.fromJson(json, Map::class.java) as Map<*, *>
+            if (root["code"]?.toString()?.toDoubleOrNull() != 0.0) return null
+            val data = root["data"] as? Map<*, *> ?: return null
+            val card = data["card"] as? Map<*, *> ?: return null
+
+            mapOf(
+                "name" to (card["name"]?.toString() ?: ""),
+                "mid" to (card["mid"]?.toString() ?: uid),
+                "face" to (card["face"]?.toString() ?: ""),
+                "sign" to (card["sign"]?.toString() ?: "")
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "getBiliBiliInfo failed", e)
+            mapOf(
+                "name" to ("未知"),
+                "mid" to ("未知"),
+                "face" to ("未知"),
+                "sign" to ("未知")
+            )
         }
     }
 
@@ -81,35 +87,6 @@ object PlatformNetworkMethods {
     private val qqAvatarAccountFields = qqAccountFields + setOf("dst_uin", "nk")
 
     internal fun isValidQqNumber(value: String): Boolean = qqNumberPattern.matches(value)
-
-    /** 只解析明确的个人名片和唯一账号，排除群卡、歧义参数和相似域名。 */
-    internal fun personalQqNumber(raw: String): String? {
-        val card = raw.startsWith("mqq://", true)
-        if (!card && !raw.startsWith("https://", true) && !raw.startsWith("http://", true)) return null
-        val uri = try {
-            URI(raw)
-        } catch (error: URISyntaxException) {
-            Log.d(QQ_TAG, "忽略格式错误的名片地址")
-            return null
-        }
-        if (uri.host == null || !uri.host.equals(uri.rawAuthority, true)) return null
-        val url = (if (card) "https://${uri.rawSchemeSpecificPart.removePrefix("//")}" else raw).toHttpUrlOrNull() ?: return null
-        val names = url.queryParameterNames.associateBy { it.lowercase() }
-        if (names.size != url.queryParameterNames.size || names.keys.any { it.contains("group") || it == "gc" }) return null
-        val types = names["card_type"]?.let { url.queryParameterValues(it) }.orEmpty()
-        if (types.isNotEmpty() && types.singleOrNull() != "person") return null
-        val ids = listOf("uin", "uid", "qq").mapNotNull { names[it] }.flatMap { url.queryParameterValues(it) }
-        val account = when {
-            card && url.host == "card" && uri.rawPath == "/show_pslcard" && types.singleOrNull() == "person" -> ids.singleOrNull()
-            card -> null
-            url.host == "tool.gljlw.com" && uri.rawPath == "/qq/" && "qq" in names -> ids.singleOrNull()
-            ids.isNotEmpty() -> null
-            url.host == "qzone.qq.com" || url.host == "user.qzone.qq.com" -> uri.rawPath.removePrefix("/").removeSuffix("/")
-            url.host == "qm.qq.com" && uri.rawPath.startsWith("/q/") -> uri.rawPath.removePrefix("/q/").removeSuffix("/")
-            else -> null
-        }
-        return account?.takeIf(::isValidQqNumber)
-    }
 
     /**
      * 从扫描结果中提取 QQ 号
