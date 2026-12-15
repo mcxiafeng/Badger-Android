@@ -151,6 +151,7 @@ internal fun ContactDetailPageContent(
     onAiTagsClick: () -> Unit = {},
     onBasicInfoCellClick: (fieldKey: String, currentValue: String?) -> Unit = { _, _ -> },
     showBasicInfo: Boolean = true,
+    localState: ContactLocalFieldsState? = null,
     showTags: Boolean = true,
     showCreateTime: Boolean = true,
     selectedPlatformKey: String? = null,
@@ -281,11 +282,12 @@ internal fun ContactDetailPageContent(
                 }
             }
 
-            // ========== 基础信息 2x2 网格(PR2) ==========
+            // ========== 基础信息网格：种族与国家/地区同格展示本机字段 ==========
             if (showBasicInfo) {
                 item(key = "basic_info") {
                     BasicInfoCard(
                         fields = systemFields,
+                        localState = localState,
                         onCellClick = onBasicInfoCellClick,
                     )
                 }

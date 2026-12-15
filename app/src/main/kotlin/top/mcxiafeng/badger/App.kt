@@ -57,6 +57,7 @@ import top.mcxiafeng.badger.pages.card.CardRoute
 import top.mcxiafeng.badger.pages.card.CollectionDetailPage
 import top.mcxiafeng.badger.pages.person.contact.ContactAvatarPage
 import top.mcxiafeng.badger.pages.person.contact.ContactDetailPage
+import top.mcxiafeng.badger.pages.person.contact.ContactLocalFieldsViewModel
 import top.mcxiafeng.badger.pages.person.contact.AddPlatformPage
 import top.mcxiafeng.badger.pages.person.contact.CreateContactPage
 import top.mcxiafeng.badger.pages.person.PersonSearchOverlay
@@ -346,6 +347,7 @@ private fun AppRoutes(
                 onNavigateToAvatar = { contactId ->
                     navController.pushUnique(Route.ContactAvatar(contactId))
                 },
+                localFieldsViewModel = hiltViewModel<ContactLocalFieldsViewModel>(),
                 onRefreshData = {
                     // 从名片夹或待办搜索进入详情时，刷新数据但保留来源 Tab。
                     val keepSourceTab = Route.Collections in navController.backStack || Route.TodoSearch in navController.backStack
