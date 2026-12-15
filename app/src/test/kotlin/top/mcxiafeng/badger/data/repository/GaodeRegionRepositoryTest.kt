@@ -245,8 +245,9 @@ class GaodeRegionRepositoryTest {
             }
         """.trimIndent()
 
-        val result = repo.parseDistricts(json)
+        val result = repo.parseDistricts(json, GaodeService.Overseas)
 
+        assertThat(result.top?.service).isEqualTo(GaodeService.Overseas)
         assertThat(result.top?.name).isEqualTo("United States")
         assertThat(result.top?.adcode).isEqualTo("840000000")
         assertThat(result.top?.level).isEqualTo("country")
@@ -259,20 +260,18 @@ class GaodeRegionRepositoryTest {
     fun parse_globalDistrictsEmptyArray_returnsNullTop() {
         // 全球接口无该国家数据时可能返回空 districts
         val json = """{"status":"1","info":"OK","districts":[]}"""
-        val result = repo.parseDistricts(json)
+        val result = repo.parseDistricts(json, GaodeService.Overseas)
         assertThat(result.top).isNull()
         assertThat(result.children).isEmpty()
     }
 
     @Test
     fun parse_globalError_throwsWithSafeMessage() {
-        // 未开通海外权限时返回 INVALID_USER_KEY
-        val json = """{"status":"0","info":"INVALID_USER_KEY","infocode":"10001"}"""
-        try {
-            repo.parseDistricts(json)
-            throw AssertionError("应抛出异常")
-        } catch (e: IllegalStateException) {
-            assertThat(e.message).contains("高德 Key 无效")
+        val json = """{"status":"0","info":"INSUFFICIENT_ABROAD_PRIVILEGES","infocode":"20011"}"""
+        val error = assertThrows(GaodeException::class.java) {
+            repo.parseDistricts(json, GaodeService.Overseas)
         }
+        assertThat(error.message).contains("开通海外行政区划权限")
+        assertThat(error.message).doesNotContain("INSUFFICIENT_ABROAD_PRIVILEGES")
     }
 }
