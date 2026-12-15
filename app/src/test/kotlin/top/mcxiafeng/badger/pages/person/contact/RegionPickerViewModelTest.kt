@@ -23,7 +23,6 @@ import top.mcxiafeng.badger.data.repository.GaodeDistrict
 import top.mcxiafeng.badger.data.repository.GaodeException
 import top.mcxiafeng.badger.data.repository.GaodeQueryResult
 import top.mcxiafeng.badger.data.repository.GaodeRegionRepository
-import top.mcxiafeng.badger.data.repository.GaodeService
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RegionPickerViewModelTest {
@@ -64,8 +63,6 @@ class RegionPickerViewModelTest {
         advanceUntilIdle()
         assertThat(viewModel.state.value.path).containsExactly(china, beijing, chaoyang).inOrder()
         assertThat(viewModel.state.value.selectedRegion).isEqualTo("朝阳区")
-        assertThat(viewModel.state.value.selectedDomesticPath)
-            .containsExactly("100000:中国", "110000:北京市", "110105:朝阳区").inOrder()
 
         viewModel.goBackTo(1)
         assertThat(viewModel.state.value.path).containsExactly(china, beijing).inOrder()
@@ -92,30 +89,6 @@ class RegionPickerViewModelTest {
         assertThat(viewModel.state.value.path).containsExactly(china, jilin, changchun, homonym).inOrder()
         assertThat(viewModel.state.value.selectedRegion).isEqualTo("朝阳区")
         coVerify(exactly = 0) { repo.findSavedPath(any(), any()) }
-    }
-
-    @Test
-    fun overseasSelectionUsesReadablePlaceNamesWithoutSavingProviderCodes() = runTest(dispatcher) {
-        val overseas = GaodeService.Overseas
-        val japan = GaodeDistrict("Japan", "392000000", "country", overseas)
-        val tokyo = GaodeDistrict("Tokyo", "392010000", "province", overseas)
-        val machida = GaodeDistrict("Machida City", "392010300", "city", overseas)
-        coEvery { repo.queryCountry("日本") } returns GaodeQueryResult(japan, listOf(tokyo))
-        coEvery { repo.queryChildren(tokyo) } returns listOf(machida)
-        coEvery { repo.queryChildren(machida) } returns emptyList()
-
-        viewModel.loadInitial("日本", "原有地区", 42L, listOf(japan.pathKey, tokyo.pathKey))
-        advanceUntilIdle()
-        assertThat(viewModel.state.value.selectedRegion).isNull()
-        coVerify(exactly = 0) { fields.getContactRegionPath(any()) }
-        coVerify(exactly = 0) { repo.findSavedPath(any(), any()) }
-        viewModel.pickChild(tokyo)
-        advanceUntilIdle()
-        viewModel.pickChild(machida)
-        advanceUntilIdle()
-
-        assertThat(viewModel.state.value.selectedRegion).isEqualTo("Tokyo · Machida City")
-        assertThat(viewModel.state.value.selectedDomesticPath).isEmpty()
     }
 
     @Test
@@ -177,8 +150,8 @@ class RegionPickerViewModelTest {
             oldRequestStarted.complete(Unit)
             withContext(NonCancellable) { oldResponse.await() }
         }
-        val japan = GaodeDistrict("日本", "392000000", "country", GaodeService.Overseas)
-        val tokyo = GaodeDistrict("东京都", "392010000", "province", GaodeService.Overseas)
+        val japan = GaodeDistrict("日本", "392000000", "country")
+        val tokyo = GaodeDistrict("东京都", "392010000", "province")
         coEvery { repo.queryCountry("日本") } returns GaodeQueryResult(japan, listOf(tokyo))
 
         viewModel.loadInitial("中国")

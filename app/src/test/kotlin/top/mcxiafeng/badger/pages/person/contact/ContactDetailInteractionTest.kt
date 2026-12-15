@@ -183,7 +183,7 @@ class ContactDetailInteractionTest {
             root, GaodeQueryResult(beijing, listOf(district)), GaodeQueryResult(district, emptyList()),
         )
         coEvery { regions.queryChildren(district) } returns emptyList()
-        val confirmed = mountRegionPicker(regions, current = "朝阳区", verifiedPath = emptyList())
+        val confirmed = mountRegionPicker(regions, current = "朝阳区")
 
         composeRule.onNodeWithText("朝阳区").assertIsDisplayed()
         composeRule.onNodeWithText("确定").performClick()
@@ -226,11 +226,7 @@ class ContactDetailInteractionTest {
         assertThat(confirmed).containsExactly(SAVED_REGION)
     }
 
-    private fun mountRegionPicker(
-        regions: GaodeRegionRepository,
-        current: String? = SAVED_REGION,
-        verifiedPath: List<String>? = null,
-    ): List<String> {
+    private fun mountRegionPicker(regions: GaodeRegionRepository, current: String? = SAVED_REGION): List<String> {
         coEvery { regions.findSavedPath("中国", SAVED_REGION) } returns emptyList()
         val picker = RegionPickerViewModel(regions, mockk())
         val confirmed = mutableListOf<String>()
@@ -243,7 +239,6 @@ class ContactDetailInteractionTest {
                     onDismiss = {},
                     onConfirm = { name, _ -> confirmed.add(name) },
                     viewModel = picker,
-                    verifiedPath = verifiedPath,
                 )
             }
         }

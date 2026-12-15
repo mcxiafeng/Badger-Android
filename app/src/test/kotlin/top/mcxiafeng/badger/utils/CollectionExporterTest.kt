@@ -131,14 +131,10 @@ class CollectionExporterTest {
 
         val result = importFromJson(contactRepository, fieldRepository, collectionRepository, tagRepository, json)
         assertThat(result.importedContacts).isEqualTo(1)
-        // 两个 tag 经 applyImportedTags 事务应用到新联系人
-        coVerify {
-            tagRepository.applyImportedTags(7L, match { tags ->
-                tags.size == 2 && tags.any { it.name == "同事" && it.color == 0xFF1976D2L } &&
-                    tags.any { it.name == "VIP" && it.color == 0xFFFF5722L }
-            }, any())
-        }
-        coVerify(exactly = 0) { tagRepository.upsertTag(any(), any(), "import") }
+        // 两个 tag 都应被 upsert 并 addTagsToContact
+        coVerify { tagRepository.upsertTag("同事", 0xFF1976D2L, "import") }
+        coVerify { tagRepository.upsertTag("VIP", 0xFFFF5722L, "import") }
+        coVerify { tagRepository.addTagsToContact(7L, match { it.size == 2 }) }
     }
 
     @Test
@@ -182,6 +178,7 @@ class CollectionExporterTest {
         ))
         every { contactRepository.getAllContacts() } returns flowOf(listOf(existingContact))
         coEvery { contactRepository.getContactById(99L) } returns existingContact
+        coEvery { fieldRepository.getFieldValueMapByContact(99L) } returns emptyMap()
         coEvery { tagRepository.getAllTagsOnce() } returns emptyList()
 
         val json = gson.toJson(BadgerExport(
@@ -190,7 +187,7 @@ class CollectionExporterTest {
                 CollectionExport(name = "工作", contacts = listOf(
                     ContactExport(
                         name = "张三",
-                        fields = listOf(FieldExport(fieldKey = "region", value = "東京都")),
+                        fields = emptyList(),
                         platforms = mapOf("qq" to PlatformEntryExport(value = "123456", jumpLink = "https://qq.com/123456"))
                     )
                 ))
@@ -202,7 +199,6 @@ class CollectionExporterTest {
         assertThat(result.mergedContacts).isEqualTo(1)
         // Should NOT create new contact, but update existing
         coVerify(exactly = 0) { contactRepository.insertContact(any()) }
-        coVerify { fieldRepository.mergeMissingImportedFields(99L, listOf("region" to "東京都")) }
         coVerify { collectionRepository.addContactToCollection(99L, 1L, "import") }
     }
 

@@ -17,12 +17,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.data.AppDatabase
-import top.mcxiafeng.badger.data.SyncStateEntity
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
-import top.mcxiafeng.badger.data.account.LocalContactMetadata
 import top.mcxiafeng.badger.utils.EncryptedPrefs
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -161,7 +159,7 @@ class LocalBackupManagerTest {
         assertThat(File(rewritten).readBytes()).isEqualTo(byteArrayOf(1, 2, 3))
         assertThat(long("SELECT COUNT(*) FROM contact_tag")).isEqualTo(1)
         // 跨账号：同步账本不恢复
-        assertThat(long("SELECT COUNT(*) FROM sync_state WHERE `key` != '${LocalContactMetadata.EDITOR_GENERATION}'")).isEqualTo(0)
+        assertThat(long("SELECT COUNT(*) FROM sync_state")).isEqualTo(0)
         // 已删高 id 不复用：sqlite_sequence 恢复到备份时刻的 10
         assertThat(long("SELECT seq FROM sqlite_sequence WHERE name = 'tags'")).isEqualTo(10)
         // FTS 由触发器在 DELETE/INSERT 时自动维护
@@ -195,32 +193,6 @@ class LocalBackupManagerTest {
         assertThat(value).isEqualTo("r7")
         assertThat(sql.query("SELECT COUNT(*) FROM contacts WHERE id = 1").use { it.moveToFirst(); it.getLong(0) }).isEqualTo(1)
         assertThat(sql.query("SELECT COUNT(*) FROM tags WHERE id = 9").use { it.moveToFirst(); it.getLong(0) }).isEqualTo(1)
-    }
-
-    // Robolectric 将测试方法名写入目录名，Windows 下还要留出 SQLite 辅助文件后缀的空间。
-    @Test
-    fun backupKeepsLocalSpecies() = runTest {
-        val scope = accounts.current()
-        seedBusinessData(scope)
-        val dao = databases.open(scope).syncStateDao()
-        val speciesKey = LocalContactMetadata.speciesKey(1)
-        val species = "no-backup-species-fixture"
-        dao.put(SyncStateEntity(speciesKey, species))
-        val archive = exportArchive()
-        val database = zipEntries(archive).getValue(ENTRY_DATABASE)
-
-        assertThat(String(database, Charsets.ISO_8859_1)).doesNotContain(species)
-        assertThat(dao.get(speciesKey)).isEqualTo(species)
-        sqlOf(scope).execSQL("UPDATE contacts SET name = '改名后' WHERE id = 1")
-        val replacedKey = LocalContactMetadata.speciesKey(2)
-        sqlOf(scope).execSQL("UPDATE contacts SET name = '另一位联系人', createTime = 2 WHERE id = 2")
-        dao.put(SyncStateEntity(replacedKey, "not-the-same-contact"))
-        manager.restore(ByteArrayInputStream(archive))
-
-        assertThat(dao.get(speciesKey)).isEqualTo(species)
-        assertThat(dao.get(replacedKey)).isNull()
-        assertThat(dao.get(LocalContactMetadata.EDITOR_GENERATION)).isNotNull()
-        assertThat(dao.get("water/observed")).isEqualTo("r7")
     }
 
     @Test
@@ -337,7 +309,7 @@ class LocalBackupManagerTest {
         }
         assertThat(count("SELECT COUNT(*) FROM contacts WHERE id = 1 AND name = '张三'")).isEqualTo(1)
         assertThat(count("SELECT COUNT(*) FROM todos WHERE id = 'local-todo'")).isEqualTo(1)
-        assertThat(count("SELECT COUNT(*) FROM sync_state WHERE `key` != '${LocalContactMetadata.EDITOR_GENERATION}'")).isEqualTo(0)
+        assertThat(count("SELECT COUNT(*) FROM sync_state")).isEqualTo(0)
     }
 
     @Test

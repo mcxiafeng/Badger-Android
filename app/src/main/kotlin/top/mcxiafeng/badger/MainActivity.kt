@@ -34,15 +34,13 @@ interface AccountActivityEntryPoint {
 @AndroidEntryPoint(ComponentActivity::class)
 class MainActivity : Hilt_MainActivity() {
     private lateinit var activityScope: AccountScope
-    private lateinit var activation: AccountStore.Activation
     private var switchingAccount = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val accounts = EntryPointAccessors.fromApplication(
             applicationContext, AccountActivityEntryPoint::class.java,
         ).accountStore()
-        activation = accounts.captureActivation()
-        activityScope = activation.scope
+        activityScope = accounts.current()
         val canRestore = savedInstanceState?.getString(SAVED_SCOPE_KEY) == activityScope.key
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -69,8 +67,8 @@ class MainActivity : Hilt_MainActivity() {
 
     private fun observeAccountChanges(accounts: AccountStore) {
         lifecycleScope.launch {
-            accounts.activationFlow.collect { current ->
-                if (!current.sameSpaceGeneration(activation) && !switchingAccount) {
+            accounts.scopeFlow.collect { scope ->
+                if (scope.key != activityScope.key && !switchingAccount) {
                     switchingAccount = true
                     viewModelStore.clear()
                     Log.d(TAG, "Account space changed; cleared old ViewModels and recreating Activity")

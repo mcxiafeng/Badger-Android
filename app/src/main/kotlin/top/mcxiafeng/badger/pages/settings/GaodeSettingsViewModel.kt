@@ -13,7 +13,6 @@ import kotlinx.coroutines.launch
 import top.mcxiafeng.badger.data.repository.GaodeConfig
 import top.mcxiafeng.badger.data.repository.GaodeException
 import top.mcxiafeng.badger.data.repository.GaodeRegionRepository
-import top.mcxiafeng.badger.data.repository.GaodeService
 import javax.inject.Inject
 
 @Immutable
@@ -31,82 +30,72 @@ class GaodeSettingsViewModel @Inject constructor(
     private val config: GaodeConfig,
     private val repo: GaodeRegionRepository,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(GaodeService.entries.associateWith { GaodeSettingsUiState() })
+    private val _state = MutableStateFlow(GaodeSettingsUiState())
     val state = _state.asStateFlow()
-    private val savedKeys = mutableMapOf<GaodeService, String>()
+    private var savedKey = ""
 
     init {
-        GaodeService.entries.forEach(::loadKey)
+        loadKey()
     }
 
-    fun loadKey(service: GaodeService) = runOperation(service) {
-        val savedKey = config.getApiKey(service)
-        savedKeys[service] = savedKey
-        updateState(service) { it.copy(apiKey = savedKey, initialized = true, dirty = false) }
-        Log.d(TAG, "已加载高德配置，服务=${service.name}")
+    fun loadKey() = runOperation {
+        savedKey = config.getApiKey()
+        _state.update { it.copy(apiKey = savedKey, initialized = true, dirty = false) }
+        Log.d(TAG, "高德配置已加载")
     }
 
-    fun onKeyChanged(service: GaodeService, key: String) {
-        updateState(service) {
+    fun onKeyChanged(key: String) {
+        _state.update {
             if (it.busy || !it.initialized) it else it.copy(
                 apiKey = key,
-                dirty = key.trim() != savedKeys[service],
+                dirty = key.trim() != savedKey,
                 message = null,
                 hasError = false,
             )
         }
     }
 
-    fun saveKey(service: GaodeService) {
-        val current = state.value.getValue(service)
+    fun saveKey() {
+        val current = state.value
         if (!current.dirty) return
-        runOperation(service) {
+        runOperation {
             val key = current.apiKey.trim()
-            config.setApiKey(key, service)
-            savedKeys[service] = key
-            val message = if (key.isEmpty()) "已清除${service.label} Key" else "已保存${service.label} Key"
-            updateState(service) { it.copy(apiKey = key, dirty = false, message = message) }
+            config.setApiKey(key)
+            savedKey = key
+            _state.update { it.copy(apiKey = key, dirty = false, message = "已保存高德配置") }
         }
     }
 
-    fun testConnection(service: GaodeService) {
-        val current = state.value.getValue(service)
-        if (current.dirty || savedKeys[service].isNullOrBlank()) return
-        runOperation(service) {
-            val result = repo.queryCountry(service.testCountry)
-            if (service == GaodeService.Overseas && result.children.isEmpty()) {
-                throw GaodeException("海外服务未返回日本的下级区划，请检查开通状态后重试")
-            }
-            updateState(service) {
-                it.copy(message = "连接成功，查到${service.testCountry}的 ${result.children.size} 个下级行政区")
-            }
-            Log.d(TAG, "高德连接测试通过，服务=${service.name}")
+    fun testConnection() {
+        val current = state.value
+        if (current.dirty || savedKey.isBlank()) return
+        runOperation {
+            val result = repo.queryCountry(TEST_COUNTRY)
+            _state.update { it.copy(message = "连接成功，查询到 ${result.children.size} 个下级行政区") }
+            Log.d(TAG, "高德连接测试通过")
         }
     }
 
-    private fun runOperation(service: GaodeService, operation: suspend () -> Unit) {
-        if (state.value.getValue(service).busy) return
-        updateState(service) { it.copy(busy = true, message = null, hasError = false) }
+    private fun runOperation(operation: suspend () -> Unit) {
+        if (state.value.busy) return
+        _state.update { it.copy(busy = true, message = null, hasError = false) }
         viewModelScope.launch {
             try {
                 operation()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "高德配置操作失败，服务=${service.name}，类型=${e.javaClass.simpleName}")
+                Log.w(TAG, "高德配置操作失败，类型=${e.javaClass.simpleName}")
                 val message = (e as? GaodeException)?.message ?: "高德配置操作失败，请重试"
-                updateState(service) { it.copy(message = message, hasError = true) }
+                _state.update { it.copy(message = message, hasError = true) }
             } finally {
-                updateState(service) { it.copy(busy = false) }
+                _state.update { it.copy(busy = false) }
             }
         }
     }
 
-    private fun updateState(service: GaodeService, transform: (GaodeSettingsUiState) -> GaodeSettingsUiState) {
-        _state.update { it + (service to transform(it.getValue(service))) }
-    }
-
     private companion object {
+        const val TEST_COUNTRY = "中国"
         const val TAG = "GaodeSettingsViewModelTester"
     }
 }

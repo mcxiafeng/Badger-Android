@@ -56,9 +56,6 @@ interface ContactDao {
     @Query("UPDATE contacts SET updateTime = updateTime WHERE id = :id")
     suspend fun bumpContact(id: Long)
 
-    @Query("UPDATE contacts SET updateTime = MAX(updateTime + 1, :now) WHERE id = :id")
-    suspend fun touchContactFields(id: Long, now: Long)
-
     /** 根据 ID 获取单个联系人 */
     @Query("SELECT * FROM contacts WHERE id = :id")
     suspend fun getContactById(id: Long): Contact?
