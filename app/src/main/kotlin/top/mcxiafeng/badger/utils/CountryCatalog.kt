@@ -1,5 +1,7 @@
 package top.mcxiafeng.badger.utils
 
+import java.util.Locale
+
 /**
  * 国家/地区内置目录。
  *
@@ -27,6 +29,21 @@ object CountryCatalog {
 
     /** 国内区划根节点使用固定编码，其他国家使用全球接口。 */
     fun domesticAdcode(countryName: String): String? = DOMESTIC_ADCODES[countryName.trim()]
+
+    /** 用系统地区名称发起海外国家查询，同时保留目录里的中文名称用于核对结果。 */
+    internal fun overseasSearchLocale(countryName: String): Locale? =
+        localeAliases[countryName]?.let { Locale("", it) } ?: localizedCountries[countryName]
+
+    private val localizedCountries by lazy {
+        Locale.getISOCountries().map { Locale("", it) }
+            .associateBy { it.getDisplayCountry(Locale.SIMPLIFIED_CHINESE) }
+    }
+
+    private val localeAliases = mapOf(
+        "波黑" to "BA", "刚果(金)" to "CD", "刚果(布)" to "CG", "中非" to "CF",
+        "多米尼加" to "DO", "梵蒂冈" to "VA", "巴勒斯坦" to "PS", "斯威士兰" to "SZ",
+        "密克罗尼西亚" to "FM", "马绍尔群岛" to "MH",
+    )
 
     private val DOMESTIC_ADCODES = mapOf(
         "中国" to "100000",

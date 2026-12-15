@@ -216,6 +216,37 @@ class FieldRepositoryImpl @Inject constructor(
         contactFieldValueDao.getCustomFieldValue(contactId, customFieldId)
     }
 
+    override suspend fun mergeMissingImportedFields(contactId: Long, values: List<Pair<String, String>>) {
+        if (values.isEmpty()) return
+        contactMutex.withLock {
+            db.withTransaction {
+                val definitions = contactFieldDao.getAllFieldsOnce()
+                val allByKey = definitions.associateBy(ContactField::fieldKey)
+                val byId = definitions.associateBy(ContactField::id)
+                val editableRegions = definitions.filter { it.isSystem && it.isEnabled && it.fieldKey in REGION_FIELD_KEYS }
+                    .distinctBy(ContactField::fieldKey).associateBy(ContactField::fieldKey)
+                val history = contactFieldValueDao.getFieldValuesByContactOnce(contactId).groupBy { row ->
+                    row.fieldId?.let(byId::get)?.fieldKey
+                }
+                val existing = getFieldValueMapByContact(contactId)
+                val additions = values.mapNotNull { (key, value) ->
+                    val definition = if (key in REGION_FIELD_KEYS) {
+                        val rows = history[key].orEmpty()
+                        if (rows.any { it.value.isNotBlank() } || (rows.isNotEmpty() && value.isBlank())) null
+                        else editableRegions[key]
+                    } else allByKey[key]?.takeUnless { key in existing }
+                    definition?.let { ContactFieldValue(contactId = contactId, fieldId = it.id, value = value) }
+                }
+                if (additions.isNotEmpty()) contactFieldValueDao.insertOrUpdateFieldValues(additions)
+                Log.d("FieldRepositoryImplTester", "已合并名片夹字段，新增记录数=${additions.size}")
+            }
+        }
+    }
+
+    private companion object {
+        val REGION_FIELD_KEYS = setOf("country", "region")
+    }
+
     override suspend fun getFieldValueMapByContact(contactId: Long): Map<String, String> = withContext(Dispatchers.IO) {
         val fieldValues = contactFieldValueDao.getFieldValuesByContactOnce(contactId)
         val map = mutableMapOf<String, String>()

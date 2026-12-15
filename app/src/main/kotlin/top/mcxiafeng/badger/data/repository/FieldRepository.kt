@@ -87,5 +87,7 @@ interface FieldRepository {
 
     suspend fun getCustomFieldValueByContactAndFieldId(contactId: Long, customFieldId: Long): String?
 
+    suspend fun mergeMissingImportedFields(contactId: Long, values: List<Pair<String, String>>)
+
     suspend fun getFieldValueMapByContact(contactId: Long): Map<String, String>
 }

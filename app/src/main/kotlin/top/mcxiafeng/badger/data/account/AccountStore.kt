@@ -7,6 +7,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 import javax.inject.Inject
@@ -20,17 +22,40 @@ class AccountStore @Inject constructor(@ApplicationContext context: Context) {
     private val local = loadLocal()
     private val active = MutableStateFlow(restoreActive())
     val scopeFlow: StateFlow<AccountScope> = active.asStateFlow()
+    private val selectionMutex = Mutex()
+    private val activation = MutableStateFlow(Activation(active.value, 0))
+    internal val activationFlow = activation.asStateFlow()
 
     // 即使快速切回原空间导致 scopeFlow 合并了中间值，先前授权的后台任务也必须失效。
     private val selection = MutableStateFlow(0L)
     internal val selectionVersion: StateFlow<Long> = selection.asStateFlow()
 
+    internal data class Activation(val scope: AccountScope, val version: Long) {
+        val scopeKey: String get() = scope.key
+
+        fun sameSpaceGeneration(other: Activation): Boolean = scopeKey == other.scopeKey && version == other.version
+    }
+
+    @Synchronized
+    internal fun captureActivation(): Activation = activation.value
+
+    @Synchronized
+    internal fun isCurrent(token: Activation): Boolean = activation.value.sameSpaceGeneration(token)
+
+    /** The auth transition and the entire Room commit must observe the same selected space. */
+    internal suspend inline fun <T> withSelectionLock(action: () -> T): T = selectionLock().withLock(action = action)
+
+    internal fun selectionLock(): Mutex = selectionMutex
+
     private fun select(scope: AccountScope) {
-        if (active.value.key != scope.key) {
+        val previous = activation.value
+        active.value = scope
+        if (previous.scopeKey != scope.key) {
             selection.value++
             Log.d(TAG, "Space changed; invalidating outstanding background work")
         }
-        active.value = scope
+        val version = if (previous.scopeKey == scope.key) previous.version else previous.version + 1
+        activation.value = Activation(scope, version)
     }
 
     fun current(): AccountScope = active.value

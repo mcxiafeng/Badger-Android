@@ -11,7 +11,21 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import top.mcxiafeng.badger.utils.CountryCatalog
 import top.mcxiafeng.badger.utils.EncryptedPrefs
+
+enum class GaodeService(val label: String, internal val preferenceKey: String, internal val testCountry: String) {
+    Domestic("国内", "api_key", "中国"),
+    Overseas("海外", "overseas_api_key", "日本");
+
+    companion object {
+        internal fun forCatalogCountry(country: String): GaodeService? = when {
+            country !in CountryCatalog.ALL -> null
+            CountryCatalog.domesticAdcode(country) != null -> Domestic
+            else -> Overseas
+        }
+    }
+}
 
 /** 高德配置和请求可安全向用户显示的错误。 */
 internal class GaodeException(message: String) : IllegalStateException(message)
@@ -22,31 +36,34 @@ class GaodeConfig internal constructor(openPrefs: () -> SharedPreferences) {
 
     private val prefs by lazy(openPrefs)
     private val keyMutex = Mutex()
-    private var savedKey: String? = null
+    private val savedKeys = mutableMapOf<GaodeService, String>()
 
-    suspend fun getApiKey(): String = withContext(Dispatchers.IO) {
+    suspend fun getApiKey(service: GaodeService = GaodeService.Domestic): String = withContext(Dispatchers.IO) {
         keyMutex.withLock {
-            storageOperation("读取", ::readSavedKey)
+            storageOperation("读取") { readSavedKey(service) }
         }
     }
 
-    suspend fun setApiKey(apiKey: String) = withContext(Dispatchers.IO) {
+    suspend fun setApiKey(apiKey: String, service: GaodeService = GaodeService.Domestic) = withContext(Dispatchers.IO) {
         keyMutex.withLock {
             storageOperation("保存") {
                 // SharedPreferences 即使写盘失败，也可能已经更新进程内的值。
                 // 写入前保留已确认的值，只有写盘成功后才提供新 Key。
-                readSavedKey()
+                val confirmed = GaodeService.entries.associateWith(::readSavedKey)
                 val editor = prefs.edit()
-                if (apiKey.isEmpty()) editor.remove(KEY_API_KEY) else editor.putString(KEY_API_KEY, apiKey)
+                (confirmed + (service to apiKey)).forEach { (target, value) ->
+                    if (value.isEmpty()) editor.remove(target.preferenceKey)
+                    else editor.putString(target.preferenceKey, value)
+                }
                 check(editor.commit())
-                savedKey = apiKey
-                Log.d(TAG, "高德 Key 配置已保存")
+                savedKeys[service] = apiKey
+                Log.d(TAG, "已保存高德配置，服务=${service.name}")
             }
         }
     }
 
-    private fun readSavedKey(): String = savedKey ?: prefs.getString(KEY_API_KEY, "").orEmpty().also {
-        savedKey = it
+    private fun readSavedKey(service: GaodeService): String = savedKeys.getOrPut(service) {
+        prefs.getString(service.preferenceKey, "").orEmpty()
     }
 
     private inline fun <T> storageOperation(operation: String, block: () -> T): T = try {
@@ -60,7 +77,6 @@ class GaodeConfig internal constructor(openPrefs: () -> SharedPreferences) {
 
     companion object {
         internal const val ENCRYPTED_PREFS_NAME = "gaode_credentials"
-        private const val KEY_API_KEY = "api_key"
         private const val TAG = "GaodeConfigTester"
 
         private fun openEncryptedPrefs(context: Context): SharedPreferences =
