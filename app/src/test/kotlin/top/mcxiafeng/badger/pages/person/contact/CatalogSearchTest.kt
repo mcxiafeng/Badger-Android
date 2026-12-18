@@ -7,11 +7,41 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.utils.CatalogEntry
+import top.mcxiafeng.badger.utils.SortedCatalog
 
-/** 目录搜索与自定义输入规则，种族选择页使用；国家选择页的用例随地区功能补充。 */
+/** 目录搜索与自定义输入规则：种族与国家或地区共用同一套匹配。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class CatalogSearchTest {
+    /** 国家选择页上的全部条目。 */
+    private val countries = countryCatalog
+
+    @Test
+    fun countriesMatchChineseSubstringsPinyinInitialsAndFullPinyin() {
+        assertThat(countries.search("中国").map { it.label }).containsExactly("中国")
+        assertThat(countries.search("zg").map { it.label }).contains("中国")
+        assertThat(countries.search("MG").map { it.label }).containsAtLeast("美国", "蒙古")
+        assertThat(countries.search("meig").map { it.label }).contains("美国")
+        assertThat(countries.search("不存在的国家名")).isEmpty()
+    }
+
+    @Test
+    fun overseasCountriesAreListedOnceWithoutChinaAndMatchTheirEnglishNames() {
+        val overseas = OverseasCountryCatalog.sorted.sorted
+        assertThat(overseas.map { it.label }).containsNoDuplicates()
+        assertThat(overseas.map { it.label }).containsNoneOf("中国", "中国香港", "中国澳门", "中国台湾")
+        assertThat(overseas.map { it.label }).containsAtLeast("美国", "日本", "英国", "刚果（金）", "巴勒斯坦")
+        assertThat(OverseasCountryCatalog.sorted.search("Japan").map { it.label }).containsExactly("日本")
+        assertThat(OverseasCountryCatalog.sorted.search("阿联酋").map { it.label }).containsExactly("阿拉伯联合酋长国")
+    }
+
+    @Test
+    fun countriesAreSortedByInitialSoTheAlphabetIndexStaysStable() {
+        val initials = countries.sorted.map { it.initial }
+        assertThat(initials).isInOrder()
+        assertThat(initials).contains("A")
+    }
+
     @Test
     fun aSingleLetterOnlyMatchesTheStartOfAPinyinSyllable() {
         // 鲨鱼 (shayu) 的 h 在音节中间：输入 h 不应命中它。
@@ -47,6 +77,8 @@ class CatalogSearchTest {
         assertThat(SpeciesCatalog.sorted.hasExact("狗")).isTrue()
         assertThat(SpeciesCatalog.sorted.hasExact(" 赤狐 ")).isTrue()
         assertThat(SpeciesCatalog.sorted.hasExact("九尾狐")).isFalse()
+        assertThat(countries.hasExact("美国")).isTrue()
+        assertThat(countries.hasExact("美")).isFalse()
     }
 
     @Test

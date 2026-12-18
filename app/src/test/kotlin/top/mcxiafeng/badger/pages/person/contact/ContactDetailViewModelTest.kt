@@ -19,6 +19,7 @@ import org.junit.Rule
 import org.junit.Test
 import top.mcxiafeng.badger.ai.AiTagGenerator
 import top.mcxiafeng.badger.data.Contact
+import top.mcxiafeng.badger.data.ContactField
 import top.mcxiafeng.badger.data.ContactFieldDisplay
 import top.mcxiafeng.badger.data.ContactFieldValue
 import top.mcxiafeng.badger.data.ContactPlatform
@@ -325,6 +326,51 @@ class ContactDetailViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { fieldRepository.deleteFieldValue(any()) }
+    }
+
+    // ========== 基础信息字段：种族的选择与清空 ==========
+
+    @Test
+    fun updateBasicInfoField_reportsSuccessAfterReloadingTheContact() = runTest {
+        coEvery { repository.getContactWithFieldsById(1L) } returns testContactWithFields
+
+        var saved: Boolean? = null
+        viewModel.updateBasicInfoField(1L, "species", "狐狸") { saved = it }
+        advanceUntilIdle()
+
+        assertThat(saved).isTrue()
+        coVerify(exactly = 1) { fieldRepository.updateFieldValueByKey(1L, "species", "狐狸") }
+        assertThat(viewModel.contactWithFields.value?.contact?.name).isEqualTo("测试用户")
+    }
+
+    @Test
+    fun updateBasicInfoField_reportsFailureSoTheCallerCanKeepThePickerOpen() = runTest {
+        coEvery { fieldRepository.updateFieldValueByKey(1L, "species", "狐狸") } throws IllegalStateException("database unavailable")
+
+        var saved: Boolean? = null
+        viewModel.updateBasicInfoField(1L, "species", "狐狸") { saved = it }
+        advanceUntilIdle()
+
+        assertThat(saved).isFalse()
+        coVerify(exactly = 0) { repository.getContactWithFieldsById(1L) }
+    }
+
+    @Test
+    fun clearBasicInfoField_removesEveryValueOfThatFieldOnly() = runTest {
+        val definition = ContactField(id = 5, fieldName = "种族", fieldKey = "species", isSystem = true)
+        val fox = ContactFieldValue(id = 11, contactId = 1, fieldId = 5, value = "狐狸")
+        val wolf = ContactFieldValue(id = 12, contactId = 1, fieldId = 5, value = "狼")
+        coEvery { fieldRepository.getFieldByKey("species") } returns definition
+        coEvery { fieldRepository.getFieldValuesByContactOnce(1L) } returns listOf(fox, wolf, testFieldValue)
+
+        var saved: Boolean? = null
+        viewModel.clearBasicInfoField(1L, "species", "种族") { saved = it }
+        advanceUntilIdle()
+
+        assertThat(saved).isTrue()
+        coVerify(exactly = 1) { fieldRepository.deleteFieldValue(fox) }
+        coVerify(exactly = 1) { fieldRepository.deleteFieldValue(wolf) }
+        coVerify(exactly = 0) { fieldRepository.deleteFieldValue(testFieldValue) }
     }
 
     // ========== updateFieldValue ==========

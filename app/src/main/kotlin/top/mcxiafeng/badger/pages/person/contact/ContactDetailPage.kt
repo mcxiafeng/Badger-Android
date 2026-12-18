@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,27 +21,25 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.ContactFieldDisplay
 import top.mcxiafeng.badger.data.PlatformEntry
-import top.mcxiafeng.badger.domain.platformNicknameOrNull
-import top.mcxiafeng.badger.network.ContactNetworkResolver
 import top.mcxiafeng.badger.network.adapter.PlatformAdapterRegistry
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
 import top.mcxiafeng.badger.ocr.PLATFORM_FIELD_KEYS
+import top.mcxiafeng.badger.ocr.SPECIES_FIELD_KEY
 import top.mcxiafeng.badger.ocr.buildLaunchAction
 import top.mcxiafeng.badger.ui.components.executeLaunchAction
-import top.mcxiafeng.badger.utils.BILIBILI_HEADERS
 import top.mcxiafeng.badger.utils.HttpUtil
 import top.mcxiafeng.badger.utils.Methods
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -82,6 +81,7 @@ internal fun ContactDetailPage(
     onNavigateToAddPlatform: () -> Unit = {},
     onNavigateToEdit: (Long) -> Unit = {},
     onNavigateToAvatar: (Long) -> Unit = {},
+    onOpenGaodeSettings: () -> Unit = {},
     viewModel: ContactDetailViewModel = hiltViewModel(),
     localFieldsViewModel: ContactLocalFieldsViewModel? = null,
 ) {
@@ -96,8 +96,40 @@ internal fun ContactDetailPage(
     val aiTagCandidates by viewModel.aiTagCandidates.collectAsState()
     val aiTagLoading by viewModel.aiTagLoading.collectAsState()
     val aiTagError by viewModel.aiTagError.collectAsState()
-    // 本机字段（种族 / 国家与地区）状态
+    // 国家与地区的读取状态；种族与性别、生日一样直接取自联系人的字段值。
     val localState = localFieldsViewModel?.state?.collectAsState()?.value
+    // LazyListState 上提到页面级：进入选择页或编辑器再返回时仍保留滚动位置。
+    val detailListState = rememberLazyListState()
+    // 选择页或编辑器关闭后，把键盘与无障碍焦点还给发起的格子。
+    val speciesCellFocus = remember { FocusRequester() }
+    val regionCellFocus = remember { FocusRequester() }
+    // 打开状态可保存：旋转屏幕后仍停留在选择页，子页里已输入的搜索词也随之保留。
+    var showSpeciesPicker by rememberSaveable { mutableStateOf(false) }
+    var speciesSaving by rememberSaveable { mutableStateOf(false) }
+    var focusTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val localDraft = localState?.draft
+    LaunchedEffect(showSpeciesPicker, localDraft) {
+        if (showSpeciesPicker) focusTarget = SPECIES_FIELD_KEY
+        else if (localDraft != null) focusTarget = "region"
+        else {
+            when (focusTarget) {
+                SPECIES_FIELD_KEY -> runCatching { speciesCellFocus.requestFocus() }
+                    .onFailure { Log.w("ContactDetailPageTester", "种族格焦点恢复失败", it) }
+                "region" -> runCatching { regionCellFocus.requestFocus() }
+                    .onFailure { Log.w("ContactDetailPageTester", "地区格焦点恢复失败", it) }
+            }
+            focusTarget = null
+        }
+    }
+    // 账号切换等中断只给中性提示，绝不显示「已保存」。
+    val localNotice = localState?.notice
+    LaunchedEffect(localNotice) {
+        if (localNotice != null) {
+            Log.d("ContactDetailPageTester", "地区编辑提示=$localNotice")
+            Toast.makeText(context, localNotice, Toast.LENGTH_SHORT).show()
+            localFieldsViewModel?.consumeNotice()
+        }
+    }
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showContextMenu by remember { mutableStateOf(false) }
@@ -113,7 +145,7 @@ internal fun ContactDetailPage(
     var isSettingAvatar by remember { mutableStateOf(false) }
     var avatarVersion by remember { mutableIntStateOf(0) }
 
-    // 基础信息编辑 Dialog state（性别 / 生日 / 国家 / 地区，详情页直接编辑）
+    // 基础信息编辑 Dialog state（性别 / 生日，详情页直接编辑）
     var basicInfoEditField by remember { mutableStateOf<String?>(null) }
     var basicInfoEditCurrent by remember { mutableStateOf<String?>(null) }
 
@@ -174,120 +206,19 @@ internal fun ContactDetailPage(
         showPlatformContextMenu = false
         selectedPlatform = null
     }
-    // 平台信息"同步信息"：去掉二次确认框，点击直接同步昵称与头像
-    // （网络解析值优先，回落平台已有值；无可同步内容时提示）
     val platformSyncAction: () -> Unit = {
         val platformInfo = selectedPlatform
         showPlatformContextMenu = false
         selectedPlatform = null
-        if (platformInfo == null) {
-            Log.w("ContactDetailPage", "platformSyncAction: selectedPlatform is null, aborting")
-        } else {
-            val (pName, pEntry) = platformInfo
-            scope.launch {
-                try {
-                    val resolveResult = withContext(Dispatchers.IO) {
-                        try {
-                            val content = pEntry.jumpLink.ifBlank { pEntry.value ?: "" }
-                            val ct = FIELD_DEF_MAP[pName]?.contactType
-                            ContactNetworkResolver.getResultInfo(content, mutableMapOf(), type = ct)
-                        } catch (e: Exception) {
-                            Log.w("ContactDetailPage", "平台信息解析失败", e)
-                            null
-                        }
-                    }
-                    val resolvedName = platformNicknameOrNull(pName, resolveResult?.nickname, pEntry)
-                    val savedName = platformNicknameOrNull(pName, pEntry.displayName, pEntry)
-                    val resolvedAvatar = resolveResult?.avatarUrl?.takeIf { it.isNotBlank() }
-                    if (resolvedName != null || resolvedAvatar != null) {
-                        viewModel.addOrUpdatePlatform(contactId, pName, pEntry.copy(
-                            displayName = resolvedName ?: savedName,
-                            avatarUrl = resolvedAvatar ?: pEntry.avatarUrl
-                        ))
-                    }
-                    val freshContact = viewModel.getContactById(contactId) ?: return@launch
-                    val newName = resolvedName ?: savedName
-                    var avatarPath: String? = null
-                    val avatarToUse = resolvedAvatar ?: pEntry.avatarUrl
-                    if (!avatarToUse.isNullOrBlank()) {
-                        isSettingAvatar = true
-                        val headers = if (avatarToUse.contains("hdslb.com") || avatarToUse.contains("bilibili.com"))
-                            BILIBILI_HEADERS else null
-                        avatarPath = withContext(Dispatchers.IO) {
-                            downloadAndSaveAvatar(avatarToUse, context, contactId, headers)
-                        }
-                        isSettingAvatar = false
-                    }
-                    var updated = freshContact
-                    if (newName != null) updated = updated.copy(name = newName)
-                    if (avatarPath != null) updated = updated.copy(avatarPath = avatarPath)
-                    if (newName != null || avatarPath != null) {
-                        updated = updated.copy(updateTime = System.currentTimeMillis())
-                        viewModel.updateContact(updated)
-                        avatarVersion++
-                        Toast.makeText(context, "同步成功", Toast.LENGTH_SHORT).show()
-                        Log.d("ContactDetailPage", "Sync success for $pName: name=${updated.name}")
-                    } else {
-                        Toast.makeText(context, "未获取到可同步的信息", Toast.LENGTH_SHORT).show()
-                    }
-                } catch (e: Exception) {
-                    Log.e("ContactDetailPage", "同步失败", e)
-                    isSettingAvatar = false
-                    Toast.makeText(context, "同步失败", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+        syncPlatformInfo(scope, context, viewModel, contactId, platformInfo,
+            onAvatarSyncChanged = { isSettingAvatar = it }, onAvatarReplaced = { avatarVersion++ })
     }
     val platformDeleteAction: () -> Unit = {
         showPlatformContextMenu = false
         val deletedEntry = selectedPlatform
         selectedPlatform = null
         if (deletedEntry != null) {
-            val platformKey = deletedEntry.first
-            scope.launch(Dispatchers.IO) {
-                viewModel.removePlatform(contactId, platformKey)
-                val freshContact = viewModel.getContactById(contactId) ?: return@launch
-                if (!freshContact.avatarPath.isNullOrBlank()) {
-                    val deletedAvatarUrl = deletedEntry.second.avatarUrl
-                    val currentAvatarMatchesDeleted = deletedAvatarUrl != null &&
-                        freshContact.avatarUrl == deletedAvatarUrl
-                    if (currentAvatarMatchesDeleted) {
-                        val remainingPlatforms = viewModel.getContactPlatforms(contactId)
-                        val fallbackEntry = remainingPlatforms.firstOrNull {
-                            !it.avatarUrl.isNullOrBlank()
-                        }
-                        if (fallbackEntry != null) {
-                            val fallbackUrl = fallbackEntry.avatarUrl!!
-                            val headers = if (fallbackUrl.contains("hdslb.com") || fallbackUrl.contains("bilibili.com"))
-                                BILIBILI_HEADERS else null
-                            val newAvatarPath = downloadAndSaveAvatar(fallbackUrl, context, contactId, headers)
-                            if (newAvatarPath != null) {
-                                viewModel.updateContact(freshContact.copy(
-                                    avatarPath = newAvatarPath,
-                                    avatarUrl = fallbackUrl,
-                                    updateTime = System.currentTimeMillis()
-                                ))
-                            } else {
-                                Methods.deleteAvatarFile(freshContact.avatarPath)
-                                viewModel.updateContact(freshContact.copy(
-                                    avatarPath = null,
-                                    avatarUrl = null,
-                                    updateTime = System.currentTimeMillis()
-                                ))
-                            }
-                        } else {
-                            Methods.deleteAvatarFile(freshContact.avatarPath)
-                            viewModel.updateContact(freshContact.copy(
-                                avatarPath = null,
-                                avatarUrl = null,
-                                updateTime = System.currentTimeMillis()
-                            ))
-                        }
-                    }
-                }
-                viewModel.reloadContact(contactId)
-            }
-            onRefreshData?.invoke()
+            deletePlatformAndRefreshAvatar(scope, context, viewModel, contactId, deletedEntry) { onRefreshData?.invoke() }
         }
     }
     val openContactAction: (String?, String, String) -> Unit = { fieldKey, value, jumpLink ->
@@ -352,352 +283,345 @@ internal fun ContactDetailPage(
         mutableStateOf(contactCollectionIdsList.toSet())
     }
 
-    // 本机字段编辑器打开时整页切换为编辑器；关闭后回到下方详情布局。
-    val localDraft = localState?.draft
-    if (localState != null && localDraft != null && localFieldsViewModel != null) {
-        ContactLocalFieldsEditor(localState, localDraft, localFieldsViewModel) {
-            viewModel.refreshAfterRegionSave(contactId)
-        }
-        return
+    // 页面在三个层级之间切换：详情、种族选择、地区编辑，切换时带与全局导航一致的转场。
+    val layer: DetailLayer = when {
+        showSpeciesPicker -> DetailLayer.Species
+        localState != null && localDraft != null && localFieldsViewModel != null ->
+            DetailLayer.Region(localState, localDraft, localFieldsViewModel)
+        else -> DetailLayer.Content
     }
-
-    Scaffold(
-        topBar = {
-            // 沉浸:TopAppBar 完全透明,覆盖在头图上视觉上浮在头图
-            TopAppBar(
-                title = "",
-                scrollBehavior = topAppBarScrollBehavior,
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-                actions = {
-                    GlassActionGroup {
-                        // Collection membership keeps its existing accent indication.
-                        IconButton(onClick = { showCollectionPicker = true }, minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = "添加到名片夹",
-                                tint = if (contactCollectionIds.isNotEmpty())
-                                    MiuixTheme.colorScheme.primary
-                                else LocalContentColor.current,
-                            )
-                        }
-                        // 编辑名片：只编辑姓名/备注/介绍等文本，其余在本页直接编辑
-                        IconButton(onClick = {
-                            Log.d("ContactDetailPageTester", "打开文本编辑页")
-                            onNavigateToEdit(contactId)
-                        }, minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "编辑名片",
-                            )
-                        }
-                        Box {
-                            IconButton(onClick = { showMoreMenu = true }, minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "更多")
-                            }
-                            // 默认 DropdownPositionProvider 自带 8dp 锚点间距，菜单与上方胶囊留出空隙。
-                            OverlayListPopup(
-                                show = showMoreMenu,
-                                alignment = PopupPositionProvider.Align.End,
-                                onDismissRequest = { showMoreMenu = false },
-                            ) {
-                                ListPopupColumn {
-                                    moreMenuItems.forEachIndexed { index, text ->
-                                        DropdownImpl(
-                                            text = text,
-                                            optionSize = moreMenuItems.size,
-                                            isSelected = false,
-                                            index = index,
-                                            onSelectedIndexChange = { selectedIdx ->
-                                                showMoreMenu = false
-                                                when (selectedIdx) {
-                                                    0 -> showContactPicker = true
-                                                    1 -> {
-                                                        val shareText = buildShareText()
-                                                        if (shareText.isNotBlank()) {
-                                                            val intent = Intent().apply {
-                                                                action = Intent.ACTION_SEND
-                                                                putExtra(Intent.EXTRA_TEXT, shareText)
-                                                                type = "text/plain"
-                                                            }
-                                                            context.startActivity(Intent.createChooser(intent, "分享联系方式"))
-                                                        }
-                                                    }
-                                                }
-                                            }
+    // 保存成功才关闭选择页：失败时留在页面上，选择内容与搜索词都不会丢。
+    val finishSpeciesSave: (Boolean) -> Unit = { saved ->
+        speciesSaving = false
+        if (saved) showSpeciesPicker = false
+    }
+    PageLayerSwitch(layer, depth = { it.depth }, contentKey = { it::class }) { current ->
+        when (current) {
+            DetailLayer.Species -> SpeciesPickerPage(
+                currentValue = contactWithFields?.fieldValues?.lastOrNull { it.fieldKey == SPECIES_FIELD_KEY }?.value
+                    ?.takeIf(String::isNotBlank),
+                saving = speciesSaving,
+                onPick = { value ->
+                    speciesSaving = true
+                    viewModel.updateBasicInfoField(contactId, SPECIES_FIELD_KEY, value, finishSpeciesSave)
+                },
+                onClear = {
+                    speciesSaving = true
+                    viewModel.clearBasicInfoField(contactId, SPECIES_FIELD_KEY, "种族", finishSpeciesSave)
+                },
+                onBack = { if (!speciesSaving) showSpeciesPicker = false },
+            )
+            // 地区编辑器保存后回到详情并刷新。
+            is DetailLayer.Region -> ContactLocalFieldsEditor(
+                current.state, current.draft, current.editor,
+                onSaved = { viewModel.refreshAfterRegionSave(contactId) },
+                onConfigureGaode = onOpenGaodeSettings,
+            )
+            DetailLayer.Content ->
+                Scaffold(
+                    topBar = {
+                        // 沉浸:TopAppBar 完全透明,覆盖在头图上视觉上浮在头图
+                        TopAppBar(
+                            title = "",
+                            scrollBehavior = topAppBarScrollBehavior,
+                            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
+                            actions = {
+                                GlassActionGroup {
+                                    // Collection membership keeps its existing accent indication.
+                                    IconButton(onClick = { showCollectionPicker = true }, minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = "添加到名片夹",
+                                            tint = if (contactCollectionIds.isNotEmpty())
+                                                MiuixTheme.colorScheme.primary
+                                            else LocalContentColor.current,
                                         )
                                     }
-                                }
-                            }
-                        }
+                                    // 编辑名片：只编辑姓名/备注/介绍等文本，其余在本页直接编辑
+                                    IconButton(onClick = {
+                                        Log.d("ContactDetailPageTester", "打开文本编辑页")
+                                        onNavigateToEdit(contactId)
+                                    }, minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "编辑名片",
+                                        )
+                                    }
+                                    Box {
+                                        IconButton(onClick = { showMoreMenu = true }, minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget) {
+                                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                                        }
+                                        // 默认 DropdownPositionProvider 自带 8dp 锚点间距，菜单与上方胶囊留出空隙。
+                                        OverlayListPopup(
+                                            show = showMoreMenu,
+                                            alignment = PopupPositionProvider.Align.End,
+                                            onDismissRequest = { showMoreMenu = false },
+                                        ) {
+                                            ListPopupColumn {
+                                                moreMenuItems.forEachIndexed { index, text ->
+                                                    DropdownImpl(
+                                                        text = text,
+                                                        optionSize = moreMenuItems.size,
+                                                        isSelected = false,
+                                                        index = index,
+                                                        onSelectedIndexChange = { selectedIdx ->
+                                                            showMoreMenu = false
+                                                            when (selectedIdx) {
+                                                                0 -> showContactPicker = true
+                                                                1 -> {
+                                                                    val shareText = buildShareText()
+                                                                    if (shareText.isNotBlank()) {
+                                                                        val intent = Intent().apply {
+                                                                            action = Intent.ACTION_SEND
+                                                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                                                            type = "text/plain"
+                                                                        }
+                                                                        context.startActivity(Intent.createChooser(intent, "分享联系方式"))
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                 
-                    }
-                },
-            )
-        },
-        floatingToolbar = {
-            ContactDetailFloatingToolbars(
-                showFieldToolbar = showContextMenu && selectedField != null,
-                selectedField = selectedField,
-                onFieldCopy = {
-                    Methods.copyToClipboard(context, selectedField!!.fieldName, selectedField!!.value)
-                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
-                    showContextMenu = false
-                    selectedField = null
-                },
-                onFieldSync = {
-                    isSettingAvatar = true
-                    val field = selectedField
-                    if (field == null) { isSettingAvatar = false; return@ContactDetailFloatingToolbars }
-                    val fieldKey = field.fieldKey!!
-                    val contactType = FIELD_DEF_MAP[fieldKey]?.contactType
-                    val adapter = contactType?.let { PlatformAdapterRegistry.getAdapter(it) }
-                    scope.launch {
-                        try {
-                            val resolved = viewModel.resolvePlatformForField(fieldKey, field.value)
-                            if (resolved == null) {
-                                isSettingAvatar = false
-                                Toast.makeText(context, "无法获取该平台信息", Toast.LENGTH_SHORT).show()
-                                return@launch
+                                }
+                            },
+                        )
+                    },
+                    floatingToolbar = {
+                        ContactDetailFloatingToolbars(
+                            showFieldToolbar = showContextMenu && selectedField != null,
+                            selectedField = selectedField,
+                            onFieldCopy = {
+                                Methods.copyToClipboard(context, selectedField!!.fieldName, selectedField!!.value)
+                                Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                                showContextMenu = false
+                                selectedField = null
+                            },
+                            onFieldSync = {
+                                val started = syncFieldInfo(scope, context, viewModel, contactId, selectedField,
+                                    onAvatarSyncChanged = { isSettingAvatar = it }, onAvatarReplaced = { avatarVersion++ })
+                                if (!started) return@ContactDetailFloatingToolbars
+                                showContextMenu = false
+                                selectedField = null
+                            },
+                            onFieldDelete = {
+                                showContextMenu = false
+                                showFieldDeleteDialog = true
+                            },
+                            onDismissActions = dismissActions,
+                        )
+                    },
+                    floatingToolbarPosition = ToolbarPosition.BottomCenter,
+                ) { paddingValues ->
+                    ContactDetailPageContent(
+                        isLoading = isLoading,
+                        contact = contact,
+                        contentModifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
+                        paddingValues = paddingValues,
+                        avatarBitmap = avatarBitmap,
+                        systemFields = systemFields,
+                        customFields = customFields,
+                        platformFields = platformFields,
+                        bio = contact?.bio,
+                        tags = tags,
+                        onAvatarClick = {
+                            // 点头像 → 进入头像页（查看原图 / 编辑 / 清空，替代原头像预览弹窗）
+                            Log.d("ContactDetailPageTester", "点头像进入头像页, contactId=$contactId")
+                            onNavigateToAvatar(contactId)
+                        },
+                        onEditNameClick = {
+                            Log.d("ContactDetailPage", "Edit name clicked for contact ${contact?.id}")
+                            onNavigateToEdit(contactId)
+                        },
+                        onFieldClick = { field -> openContactAction(field.fieldKey, field.value, "") },
+                        onFieldLongPress = selectFieldActions,
+                        onPlatformClick = { fieldKey, entry ->
+                            openContactAction(fieldKey, entry.value.orEmpty(), entry.jumpLink)
+                        },
+                        onPlatformLongPress = selectPlatformActions,
+                        onAddPlatformClick = {
+                            Log.d("ContactDetailPageTester", "打开添加平台页面")
+                            onNavigateToAddPlatform()
+                        },
+                        onBioClick = { onNavigateToEdit(contactId) },
+                        onTagsClick = { showTagPicker = true },
+                        onAiTagsClick = lambda@{
+                            // [P1-7] 防止重复触发:正在生成中点按无副作用 + 提示
+                            if (aiTagLoading) {
+                                Toast.makeText(context, "AI 正在生成中…", Toast.LENGTH_SHORT).show()
+                                return@lambda
                             }
-                            var avatarPath: String? = null
-                            if (resolved.avatarUrl != null) {
-                                val headers = if (resolved.avatarUrl.contains("hdslb.com") || resolved.avatarUrl.contains("bilibili.com"))
-                                    BILIBILI_HEADERS else null
-                                avatarPath = withContext(Dispatchers.IO) {
-                                    downloadAndSaveAvatar(resolved.avatarUrl!!, context, contactId, headers)
+                            // 空 bio 不再跳转编辑表单:ViewModel.generateAiTags 会写 _aiTagError,
+                            // AiTagPreviewDialog 的错误态兜底提示"请先填写个人介绍"。
+                            Log.d("ContactDetailPageTester", "AI 推荐标签点击, bio=${contact?.bio}")
+                            showAiTagPreview = true
+                            viewModel.generateAiTags(contactId)
+                        },
+                        onBasicInfoCellClick = { fieldKey, currentValue ->
+                            when (fieldKey) {
+                                "region" -> localFieldsViewModel?.open(contactId)
+                                SPECIES_FIELD_KEY -> showSpeciesPicker = true
+                                else -> {
+                                    basicInfoEditField = fieldKey
+                                    basicInfoEditCurrent = currentValue
                                 }
                             }
-                            viewModel.applySyncResult(contactId, resolved.name, avatarPath)
-                            avatarVersion++
-                            isSettingAvatar = false
-                        } catch (e: Exception) {
-                            Log.e("ContactDetailPage", "同步失败", e)
-                            isSettingAvatar = false
-                            Toast.makeText(context, "同步失败", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    showContextMenu = false
-                    selectedField = null
-                },
-                onFieldDelete = {
-                    showContextMenu = false
-                    showFieldDeleteDialog = true
-                },
-                onDismissActions = dismissActions,
-            )
-        },
-        floatingToolbarPosition = ToolbarPosition.BottomCenter,
-    ) { paddingValues ->
-        ContactDetailPageContent(
-            isLoading = isLoading,
-            contact = contact,
-            contentModifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
-            paddingValues = paddingValues,
-            avatarBitmap = avatarBitmap,
-            systemFields = systemFields,
-            customFields = customFields,
-            platformFields = platformFields,
-            bio = contact?.bio,
-            tags = tags,
-            onAvatarClick = {
-                // 点头像 → 进入头像页（查看原图 / 编辑 / 清空，替代原头像预览弹窗）
-                Log.d("ContactDetailPageTester", "点头像进入头像页, contactId=$contactId")
-                onNavigateToAvatar(contactId)
-            },
-            onEditNameClick = {
-                Log.d("ContactDetailPage", "Edit name clicked for contact ${contact?.id}")
-                onNavigateToEdit(contactId)
-            },
-            onFieldClick = { field -> openContactAction(field.fieldKey, field.value, "") },
-            onFieldLongPress = selectFieldActions,
-            onPlatformClick = { fieldKey, entry ->
-                openContactAction(fieldKey, entry.value.orEmpty(), entry.jumpLink)
-            },
-            onPlatformLongPress = selectPlatformActions,
-            onAddPlatformClick = {
-                Log.d("ContactDetailPageTester", "打开添加平台页面")
-                onNavigateToAddPlatform()
-            },
-            onBioClick = { onNavigateToEdit(contactId) },
-            onTagsClick = { showTagPicker = true },
-            onAiTagsClick = lambda@{
-                // [P1-7] 防止重复触发:正在生成中点按无副作用 + 提示
-                if (aiTagLoading) {
-                    Toast.makeText(context, "AI 正在生成中…", Toast.LENGTH_SHORT).show()
-                    return@lambda
+                        },
+                        localState = localState,
+                        listState = detailListState,
+                        speciesFocusRequester = speciesCellFocus,
+                        regionFocusRequester = regionCellFocus,
+                        selectedPlatformKey = selectedPlatform?.first,
+                        onDismissPlatformActions = dismissActions,
+                        onPlatformCopy = platformCopyAction,
+                        onPlatformEdit = platformEditAction,
+                        onPlatformSync = platformSyncAction,
+                        onPlatformDelete = platformDeleteAction,
+                    )
                 }
-                // 空 bio 不再跳转编辑表单:ViewModel.generateAiTags 会写 _aiTagError,
-                // AiTagPreviewDialog 的错误态兜底提示"请先填写个人介绍"。
-                Log.d("ContactDetailPageTester", "AI 推荐标签点击, bio=${contact?.bio}")
-                showAiTagPreview = true
-                viewModel.generateAiTags(contactId)
+        }
+    }
+    // 详情自带的各个弹窗只在详情层级显示，与进入选择页或编辑器之前的行为一致。
+    if (layer == DetailLayer.Content) {
+        // 基础信息编辑 Dialog(性别 / 生日) —— 详情页直接编辑；种族走选择页，国家与地区走地区编辑页
+        GenderPickerDialog(
+            show = basicInfoEditField == "gender",
+            current = basicInfoEditCurrent,
+            onDismiss = { basicInfoEditField = null },
+            onConfirm = { value ->
+                viewModel.updateBasicInfoField(contactId, "gender", value)
+                basicInfoEditField = null
             },
-            onBasicInfoCellClick = { fieldKey, currentValue ->
-                when (fieldKey) {
-                    "region" -> localFieldsViewModel?.open(contactId, LocalEditor.Region)
-                    "species" -> localFieldsViewModel?.open(contactId, LocalEditor.Species)
-                    else -> {
-                        basicInfoEditField = fieldKey
-                        basicInfoEditCurrent = currentValue
-                    }
+        )
+        BirthdayPickerDialog(
+            show = basicInfoEditField == "birthday",
+            current = basicInfoEditCurrent,
+            onDismiss = { basicInfoEditField = null },
+            onConfirm = { value ->
+                viewModel.updateBasicInfoField(contactId, "birthday", value)
+                basicInfoEditField = null
+            },
+        )
+
+        // 名片夹关联已提前到 Scaffold 之前(详见顶部),用于 ⭐ tint 与 CollectionPickerDialog。
+
+        ContactDetailPageDialogs(
+            contactId = contactId,
+            viewModel = viewModel,
+            contactWithFields = contactWithFields,
+            contactCollectionIds = contactCollectionIds,
+            // 对话框显示状态
+            showFieldDeleteDialog = showFieldDeleteDialog,
+            showEditPlatformDialog = showEditPlatformDialog,
+            showCollectionPicker = showCollectionPicker,
+            showContactPicker = showContactPicker,
+            // 对话框数据
+            selectedField = selectedField,
+            editingPlatform = editingPlatform,
+            selectedExistingContact = selectedExistingContact,
+            // 回调
+            onDismissFieldDelete = { showFieldDeleteDialog = false; selectedField = null },
+            onDeleteField = { field ->
+                viewModel.deleteFieldValue(contactId, field.valueId)
+                viewModel.reloadContact(contactId)
+            },
+            onDismissEditPlatform = { showEditPlatformDialog = false; editingPlatform = null },
+            onConfirmEditPlatform = { fieldKey, newEntry ->
+                showEditPlatformDialog = false
+                editingPlatform = null
+                viewModel.addOrUpdatePlatform(contactId, fieldKey, newEntry)
+                viewModel.reloadContact(contactId)
+                onRefreshData?.invoke()
+            },
+            onDismissCollectionPicker = { showCollectionPicker = false },
+            onConfirmCollectionPicker = { addedIds, removedIds ->
+                viewModel.updateCollections(contactId, addedIds.toList(), removedIds.toList())
+                onRefreshData?.invoke()
+                showCollectionPicker = false
+                val msg = when {
+                    addedIds.isNotEmpty() && removedIds.isNotEmpty() -> "名片夹已更新"
+                    addedIds.isNotEmpty() -> "已添加至 ${addedIds.size} 个名片夹"
+                    removedIds.isNotEmpty() -> "已从 ${removedIds.size} 个名片夹移除"
+                    else -> null
+                }
+                if (msg != null) {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
             },
-            localState = localState,
-            selectedPlatformKey = selectedPlatform?.first,
-            onDismissPlatformActions = dismissActions,
-            onPlatformCopy = platformCopyAction,
-            onPlatformEdit = platformEditAction,
-            onPlatformSync = platformSyncAction,
-            onPlatformDelete = platformDeleteAction,
+            onDismissContactPicker = { showContactPicker = false },
+            onContactSelected = { targetContact ->
+                selectedExistingContact = targetContact
+                showContactPicker = false
+            },
+            onDismissAttachField = { selectedExistingContact = null },
+            onConfirmAttachField = { selectedFieldKeys, selectedCustomFieldIds ->
+                val sourceData = contactWithFields
+                val existing = selectedExistingContact
+                if (sourceData == null || existing == null) return@ContactDetailPageDialogs
+                viewModel.attachToExisting(
+                    sourceContact = sourceData.contact,
+                    sourceFields = sourceData.fieldValues,
+                    existingContact = existing,
+                    selectedFieldKeys = selectedFieldKeys,
+                    selectedCustomFieldIds = selectedCustomFieldIds
+                )
+                selectedExistingContact = null
+                viewModel.reloadContact(contactId)
+                Toast.makeText(context, "已成功附加到 ${existing.name}", Toast.LENGTH_SHORT).show()
+            },
+        )
+
+        // ====== 标签 Dialogs（详情页直接编辑） ======
+        TagPickerDialog(
+            show = showTagPicker,
+            viewModel = viewModel,
+            currentTagIds = tags.map { it.id }.toSet(),
+            onDismiss = { showTagPicker = false },
+            onConfirm = { addedIds, removedIds ->
+                viewModel.updateTags(contactId, addedIds, removedIds)
+                showTagPicker = false
+            },
+            onManageTags = {
+                // [修复防御]: 关闭 picker 后再开 manager,避免 WindowDialog 嵌套闪烁
+                // (同一 WindowDialog 内根据状态切换内容)
+                showTagPicker = false
+                showTagManager = true
+            },
+        )
+        TagQuickManageDialog(
+            show = showTagManager,
+            contactId = contactId,
+            viewModel = viewModel,
+            onDismiss = { showTagManager = false },
+            onOpenFullManager = {
+                // [修复防御]: 详情页暂不直接跳转到全局标签管理（路由透传未在所有调用点补全），
+                // 用 Toast 兜底引导用户到 设置 → 标签管理。后续可加 onOpenSettings 回调。
+                showTagManager = false
+                android.widget.Toast.makeText(context, "请到 设置 → 标签管理 完成全局操作", android.widget.Toast.LENGTH_SHORT).show()
+            },
+        )
+
+        // AI 推荐标签预览 —— candidates 由 ViewModel.generateAiTags 异步填充,
+        // show=true 触发请求,候选到达后 Dialog 内 FlowRow 自动渲染;用户取消时清空 candidates 避免下次复用。
+        val aiCandidatesNonEmpty = aiTagCandidates.isNotEmpty() || aiTagLoading || aiTagError != null
+        AiTagPreviewDialog(
+            show = showAiTagPreview && aiCandidatesNonEmpty,
+            candidates = aiTagCandidates,
+            isLoading = aiTagLoading,
+            errorMessage = aiTagError,
+            onDismiss = {
+                showAiTagPreview = false
+                viewModel.clearAiTagCandidates()
+            },
+            onConfirm = { selected ->
+                viewModel.applyAiTagCandidates(contactId, selected)
+                showAiTagPreview = false
+            },
         )
     }
 
-    // 基础信息编辑 Dialog(性别 / 生日) —— 详情页直接编辑；国家/地区与种族走 ContactLocalFieldsEditor
-    GenderPickerDialog(
-        show = basicInfoEditField == "gender",
-        current = basicInfoEditCurrent,
-        onDismiss = { basicInfoEditField = null },
-        onConfirm = { value ->
-            viewModel.updateBasicInfoField(contactId, "gender", value)
-            basicInfoEditField = null
-        },
-    )
-    BirthdayPickerDialog(
-        show = basicInfoEditField == "birthday",
-        current = basicInfoEditCurrent,
-        onDismiss = { basicInfoEditField = null },
-        onConfirm = { value ->
-            viewModel.updateBasicInfoField(contactId, "birthday", value)
-            basicInfoEditField = null
-        },
-    )
-
-    // 名片夹关联已提前到 Scaffold 之前(详见顶部),用于 ⭐ tint 与 CollectionPickerDialog。
-
-    ContactDetailPageDialogs(
-        contactId = contactId,
-        viewModel = viewModel,
-        contactWithFields = contactWithFields,
-        contactCollectionIds = contactCollectionIds,
-        // 对话框显示状态
-        showFieldDeleteDialog = showFieldDeleteDialog,
-        showEditPlatformDialog = showEditPlatformDialog,
-        showCollectionPicker = showCollectionPicker,
-        showContactPicker = showContactPicker,
-        // 对话框数据
-        selectedField = selectedField,
-        editingPlatform = editingPlatform,
-        selectedExistingContact = selectedExistingContact,
-        // 回调
-        onDismissFieldDelete = { showFieldDeleteDialog = false; selectedField = null },
-        onDeleteField = { field ->
-            viewModel.deleteFieldValue(contactId, field.valueId)
-            viewModel.reloadContact(contactId)
-        },
-        onDismissEditPlatform = { showEditPlatformDialog = false; editingPlatform = null },
-        onConfirmEditPlatform = { fieldKey, newEntry ->
-            showEditPlatformDialog = false
-            editingPlatform = null
-            viewModel.addOrUpdatePlatform(contactId, fieldKey, newEntry)
-            viewModel.reloadContact(contactId)
-            onRefreshData?.invoke()
-        },
-        onDismissCollectionPicker = { showCollectionPicker = false },
-        onConfirmCollectionPicker = { addedIds, removedIds ->
-            viewModel.updateCollections(contactId, addedIds.toList(), removedIds.toList())
-            onRefreshData?.invoke()
-            showCollectionPicker = false
-            val msg = when {
-                addedIds.isNotEmpty() && removedIds.isNotEmpty() -> "名片夹已更新"
-                addedIds.isNotEmpty() -> "已添加至 ${addedIds.size} 个名片夹"
-                removedIds.isNotEmpty() -> "已从 ${removedIds.size} 个名片夹移除"
-                else -> null
-            }
-            if (msg != null) {
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            }
-        },
-        onDismissContactPicker = { showContactPicker = false },
-        onContactSelected = { targetContact ->
-            selectedExistingContact = targetContact
-            showContactPicker = false
-        },
-        onDismissAttachField = { selectedExistingContact = null },
-        onConfirmAttachField = { selectedFieldKeys, selectedCustomFieldIds ->
-            val sourceData = contactWithFields
-            val existing = selectedExistingContact
-            if (sourceData == null || existing == null) return@ContactDetailPageDialogs
-            viewModel.attachToExisting(
-                sourceContact = sourceData.contact,
-                sourceFields = sourceData.fieldValues,
-                existingContact = existing,
-                selectedFieldKeys = selectedFieldKeys,
-                selectedCustomFieldIds = selectedCustomFieldIds
-            )
-            selectedExistingContact = null
-            viewModel.reloadContact(contactId)
-            Toast.makeText(context, "已成功附加到 ${existing.name}", Toast.LENGTH_SHORT).show()
-        },
-    )
-
-    // ====== 标签 Dialogs（详情页直接编辑） ======
-    TagPickerDialog(
-        show = showTagPicker,
-        viewModel = viewModel,
-        currentTagIds = tags.map { it.id }.toSet(),
-        onDismiss = { showTagPicker = false },
-        onConfirm = { addedIds, removedIds ->
-            viewModel.updateTags(contactId, addedIds, removedIds)
-            showTagPicker = false
-        },
-        onManageTags = {
-            // [修复防御]: 关闭 picker 后再开 manager,避免 WindowDialog 嵌套闪烁
-            // (同一 WindowDialog 内根据状态切换内容)
-            showTagPicker = false
-            showTagManager = true
-        },
-    )
-    TagQuickManageDialog(
-        show = showTagManager,
-        contactId = contactId,
-        viewModel = viewModel,
-        onDismiss = { showTagManager = false },
-        onOpenFullManager = {
-            // [修复防御]: 详情页暂不直接跳转到全局标签管理（路由透传未在所有调用点补全），
-            // 用 Toast 兜底引导用户到 设置 → 标签管理。后续可加 onOpenSettings 回调。
-            showTagManager = false
-            android.widget.Toast.makeText(context, "请到 设置 → 标签管理 完成全局操作", android.widget.Toast.LENGTH_SHORT).show()
-        },
-    )
-
-    // AI 推荐标签预览 —— candidates 由 ViewModel.generateAiTags 异步填充,
-    // show=true 触发请求,候选到达后 Dialog 内 FlowRow 自动渲染;用户取消时清空 candidates 避免下次复用。
-    val aiCandidatesNonEmpty = aiTagCandidates.isNotEmpty() || aiTagLoading || aiTagError != null
-    AiTagPreviewDialog(
-        show = showAiTagPreview && aiCandidatesNonEmpty,
-        candidates = aiTagCandidates,
-        isLoading = aiTagLoading,
-        errorMessage = aiTagError,
-        onDismiss = {
-            showAiTagPreview = false
-            viewModel.clearAiTagCandidates()
-        },
-        onConfirm = { selected ->
-            viewModel.applyAiTagCandidates(contactId, selected)
-            showAiTagPreview = false
-        },
-    )
-}
-
-private fun buildContactShareText(contact: Contact?, fields: List<ContactFieldDisplay>): String {
-    if (contact == null) return ""
-    val sb = StringBuilder()
-    sb.appendLine(contact.name)
-    if (!contact.note.isNullOrBlank()) {
-        sb.appendLine("备注：${contact.note}")
-    }
-    fields.forEach { field ->
-        sb.appendLine("${field.fieldName}：${field.value}")
-    }
-    return sb.toString().trim()
 }

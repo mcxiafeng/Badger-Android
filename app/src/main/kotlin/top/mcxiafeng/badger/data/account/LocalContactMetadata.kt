@@ -7,23 +7,6 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 internal object LocalContactMetadata {
     const val EDITOR_GENERATION = "local/contact-editor-generation"
 
-    // 这两个成员在此提交里暂时保留，供尚未改写的旧地区存储层编译；地区提交会一并删除。
-    const val SPECIES_PREFIX = "local/contact-species/"
-
-    fun speciesKey(contactId: Long) = "$SPECIES_PREFIX$contactId"
-
-    fun installContactTriggers(db: SupportSQLiteDatabase) {
-        db.execSQL(
-            """CREATE TRIGGER IF NOT EXISTS delete_local_contact_species AFTER DELETE ON contacts
-                BEGIN DELETE FROM sync_state WHERE `key` = '$SPECIES_PREFIX' || OLD.id; END""",
-        )
-        // SQLite REPLACE does not always dispatch DELETE triggers for its implicit deletion.
-        db.execSQL(
-            """CREATE TRIGGER IF NOT EXISTS reset_local_contact_species AFTER INSERT ON contacts
-                BEGIN DELETE FROM sync_state WHERE `key` = '$SPECIES_PREFIX' || NEW.id; END""",
-        )
-    }
-
     // 旧版本把种族存成仅此设备的键；现在种族是普通的 species 字段值，参与同步与备份。
     private const val LEGACY_SPECIES_PREFIX = "local/contact-species/"
     private const val SPECIES_FIELD_KEY = "species"

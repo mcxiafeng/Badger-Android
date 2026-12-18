@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person.contact
 
+import android.app.Application
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -7,41 +8,47 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
-import top.mcxiafeng.badger.data.repository.FieldRepository
-import top.mcxiafeng.badger.data.repository.GaodeDistrict
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.data.repository.GaodeException
-import top.mcxiafeng.badger.data.repository.GaodeQueryResult
-import top.mcxiafeng.badger.data.repository.GaodeRegionRepository
 import top.mcxiafeng.badger.data.repository.GaodeService
+import top.mcxiafeng.badger.data.repository.RegionCatalogStore
+import top.mcxiafeng.badger.data.repository.RegionNode
+import top.mcxiafeng.badger.data.repository.RegionRow
 
+/** 按行政区划逐级选择：定位、下钻、返回、搜索，以及写回联系人的地区文字。 */
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], application = Application::class)
 class RegionPickerViewModelTest {
     private val dispatcher = StandardTestDispatcher()
-    private val repo = mockk<GaodeRegionRepository>()
-    private val fields = mockk<FieldRepository>()
+    private val catalog = mockk<RegionCatalogStore>()
     private lateinit var viewModel: RegionPickerViewModel
 
-    private val china = GaodeDistrict("中国", "100000", "country")
-    private val beijing = GaodeDistrict("北京市", "110000", "province")
-    private val jilin = GaodeDistrict("吉林省", "220000", "province")
-    private val chaoyang = GaodeDistrict("朝阳区", "110105", "district")
+    private val china = node("100000", "中国", "country")
+    private val beijing = node("110000", "北京市", "province")
+    private val jilin = node("220000", "吉林省", "province")
+    private val chaoyang = node("110105", "朝阳区", "district")
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        viewModel = RegionPickerViewModel(repo, fields)
-        coEvery { repo.queryCountry("中国") } returns GaodeQueryResult(china, listOf(beijing, jilin))
+        coEvery { catalog.domesticStartNode("中国") } returns china
+        coEvery { catalog.rows(china) } returns listOf(RegionRow(beijing, true), RegionRow(jilin, true))
+        coEvery { catalog.rows(beijing) } returns listOf(RegionRow(chaoyang, false))
+        coEvery { catalog.rows(chaoyang) } returns emptyList()
+        coEvery { catalog.search(china, "朝阳区") } returns listOf(listOf(beijing, chaoyang))
+        viewModel = RegionPickerViewModel(catalog)
     }
 
     @After
@@ -51,147 +58,221 @@ class RegionPickerViewModelTest {
     }
 
     @Test
-    fun rootCannotBeConfirmed_andBreadcrumbRestoresChildrenWithoutFetching() = runTest(dispatcher) {
-        coEvery { repo.queryChildren(beijing) } returns listOf(chaoyang)
-        coEvery { repo.queryChildren(chaoyang) } returns emptyList()
-        viewModel.loadInitial("中国")
+    fun opensAtTheCountryWithoutSelectingAnything() = runTest(dispatcher) {
+        viewModel.load("中国", currentRegion = null, verifiedPath = emptyList())
         advanceUntilIdle()
-        assertThat(viewModel.state.value.selectedRegion).isNull()
 
-        viewModel.pickChild(beijing)
+        val state = viewModel.state.value
+        assertThat(state.loading).isFalse()
+        assertThat(state.path).containsExactly(china).inOrder()
+        assertThat(state.rows.map { it.node }).containsExactly(beijing, jilin).inOrder()
+        // 国家本身不是地区：没有选到国家之下的一级时，没有可提交的内容。
+        assertThat(state.selection).isNull()
+    }
+
+    @Test
+    fun pickingARowMovesIntoItAndMakesItTheSelection() = runTest(dispatcher) {
+        viewModel.load("中国", currentRegion = null, verifiedPath = emptyList())
         advanceUntilIdle()
-        viewModel.pickChild(chaoyang)
+
+        viewModel.pick(RegionRow(beijing, true))
         advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertThat(state.path).containsExactly(china, beijing).inOrder()
+        assertThat(state.rows.map { it.node }).containsExactly(chaoyang)
+        // 国内地区只保存最末一级的名称，路径从国家根节点开始。
+        assertThat(state.selection).isEqualTo(RegionSelection("北京市", listOf("100000:中国", "110000:北京市")))
+    }
+
+    @Test
+    fun returningToAnEarlierLevelClearsTheDeeperSelection() = runTest(dispatcher) {
+        viewModel.load("中国", currentRegion = null, verifiedPath = emptyList())
+        advanceUntilIdle()
+        viewModel.pick(RegionRow(beijing, true))
+        advanceUntilIdle()
+
+        // 最后一级就是当前位置，点了不做处理。
+        viewModel.backTo(1)
+        assertThat(viewModel.state.value.path).containsExactly(china, beijing).inOrder()
+        viewModel.backTo(0)
+        advanceUntilIdle()
+
+        assertThat(viewModel.state.value.path).containsExactly(china)
+        assertThat(viewModel.state.value.rows.map { it.node }).containsExactly(beijing, jilin).inOrder()
+        assertThat(viewModel.state.value.selection).isNull()
+    }
+
+    @Test
+    fun aSavedPathIsRestoredByItsCodesWithoutSearching() = runTest(dispatcher) {
+        viewModel.load("中国", currentRegion = "朝阳区", verifiedPath = listOf("100000:中国", "110000:北京市", "110105:朝阳区"))
+        advanceUntilIdle()
+
         assertThat(viewModel.state.value.path).containsExactly(china, beijing, chaoyang).inOrder()
-        assertThat(viewModel.state.value.selectedRegion).isEqualTo("朝阳区")
-        assertThat(viewModel.state.value.selectedDomesticPath)
-            .containsExactly("100000:中国", "110000:北京市", "110105:朝阳区").inOrder()
-
-        viewModel.goBackTo(1)
-        assertThat(viewModel.state.value.path).containsExactly(china, beijing).inOrder()
-        assertThat(viewModel.state.value.children).containsExactly(chaoyang)
-        viewModel.goBackTo(0)
-        assertThat(viewModel.state.value.children).containsExactly(beijing, jilin)
-        assertThat(viewModel.state.value.selectedRegion).isNull()
-        coVerify(exactly = 1) { repo.queryCountry("中国") }
-        coVerify(exactly = 1) { repo.queryChildren(beijing) }
+        assertThat(viewModel.state.value.selection?.name).isEqualTo("朝阳区")
+        coVerify(exactly = 0) { catalog.search(any(), any()) }
     }
 
     @Test
-    fun reopeningWithStoredCodesRestoresTheExactDistrictWithoutSearchingByName() = runTest(dispatcher) {
-        val changchun = GaodeDistrict("长春市", "220100", "city")
-        val homonym = GaodeDistrict("朝阳区", "220104", "district")
-        coEvery { fields.getContactRegionPath(42L) } returns listOf(china, jilin, changchun, homonym).map { it.pathKey }
-        coEvery { repo.queryChildren(jilin) } returns listOf(changchun)
-        coEvery { repo.queryChildren(changchun) } returns listOf(homonym)
-        coEvery { repo.queryChildren(homonym) } returns emptyList()
-
-        viewModel.loadInitial("中国", "朝阳区", 42L)
+    fun withoutASavedPathTheSavedRegionNameLocatesAUniqueDistrict() = runTest(dispatcher) {
+        // 已保存路径的中途有一级对不上时，退回按地区名称查找。
+        viewModel.load("中国", currentRegion = "朝阳区", verifiedPath = listOf("100000:中国", "999999:已撤销的省", "110105:朝阳区"))
         advanceUntilIdle()
 
-        assertThat(viewModel.state.value.path).containsExactly(china, jilin, changchun, homonym).inOrder()
-        assertThat(viewModel.state.value.selectedRegion).isEqualTo("朝阳区")
-        coVerify(exactly = 0) { repo.findSavedPath(any(), any()) }
+        assertThat(viewModel.state.value.path).containsExactly(china, beijing, chaoyang).inOrder()
     }
 
     @Test
-    fun overseasSelectionUsesReadablePlaceNamesWithoutSavingProviderCodes() = runTest(dispatcher) {
-        val overseas = GaodeService.Overseas
-        val japan = GaodeDistrict("Japan", "392000000", "country", overseas)
-        val tokyo = GaodeDistrict("Tokyo", "392010000", "province", overseas)
-        val machida = GaodeDistrict("Machida City", "392010300", "city", overseas)
-        coEvery { repo.queryCountry("日本") } returns GaodeQueryResult(japan, listOf(tokyo))
-        coEvery { repo.queryChildren(tokyo) } returns listOf(machida)
-        coEvery { repo.queryChildren(machida) } returns emptyList()
-
-        viewModel.loadInitial("日本", "原有地区", 42L, listOf(japan.pathKey, tokyo.pathKey))
-        advanceUntilIdle()
-        assertThat(viewModel.state.value.selectedRegion).isNull()
-        coVerify(exactly = 0) { fields.getContactRegionPath(any()) }
-        coVerify(exactly = 0) { repo.findSavedPath(any(), any()) }
-        viewModel.pickChild(tokyo)
-        advanceUntilIdle()
-        viewModel.pickChild(machida)
+    fun aSearchResultOpensItsOwnLevelSoTheUserCanGoDeeper() = runTest(dispatcher) {
+        val shenzhen = node("440300", "深圳市", "city")
+        val nanshan = node("440305", "南山区", "district")
+        coEvery { catalog.search(china, "南山") } returns listOf(listOf(shenzhen, nanshan))
+        coEvery { catalog.rows(shenzhen) } returns listOf(RegionRow(nanshan, false))
+        coEvery { catalog.rows(nanshan) } returns emptyList()
+        viewModel.load("中国", currentRegion = null, verifiedPath = emptyList())
         advanceUntilIdle()
 
-        assertThat(viewModel.state.value.selectedRegion).isEqualTo("Tokyo · Machida City")
-        assertThat(viewModel.state.value.selectedDomesticPath).isEmpty()
+        viewModel.search("南山")
+        advanceUntilIdle()
+        assertThat(viewModel.state.value.results.single().map { it.name }).containsExactly("深圳市", "南山区").inOrder()
+
+        viewModel.pickResult(listOf(shenzhen, nanshan))
+        advanceUntilIdle()
+
+        assertThat(viewModel.state.value.query).isEmpty()
+        assertThat(viewModel.state.value.path).containsExactly(china, shenzhen, nanshan).inOrder()
+        assertThat(viewModel.state.value.selection?.name).isEqualTo("南山区")
+        assertThat(viewModel.state.value.rows).isEmpty()
     }
 
     @Test
-    fun childFailureDisablesConfirmation_andRetryLoadsThatSameChild() = runTest(dispatcher) {
-        coEvery { repo.queryChildren(beijing) } returns listOf(chaoyang)
-        coEvery { repo.queryChildren(chaoyang) } throws GaodeException("网络错误") andThen emptyList()
-        viewModel.loadInitial("中国")
+    fun anOverseasSelectionKeepsEveryLevelBelowTheCountryInTheRegionText() = runTest(dispatcher) {
+        val japan = RegionNode(GaodeService.Overseas, "392000000", "日本", "1")
+        val tokyo = RegionNode(GaodeService.Overseas, "392010000", "东京都", "level2")
+        val machida = RegionNode(GaodeService.Overseas, "392010300", "町田市", "level3")
+        coEvery { catalog.domesticStartNode("日本") } returns null
+        coEvery { catalog.overseasCountry("日本", listOf("Japan")) } returns japan
+        coEvery { catalog.rows(japan) } returns listOf(RegionRow(tokyo, true))
+        coEvery { catalog.rows(tokyo) } returns listOf(RegionRow(machida, false))
+        coEvery { catalog.rows(machida) } returns emptyList()
+
+        viewModel.load("日本", currentRegion = null, verifiedPath = emptyList())
         advanceUntilIdle()
-        viewModel.pickChild(beijing)
+        viewModel.pick(RegionRow(tokyo, true))
         advanceUntilIdle()
-        viewModel.pickChild(chaoyang)
-        assertThat(viewModel.state.value.selectedRegion).isNull()
+        assertThat(viewModel.state.value.selection?.name).isEqualTo("东京都")
+        viewModel.pick(RegionRow(machida, false))
         advanceUntilIdle()
-        assertThat(viewModel.state.value.errorMsg).isEqualTo("网络错误")
-        assertThat(viewModel.state.value.path).containsExactly(china, beijing).inOrder()
-        assertThat(viewModel.state.value.selectedRegion).isNull()
+
+        // 海外地区文字带上国家之下的每一级，用「 · 」连接；海外不保存路径。
+        assertThat(viewModel.state.value.selection).isEqualTo(RegionSelection("东京都 · 町田市", emptyList()))
+    }
+
+    @Test
+    fun aFailedLoadShowsTheMessageAndRetryRecovers() = runTest(dispatcher) {
+        coEvery { catalog.rows(china) } throws GaodeException("无法连接高德国内服务") andThen
+            listOf(RegionRow(beijing, true), RegionRow(jilin, true))
+        viewModel.load("中国", currentRegion = null, verifiedPath = emptyList())
+        advanceUntilIdle()
+
+        assertThat(viewModel.state.value.errorMsg).isEqualTo("无法连接高德国内服务")
+        assertThat(viewModel.state.value.loading).isFalse()
+        assertThat(viewModel.state.value.selection).isNull()
 
         viewModel.retry()
         advanceUntilIdle()
-        assertThat(viewModel.state.value.selectedRegion).isEqualTo("朝阳区")
-        coVerify(exactly = 2) { repo.queryChildren(chaoyang) }
-    }
-
-    @Test
-    fun selectingCurrentBreadcrumbAfterChildFailureRestoresItsList() = runTest(dispatcher) {
-        coEvery { repo.queryChildren(beijing) } throws GaodeException("网络错误")
-        viewModel.loadInitial("中国")
-        advanceUntilIdle()
-        viewModel.pickChild(beijing)
-        advanceUntilIdle()
-        assertThat(viewModel.state.value.errorMsg).isNotNull()
-
-        viewModel.goBackTo(0)
 
         assertThat(viewModel.state.value.errorMsg).isNull()
-        assertThat(viewModel.state.value.children).containsExactly(beijing, jilin)
-        coVerify(exactly = 1) { repo.queryCountry("中国") }
+        assertThat(viewModel.state.value.rows).hasSize(2)
     }
 
     @Test
-    fun rootFailureCanBeRetried() = runTest(dispatcher) {
-        coEvery { repo.queryCountry("中国") } throws GaodeException("网络错误") andThen
-            GaodeQueryResult(china, listOf(beijing))
-        viewModel.loadInitial("中国")
-        advanceUntilIdle()
-        assertThat(viewModel.state.value.errorMsg).isEqualTo("网络错误")
+    fun aCountryThatGaodeDoesNotKnowEndsWithAManualFallbackMessage() = runTest(dispatcher) {
+        coEvery { catalog.domesticStartNode("自由填写的地方") } returns null
+        coEvery { catalog.overseasCountry("自由填写的地方", emptyList()) } returns null
 
+        viewModel.load("自由填写的地方", currentRegion = null, verifiedPath = emptyList())
+        advanceUntilIdle()
+
+        assertThat(viewModel.state.value.path).isEmpty()
+        assertThat(viewModel.state.value.errorMsg).contains("没有找到「自由填写的地方」的行政区划")
+    }
+
+    @Test
+    fun afterAChildFailsToLoadTheCurrentLevelCanBeRestoredFromThePath() = runTest(dispatcher) {
+        coEvery { catalog.rows(chaoyang) } throws GaodeException("无法连接高德国内服务")
+        viewModel.load("中国", currentRegion = null, verifiedPath = emptyList())
+        advanceUntilIdle()
+        viewModel.pick(RegionRow(beijing, true))
+        advanceUntilIdle()
+        viewModel.pick(RegionRow(chaoyang, false))
+        advanceUntilIdle()
+
+        // 失败后停在下钻前的那一级：不能提交，但这一级的列表还在。
+        assertThat(viewModel.state.value.errorMsg).isEqualTo("无法连接高德国内服务")
+        assertThat(viewModel.state.value.path).containsExactly(china, beijing).inOrder()
+        assertThat(viewModel.state.value.selection).isNull()
+
+        // 点路径里的最后一级可以收起错误提示，恢复这一级。
+        viewModel.backTo(1)
+        assertThat(viewModel.state.value.errorMsg).isNull()
+        assertThat(viewModel.state.value.selection?.name).isEqualTo("北京市")
+    }
+
+    @Test
+    fun retryAfterAChildFailureLoadsThatSameChild() = runTest(dispatcher) {
+        coEvery { catalog.rows(chaoyang) } throws GaodeException("无法连接高德国内服务")
+        viewModel.load("中国", currentRegion = null, verifiedPath = emptyList())
+        advanceUntilIdle()
+        viewModel.pick(RegionRow(beijing, true))
+        advanceUntilIdle()
+        viewModel.pick(RegionRow(chaoyang, false))
+        advanceUntilIdle()
+
+        coEvery { catalog.rows(chaoyang) } returns emptyList()
         viewModel.retry()
         advanceUntilIdle()
+
         assertThat(viewModel.state.value.errorMsg).isNull()
-        assertThat(viewModel.state.value.children).containsExactly(beijing)
+        assertThat(viewModel.state.value.selection?.name).isEqualTo("朝阳区")
     }
 
     @Test
-    fun responseFromClosedPickerCannotReplaceNewCountry() = runTest(dispatcher) {
-        val oldRequestStarted = CompletableDeferred<Unit>()
-        val oldResponse = CompletableDeferred<GaodeQueryResult>()
-        coEvery { repo.queryCountry("中国") } coAnswers {
-            oldRequestStarted.complete(Unit)
-            withContext(NonCancellable) { oldResponse.await() }
-        }
-        val japan = GaodeDistrict("日本", "392000000", "country", GaodeService.Overseas)
-        val tokyo = GaodeDistrict("东京都", "392010000", "province", GaodeService.Overseas)
-        coEvery { repo.queryCountry("日本") } returns GaodeQueryResult(japan, listOf(tokyo))
+    fun aLateResponseForAClosedCountryCannotReplaceTheNewOne() = runTest(dispatcher) {
+        val japan = RegionNode(GaodeService.Overseas, "392000000", "日本", "1")
+        val pending = CompletableDeferred<List<RegionRow>>()
+        coEvery { catalog.rows(china) } coAnswers { pending.await() }
+        coEvery { catalog.domesticStartNode("日本") } returns null
+        coEvery { catalog.overseasCountry("日本", listOf("Japan")) } returns japan
+        coEvery { catalog.rows(japan) } returns emptyList()
 
-        viewModel.loadInitial("中国")
+        viewModel.load("中国", currentRegion = null, verifiedPath = emptyList())
         runCurrent()
-        assertThat(oldRequestStarted.isCompleted).isTrue()
         viewModel.reset()
-        viewModel.loadInitial("日本")
+        viewModel.load("日本", currentRegion = null, verifiedPath = emptyList())
         advanceUntilIdle()
-        oldResponse.complete(GaodeQueryResult(china, listOf(beijing)))
+        pending.complete(listOf(RegionRow(beijing, true)))
         advanceUntilIdle()
 
         assertThat(viewModel.state.value.path).containsExactly(japan)
-        assertThat(viewModel.state.value.children).containsExactly(tokyo)
         assertThat(viewModel.state.value.loading).isFalse()
     }
+
+    @Test
+    fun aSearchTypedWhileTheCountryIsStillLoadingRunsOnceTheRootIsKnown() = runTest(dispatcher) {
+        val pending = CompletableDeferred<List<RegionRow>>()
+        coEvery { catalog.rows(china) } coAnswers { pending.await() }
+        viewModel.load("中国", currentRegion = null, verifiedPath = emptyList())
+        runCurrent()
+
+        viewModel.search("朝阳区")
+        runCurrent()
+        assertThat(viewModel.state.value.results).isEmpty()
+        pending.complete(listOf(RegionRow(beijing, true), RegionRow(jilin, true)))
+        advanceUntilIdle()
+
+        assertThat(viewModel.state.value.results.single().map { it.name }).containsExactly("北京市", "朝阳区").inOrder()
+    }
+
+    private fun node(adcode: String, name: String, level: String) = RegionNode(GaodeService.Domestic, adcode, name, level)
 }

@@ -12,8 +12,6 @@ import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.account.AccountWriteLocks
 import top.mcxiafeng.badger.data.account.LocalContactMetadata
-import top.mcxiafeng.badger.utils.CountryCatalog
-import java.util.UUID
 import javax.inject.Inject
 
 internal class ContactLocalFieldsRepository @Inject constructor(
@@ -57,10 +55,7 @@ internal class ContactLocalFieldsRepository @Inject constructor(
 
     /** Called inside [withCurrentContact] after the caller has verified its full preview baseline. */
     suspend fun applyConfirmedLocalEdit(current: ContactLocalFields, edit: ContactLocalEdit) {
-        when (edit) {
-            is ContactLocalEdit.Region -> saveRegion(current, edit)
-            is ContactLocalEdit.Species -> saveSpecies(current.contactId, edit.value)
-        }
+        saveRegion(current, edit)
     }
 
     private suspend fun commit(base: ContactLocalFields, edit: ContactLocalEdit): LocalFieldsSaveResult =
@@ -68,19 +63,16 @@ internal class ContactLocalFieldsRepository @Inject constructor(
             if (!isActive()) return@withTransaction LocalFieldsSaveResult.Unavailable
             val current = readCurrent(base.contactId) ?: return@withTransaction LocalFieldsSaveResult.Unavailable
             if (current.identity != base.identity || !edit.matches(base, current)) {
-                Log.d(TAG, "本机字段编辑基线已变化")
+                Log.d(TAG, "国家与地区的编辑基线已变化")
                 return@withTransaction LocalFieldsSaveResult.Conflict(current)
             }
-            when (edit) {
-                is ContactLocalEdit.Region -> saveRegion(current, edit)
-                is ContactLocalEdit.Species -> saveSpecies(current.contactId, edit.value)
-            }
+            saveRegion(current, edit)
             if (!isActive()) throw ContactEditAccountChanged()
             val saved = checkNotNull(readCurrent(base.contactId))
             if (!isActive()) throw ContactEditAccountChanged()
             LocalFieldsSaveResult.Saved(saved)
         }.also { result ->
-            if (result is LocalFieldsSaveResult.Saved) Log.d(TAG, "联系人本机字段事务已提交")
+            if (result is LocalFieldsSaveResult.Saved) Log.d(TAG, "联系人的国家与地区事务已提交")
         }
 
     private suspend fun readCurrent(id: Long): ContactLocalFields? {
@@ -97,7 +89,6 @@ internal class ContactLocalFieldsRepository @Inject constructor(
             region = region,
             pathRecord = path,
             verifiedPath = verifiedPath(id, country, region, path),
-            speciesRecord = metadata.get(LocalContactMetadata.speciesKey(id)),
         )
     }
 
@@ -109,7 +100,7 @@ internal class ContactLocalFieldsRepository @Inject constructor(
         })
     }
 
-    private suspend fun saveRegion(current: ContactLocalFields, edit: ContactLocalEdit.Region) {
+    private suspend fun saveRegion(current: ContactLocalFields, edit: ContactLocalEdit) {
         val now = System.currentTimeMillis()
         val countryChange = apply(current, current.country, edit.country, now)
         val regionChange = apply(current, current.region, edit.region, now)
@@ -162,15 +153,6 @@ internal class ContactLocalFieldsRepository @Inject constructor(
         return changed
     }
 
-    private suspend fun saveSpecies(id: Long, value: String?) {
-        val key = LocalContactMetadata.speciesKey(id)
-        if (value == null) metadata.delete(key)
-        else {
-            require(value.isNotBlank())
-            metadata.put(SyncStateEntity(key, "${UUID.randomUUID()}\n$value"))
-        }
-    }
-
     private fun pathStamp(id: Long, country: LocalRegionPart, region: LocalRegionPart): String {
         val records = listOf(country, region).map { part ->
             part.rows.map { row -> listOf(row.value.id, row.definition.id, row.value.createTime, row.value.updateTime, row.value.value) }
@@ -191,15 +173,16 @@ internal class ContactLocalFieldsRepository @Inject constructor(
         val legacyStamp = "${child.id}:${child.updateTime}\n"
         val keys = when {
             saved.startsWith(stamp) -> saved.removePrefix(stamp).lines()
-            // Old records have no country stamp. Accept a canonical domestic country with the matching root code.
-            parent.value.trim() in CountryCatalog.ALL && saved.startsWith(legacyStamp) -> saved.removePrefix(legacyStamp).lines()
+            // Old records have no country stamp. Accept one of the domestic roots with the matching root code.
+            ChinaRegionRoots.byName(parent.value) != null && saved.startsWith(legacyStamp) -> saved.removePrefix(legacyStamp).lines()
             else -> return emptyList()
         }
         return keys.takeIf { pathMatches(parent.value, child.value, it) }.orEmpty()
     }
 
+    /** 路径离线校验：首项是国家根节点的编码，末项的名称等于地区文本。不访问网络，也不依赖本机缓存。 */
     private fun pathMatches(country: String?, region: String?, keys: List<String>): Boolean {
-        val code = country?.let(CountryCatalog::domesticAdcode) ?: return false
+        val code = country?.let(ChinaRegionRoots::byName)?.adcode ?: return false
         return keys.size > 1 && keys.first().substringBefore(':') == code &&
             keys.last().substringAfter(':', "") == region
     }
@@ -224,10 +207,7 @@ internal data class ContactLocalFields(
     val region: LocalRegionPart,
     val pathRecord: String?,
     val verifiedPath: List<String>,
-    val speciesRecord: String?,
 ) {
-    val species: String? get() = speciesRecord?.substringAfter('\n')
-
     val regionSummary: String?
         get() = (country.rows + region.rows).map { it.value.value }
             .filter(String::isNotBlank).joinToString("\n").ifEmpty { null }
@@ -244,14 +224,14 @@ internal data class LocalRegionRow(val value: ContactFieldValue, val definition:
 /** Omitted entries keep their original bytes. A null value clears one real row; a null ID inserts. */
 internal data class LocalRegionEdit(val rows: Map<Long?, String?> = emptyMap(), val clearAll: Boolean = false)
 
-internal sealed interface ContactLocalEdit {
-    data class Region(val country: LocalRegionEdit, val region: LocalRegionEdit, val path: List<String>) : ContactLocalEdit
-    data class Species(val value: String?) : ContactLocalEdit
-
-    fun matches(before: ContactLocalFields, current: ContactLocalFields): Boolean = when (this) {
-        is Region -> before.country == current.country && before.region == current.region && before.pathRecord == current.pathRecord
-        is Species -> before.speciesRecord == current.speciesRecord
-    }
+/** 国家与地区的一次编辑；基线不一致时由调用方重新读取后再提交。 */
+internal data class ContactLocalEdit(
+    val country: LocalRegionEdit,
+    val region: LocalRegionEdit,
+    val path: List<String>,
+) {
+    fun matches(before: ContactLocalFields, current: ContactLocalFields): Boolean =
+        before.country == current.country && before.region == current.region && before.pathRecord == current.pathRecord
 }
 
 internal sealed interface LocalFieldsSaveResult {

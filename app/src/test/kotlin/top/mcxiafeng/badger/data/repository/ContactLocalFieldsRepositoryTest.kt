@@ -16,7 +16,6 @@ import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.ContactField
 import top.mcxiafeng.badger.data.ContactFieldValue
-import top.mcxiafeng.badger.data.CustomField
 import top.mcxiafeng.badger.data.SyncStateEntity
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.account.LocalContactMetadata
@@ -37,7 +36,6 @@ class ContactLocalFieldsRepositoryTest {
     fun seed() = runTest {
         accounts = AccountStore(RuntimeEnvironment.getApplication())
         repository = ContactLocalFieldsRepository(db, accounts.current(), accounts)
-        LocalContactMetadata.installContactTriggers(db.openHelper.writableDatabase)
         contactId = db.contactDao().insertContact(Contact(name = "测试联系人", createTime = 100, updateTime = 100))
         countryId = db.contactFieldDao().insertField(ContactField(fieldName = "国家", fieldKey = "country", isSystem = true))
         regionId = db.contactFieldDao().insertField(ContactField(fieldName = "地区", fieldKey = "region", isSystem = true))
@@ -56,7 +54,7 @@ class ContactLocalFieldsRepositoryTest {
         assertThat(before.region.rows.map { it.value.id }).containsExactly(blank, protected).inOrder()
         assertThat(before.regionSummary).isEqualTo(" Deutschland \n日本\n山城")
 
-        val edit = ContactLocalEdit.Region(LocalRegionEdit(mapOf(second to "Réunion")), LocalRegionEdit(), emptyList())
+        val edit = ContactLocalEdit(LocalRegionEdit(mapOf(second to "Réunion")), LocalRegionEdit(), emptyList())
         assertThat(repository.save(before, edit)).isInstanceOf(LocalFieldsSaveResult.Saved::class.java)
         val after = current()
         assertThat(after.country.rows.map { it.value.id to it.value.value })
@@ -71,7 +69,7 @@ class ContactLocalFieldsRepositoryTest {
         insert(regionId, "旧地区")
         val before = current()
         val incoming = insert(regionId, "远端新增")
-        val clear = ContactLocalEdit.Region(LocalRegionEdit(), LocalRegionEdit(clearAll = true), emptyList())
+        val clear = ContactLocalEdit(LocalRegionEdit(), LocalRegionEdit(clearAll = true), emptyList())
         assertThat(repository.save(before, clear)).isInstanceOf(LocalFieldsSaveResult.Conflict::class.java)
         assertThat(current().region.rows.last().value.id).isEqualTo(incoming)
         val fresh = current()
@@ -86,7 +84,7 @@ class ContactLocalFieldsRepositoryTest {
         val country = insert(countryId, "中国")
         val region = insert(regionId, "朝阳区")
         val before = current()
-        val edit = ContactLocalEdit.Region(LocalRegionEdit(mapOf(country to "日本")),
+        val edit = ContactLocalEdit(LocalRegionEdit(mapOf(country to "日本")),
             LocalRegionEdit(mapOf(region to null)), emptyList())
         val raw = db.openHelper.writableDatabase
         raw.execSQL("CREATE TRIGGER reject_region_delete BEFORE DELETE ON contact_field_values " +
@@ -105,10 +103,8 @@ class ContactLocalFieldsRepositoryTest {
         val country = insert(countryId, "中国")
         val region = insert(regionId, "朝阳区")
         val path = listOf("100000:中国", "110000:北京市", "110105:朝阳区")
-        val savePath = ContactLocalEdit.Region(LocalRegionEdit(), LocalRegionEdit(), path)
+        val savePath = ContactLocalEdit(LocalRegionEdit(), LocalRegionEdit(), path)
         repository.save(current(), savePath)
-        assertThat(current().verifiedPath).containsExactlyElementsIn(path).inOrder()
-        repository.save(current(), ContactLocalEdit.Species("赤狐"))
         assertThat(current().verifiedPath).containsExactlyElementsIn(path).inOrder()
 
         val existing = current().country.rows.single().value
@@ -120,33 +116,14 @@ class ContactLocalFieldsRepositoryTest {
     }
 
     @Test
-    fun customNamesAndLocalSpeciesHaveIndependentLifetimes() = runTest {
-        val custom = db.customFieldDao().insertCustomField(CustomField(fieldName = "种族", fieldType = "text", options = ""))
-        db.contactFieldValueDao().insertFieldValue(ContactFieldValue(contactId = contactId, customFieldId = custom, value = "旧自定义值"))
-        repository.save(current(), ContactLocalEdit.Species("赤狐"))
-        assertThat(current().species).isEqualTo("赤狐")
-        assertThat(db.contactFieldValueDao().getFieldValuesByContactOnce(contactId).single().value).isEqualTo("旧自定义值")
-        repository.save(current(), ContactLocalEdit.Species(null))
-        assertThat(current().species).isNull()
-        repository.save(current(), ContactLocalEdit.Species("狼狐"))
-        val oldContact = checkNotNull(db.contactDao().getContactById(contactId))
-        db.contactDao().deleteContact(oldContact)
-        db.contactDao().insertContact(oldContact.copy(createTime = oldContact.createTime + 1))
-        assertThat(current().species).isNull()
-        repository.save(current(), ContactLocalEdit.Species("龙"))
-        db.contactDao().insertContact(oldContact.copy(name = "另一位联系人"))
-        assertThat(current().species).isNull()
-    }
-
-    @Test
     fun rapidSwitchBackInvalidatesTheOldEditorEvenWithTheSameAccountAndRow() = runTest {
         val before = current()
         accounts.activateRemote("server-1", "user-1", "epoch-1", "云端账号", "https://example.com")
         accounts.switchToLocal()
-        val edit = ContactLocalEdit.Species("狼狐")
+        val edit = ContactLocalEdit(LocalRegionEdit(), LocalRegionEdit(mapOf(null to "狼狐")), emptyList())
         assertThat(repository.save(before, edit)).isEqualTo(LocalFieldsSaveResult.Unavailable)
         repository = ContactLocalFieldsRepository(db, accounts.current(), accounts)
-        assertThat(current().species).isNull()
+        assertThat(current().region.rows).isEmpty()
     }
 
     @Test
@@ -171,7 +148,7 @@ class ContactLocalFieldsRepositoryTest {
             }
             assertThat(switch.isCompleted).isFalse()
             val save = async(start = CoroutineStart.UNDISPATCHED) {
-                repository.save(before, ContactLocalEdit.Species("狼狐"))
+                repository.save(before, ContactLocalEdit(LocalRegionEdit(), LocalRegionEdit(mapOf(null to "狼狐")), emptyList()))
             }
             assertThat(save.isCompleted).isFalse()
             switch to save
@@ -180,7 +157,7 @@ class ContactLocalFieldsRepositoryTest {
         assertThat(queued.second.await()).isEqualTo(LocalFieldsSaveResult.Unavailable)
         accounts.switchToLocal()
         repository = ContactLocalFieldsRepository(db, accounts.current(), accounts)
-        assertThat(current().species).isNull()
+        assertThat(current().region.rows).isEmpty()
     }
 
     @Test
@@ -190,7 +167,7 @@ class ContactLocalFieldsRepositoryTest {
         val release = CompletableDeferred<Unit>()
         val write = async {
             repository.withCurrentContact(initial, unavailable = false) { contact ->
-                repository.applyConfirmedLocalEdit(contact, ContactLocalEdit.Species("赤狐"))
+                repository.applyConfirmedLocalEdit(contact, ContactLocalEdit(LocalRegionEdit(), LocalRegionEdit(mapOf(null to "赤狐")), emptyList()))
                 completing.complete(Unit)
                 release.await()
                 true
@@ -208,7 +185,8 @@ class ContactLocalFieldsRepositoryTest {
         assertThat(write.await()).isTrue()
         switch.await()
         assertThat(repository.isActive()).isFalse()
-        assertThat(db.syncStateDao().get(LocalContactMetadata.speciesKey(contactId))).endsWith("赤狐")
+        // 账号已切换：仓库读取会返回 null，这里直接核对库里的值。
+        assertThat(db.contactFieldValueDao().getFieldValuesByContactOnce(contactId).single().value).isEqualTo("赤狐")
     }
 
     @Test

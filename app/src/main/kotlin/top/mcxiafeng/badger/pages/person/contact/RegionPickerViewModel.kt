@@ -13,160 +13,183 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import top.mcxiafeng.badger.data.repository.FieldRepository
-import top.mcxiafeng.badger.data.repository.GaodeDistrict
 import top.mcxiafeng.badger.data.repository.GaodeException
-import top.mcxiafeng.badger.data.repository.GaodeRegionRepository
+import top.mcxiafeng.badger.data.repository.RegionCatalogStore
+import top.mcxiafeng.badger.data.repository.RegionNode
+import top.mcxiafeng.badger.data.repository.RegionRow
 import top.mcxiafeng.badger.data.repository.GaodeService
 import javax.inject.Inject
 
+/** 选定后写进联系人的地区文字，以及国内区划从国家根节点开始的路径键。 */
+internal data class RegionSelection(val name: String, val path: List<String>)
+
+private const val OVERSEAS_SEPARATOR = " · "
+private const val NOT_FOUND = "没有找到「%s」的行政区划，可手动填写"
+
 @Immutable
-data class RegionPickerState(
+internal data class RegionPickerState(
     val loading: Boolean = false,
     val errorMsg: String? = null,
-    val path: List<GaodeDistrict> = emptyList(),
-    val children: List<GaodeDistrict> = emptyList(),
-    val savedRegionUnresolved: Boolean = false,
+    /** 从国家根节点到当前节点的路径；为空表示还没有定位到起点。 */
+    val path: List<RegionNode> = emptyList(),
+    val rows: List<RegionRow> = emptyList(),
+    val query: String = "",
+    /** 每条结果是从国家根节点的下一级到命中节点的路径。 */
+    val results: List<List<RegionNode>> = emptyList(),
 ) {
-    val selectedRegion: String?
-        get() {
-            if (path.size <= 1 || loading || errorMsg != null) return null
-            return if (path.first().service == GaodeService.Overseas) {
-                path.drop(1).joinToString(" · ") { it.name }
-            } else path.last().name
+    /** 当前选中的地区：国家根节点之下的最后一级。加载中或出错时为 null。 */
+    val selection: RegionSelection?
+        get() = path.drop(1).lastOrNull()?.takeIf { !loading && errorMsg == null }?.let { node ->
+            val belowCountry = path.drop(1)
+            if (node.service == GaodeService.Overseas) {
+                // 海外没有保存路径，地区文字里带上国家之下的每一级。
+                RegionSelection(belowCountry.joinToString(OVERSEAS_SEPARATOR, transform = RegionNode::name), emptyList())
+            } else {
+                RegionSelection(node.name, path.map(RegionNode::key))
+            }
         }
-
-    val selectedDomesticPath: List<String>
-        get() = if (selectedRegion != null && path.all { it.service == GaodeService.Domestic }) {
-            path.map(GaodeDistrict::pathKey)
-        } else emptyList()
-
-    val needsManualInput: Boolean
-        get() = !loading && (errorMsg != null || savedRegionUnresolved || (path.size == 1 && children.isEmpty()))
 }
 
+/**
+ * 按行政区划逐级选择地区。区划数据来自 [RegionCatalogStore]：
+ * 本机有缓存时直接展开，没有的层级在用户选择时向高德获取。
+ */
 @HiltViewModel
-class RegionPickerViewModel @Inject constructor(
-    private val repo: GaodeRegionRepository,
-    private val fields: FieldRepository,
+internal class RegionPickerViewModel @Inject constructor(
+    private val catalog: RegionCatalogStore,
 ) : ViewModel() {
     private val _state = MutableStateFlow(RegionPickerState())
     val state: StateFlow<RegionPickerState> = _state.asStateFlow()
-    private val levels = mutableListOf<Level>()
-    private var requestJob: Job? = null
-    private var retryLoad: (() -> Unit)? = null
+    /** 路径上每一级的下级列表，与 [RegionPickerState.path] 一一对应。 */
+    private val levels = mutableListOf<List<RegionRow>>()
+    private var navigateJob: Job? = null
+    private var searchJob: Job? = null
+    private var retry: (() -> Unit)? = null
 
-    fun loadInitial(
-        countryName: String,
-        currentRegion: String? = null,
-        contactId: Long? = null,
-        verifiedPath: List<String>? = null,
-        allowSavedNameLookup: Boolean = true,
-    ) {
+    /** 打开时定位到这个国家：已保存的路径、已保存的地区名称能匹配上时直接展开到那里，否则停在国家根节点。 */
+    fun load(country: String, currentRegion: String?, verifiedPath: List<String>) {
         reset()
-        loadLevels {
-            val result = repo.queryCountry(countryName.trim())
-            val root = result.top ?: throw GaodeException("高德没有返回该国家或地区的区划，请手动填写")
-            val rootLevel = Level(root, result.children)
-            val name = currentRegion?.trim()?.takeIf { it.isNotEmpty() }
-            when {
-                name == null || rootLevel.children.isEmpty() || root.service == GaodeService.Overseas -> listOf(rootLevel)
-                !allowSavedNameLookup -> restoreSavedPath(rootLevel, verifiedPath.orEmpty(), name) ?: listOf(rootLevel)
-                else -> restoreLevels(countryName.trim(), name, contactId, rootLevel, verifiedPath)
+        retry = { open(country, currentRegion, verifiedPath) }
+        open(country, currentRegion, verifiedPath)
+    }
+
+    private fun open(country: String, currentRegion: String?, verifiedPath: List<String>) {
+        navigateJob?.cancel()
+        _state.update { it.copy(loading = true, errorMsg = null) }
+        navigateJob = viewModelScope.launch {
+            try {
+                val domestic = catalog.domesticStartNode(country)
+                val root = domestic ?: overseasStart(country) ?: throw GaodeException(NOT_FOUND.format(country))
+                val saved = verifiedPath.takeIf { domestic != null && it.size > 1 }.orEmpty()
+                val restored = restore(root, saved) ?: currentRegion?.trim()?.takeIf(String::isNotEmpty)
+                    ?.let { name -> catalog.search(root, name).firstOrNull { it.last().name == name } }
+                    ?.let { listOf(root) + it }
+                navigate(listOf(root) + restored.orEmpty().drop(1))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(e)
             }
         }
     }
 
-    private suspend fun restoreLevels(
-        country: String,
-        region: String,
-        contactId: Long?,
-        root: Level,
-        verifiedPath: List<String>?,
-    ): List<Level> {
-        val saved = verifiedPath ?: contactId?.let { fields.getContactRegionPath(it) }.orEmpty()
-        restoreSavedPath(root, saved, region)?.let { return it }
-        val legacy = repo.findSavedPath(country, region).mapNotNull { result ->
-            result.top?.let { Level(it, result.children) }
+    /** 进入并选中这一行。上一次进入失败后，列表里其余的条目仍然可以选。 */
+    fun pick(row: RegionRow) {
+        val current = _state.value
+        if (current.loading) return
+        navigate(current.path + row.node)
+    }
+
+    /**
+     * 回到路径中的某一级。进入下级失败后，点最后一级（也就是当前位置）会收起错误提示、恢复这一级的列表。
+     */
+    fun backTo(index: Int) {
+        val current = _state.value
+        if (current.loading || index !in current.path.indices) return
+        if (index == current.path.lastIndex && current.errorMsg == null) return
+        retry = null
+        _state.value = current.copy(path = current.path.take(index + 1), rows = levels[index], errorMsg = null)
+        Log.d(TAG, "返回到路径中的第 ${index + 1} 级")
+    }
+
+    fun search(query: String) {
+        _state.update { it.copy(query = query) }
+        searchJob?.cancel()
+        val root = _state.value.path.firstOrNull() ?: return
+        searchJob = viewModelScope.launch {
+            val results = catalog.search(root, query)
+            ensureActive()
+            _state.update { it.copy(results = results) }
         }
-        val leaf = legacy.lastOrNull() ?: return listOf(root.copy(savedRegionUnresolved = true))
-        return legacy.dropLast(1) + leaf.copy(children = repo.queryChildren(leaf.district))
     }
 
-    private suspend fun restoreSavedPath(root: Level, keys: List<String>, name: String): List<Level>? {
-        if (keys.size < 2 || keys.first() != root.district.pathKey) return null
-        val restored = mutableListOf(root)
-        for (key in keys.drop(1)) {
-            val district = restored.last().children.singleOrNull { it.pathKey == key } ?: return null
-            restored.add(Level(district, repo.queryChildren(district)))
-        }
-        return restored.takeIf { it.last().district.name == name }
-    }
-
-    fun pickChild(district: GaodeDistrict) {
-        val current = state.value
-        if (current.loading || current.errorMsg != null || district !in current.children) return
-        loadLevels { listOf(Level(district, repo.queryChildren(district))) }
-    }
-
-    fun goBackTo(index: Int) {
-        val current = state.value
-        if (current.loading || index !in levels.indices) return
-        if (index == levels.lastIndex && current.errorMsg == null && !current.savedRegionUnresolved) return
-        levels.subList(index + 1, levels.size).clear()
-        if (current.savedRegionUnresolved) levels[index] = levels[index].copy(savedRegionUnresolved = false)
-        retryLoad = null
-        showCurrentLevel()
+    /** 选中一条搜索结果：路径展开到它，列表显示它的下级，可以继续往下选。 */
+    fun pickResult(result: List<RegionNode>) {
+        val current = _state.value
+        val root = current.path.firstOrNull() ?: return
+        searchJob?.cancel()
+        _state.update { it.copy(query = "", results = emptyList()) }
+        navigate(listOf(root) + result)
     }
 
     fun retry() {
-        if (!state.value.loading) retryLoad?.invoke()
+        if (!_state.value.loading) retry?.invoke()
     }
 
     fun reset() {
-        requestJob?.cancel()
-        requestJob = null
-        retryLoad = null
+        navigateJob?.cancel()
+        searchJob?.cancel()
+        retry = null
         levels.clear()
         _state.value = RegionPickerState()
     }
 
-    private fun loadLevels(load: suspend () -> List<Level>) {
-        retryLoad = { loadLevels(load) }
+    private suspend fun overseasStart(country: String): RegionNode? {
+        val aliases = OverseasCountryCatalog.sorted.sorted.firstOrNull { it.label == country }?.aliases.orEmpty()
+        return catalog.overseasCountry(country, aliases)
+    }
+
+    /** 已保存的路径按编码逐级匹配本机缓存；任何一级对不上都返回 null。 */
+    private suspend fun restore(root: RegionNode, saved: List<String>): List<RegionNode>? {
+        if (saved.isEmpty() || saved.first().substringBefore(':') != root.adcode) return null
+        var node = root
+        val path = mutableListOf(root)
+        for (key in saved.drop(1)) {
+            node = catalog.rows(node).singleOrNull { it.node.adcode == key.substringBefore(':') }?.node ?: return null
+            path += node
+        }
+        return path.takeIf { it.size > 1 }
+    }
+
+    private fun navigate(nodes: List<RegionNode>) {
+        retry = { navigate(nodes) }
+        navigateJob?.cancel()
         _state.update { it.copy(loading = true, errorMsg = null) }
-        requestJob = viewModelScope.launch {
+        navigateJob = viewModelScope.launch {
             try {
-                val loaded = load()
+                val loaded = nodes.map { catalog.rows(it) }
                 ensureActive()
+                levels.clear()
                 levels.addAll(loaded)
-                retryLoad = null
-                showCurrentLevel()
+                _state.update { it.copy(path = nodes, rows = loaded.last(), loading = false) }
+                retry = null
+                Log.d(TAG, "已展开行政区划，层级=${nodes.size}，下级数量=${loaded.last().size}")
+                // 加载期间输入的搜索词，等国家根节点确定后补查一次。
+                if (_state.value.query.isNotBlank()) search(_state.value.query)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ensureActive()
-                Log.w(TAG, "地区层级加载失败，类型=${e.javaClass.simpleName}")
-                val message = (e as? GaodeException)?.message ?: "加载地区失败，请重试或手动填写"
-                _state.update { it.copy(loading = false, errorMsg = message) }
+                fail(e)
             }
         }
     }
 
-    private fun showCurrentLevel() {
-        Log.d(TAG, "地区选择层级=${levels.size}")
-        val current = levels.last()
-        _state.value = RegionPickerState(
-            path = levels.map { it.district },
-            children = current.children,
-            savedRegionUnresolved = current.savedRegionUnresolved,
-        )
+    private fun fail(e: Exception) {
+        // 高德的错误信息不含 Key，可以原样记录；其他异常只记录类型。
+        val message = (e as? GaodeException)?.message
+        Log.w(TAG, "行政区划加载失败，类型=${e.javaClass.simpleName}，信息=$message")
+        _state.update { it.copy(loading = false, errorMsg = message ?: "加载行政区划失败，请重试") }
     }
-
-    private data class Level(
-        val district: GaodeDistrict,
-        val children: List<GaodeDistrict>,
-        val savedRegionUnresolved: Boolean = false,
-    )
 
     private companion object {
         const val TAG = "RegionPickerViewModelTester"

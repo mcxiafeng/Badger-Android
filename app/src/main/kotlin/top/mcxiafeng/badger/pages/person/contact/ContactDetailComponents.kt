@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
@@ -37,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -48,6 +51,7 @@ import top.mcxiafeng.badger.data.ContactFieldDisplay
 import top.mcxiafeng.badger.data.PlatformEntry
 import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.ocr.FIELD_DEF_MAP
+import top.mcxiafeng.badger.ocr.SPECIES_FIELD_KEY
 import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.SkeletonBox
 import top.mcxiafeng.badger.ui.components.SkeletonListPlaceholder
@@ -160,6 +164,11 @@ internal fun ContactDetailPageContent(
     onPlatformEdit: () -> Unit = {},
     onPlatformSync: () -> Unit = {},
     onPlatformDelete: () -> Unit = {},
+    // 列表状态由页面级上提，早退进编辑器再返回时保留滚动位置。
+    listState: LazyListState = rememberLazyListState(),
+    // 种族/地区格在选择页或编辑器关闭后接收键盘与无障碍焦点。
+    speciesFocusRequester: FocusRequester? = null,
+    regionFocusRequester: FocusRequester? = null,
 ) {
     if (isLoading) {
         // 联系人按 id 异步查库：延迟窗口内留白，超时才亮骨架，避免快速查库闪屏
@@ -180,6 +189,7 @@ internal fun ContactDetailPageContent(
                 .fillMaxSize()
                 
                 .then(contentModifier),
+            state = listState,
             contentPadding = PaddingValues(
                 // [修复防御]: 删除头图后,需要让 LazyColumn 顶部避开 Scaffold 注入的
                 // TopAppBar 区域(top 内含 status bar + TopAppBar 高度)。否则
@@ -282,13 +292,15 @@ internal fun ContactDetailPageContent(
                 }
             }
 
-            // ========== 基础信息网格：种族与国家/地区同格展示本机字段 ==========
+            // ========== 基础信息网格：性别 / 生日 / 种族取自字段值，地区格展示已保存的国家与地区 ==========
             if (showBasicInfo) {
                 item(key = "basic_info") {
                     BasicInfoCard(
                         fields = systemFields,
                         localState = localState,
                         onCellClick = onBasicInfoCellClick,
+                        speciesFocusRequester = speciesFocusRequester,
+                        regionFocusRequester = regionFocusRequester,
                     )
                 }
             }
@@ -455,8 +467,8 @@ private fun ContactCreationTime(createTime: Long) {
     )
 }
 
-/** 基础信息 4 个 fieldKey(与 SYSTEM_FIELDS 顺序对应) */
-private val BASIC_INFO_FIELD_KEYS = setOf("gender", "birthday", "country", "region")
+/** 基础信息卡的 fieldKey：已在 2x2 小卡中展示，不再重复出现在下方「联系方式」分组。 */
+private val BASIC_INFO_FIELD_KEYS = setOf("gender", "birthday", SPECIES_FIELD_KEY, "country", "region")
 private val PLATFORM_FIELD_KEYS = top.mcxiafeng.badger.ocr.PLATFORM_FIELD_KEYS
 
 /**
