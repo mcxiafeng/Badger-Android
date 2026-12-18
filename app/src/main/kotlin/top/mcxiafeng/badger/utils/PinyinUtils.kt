@@ -22,27 +22,17 @@ object PinyinUtils {
      * 使用 ICU Transliterator 将汉字转拼音，覆盖率远超手工 Map。
      * 降级策略：ICU 不可用时回退到 Map 查表。
      */
-    fun getPinyinInitial(char: Char): String {
-        // 英文字母直接返回
-        if (char in 'A'..'Z') return char.toString()
-        if (char in 'a'..'z') return char.uppercase()
+    fun getPinyinInitial(char: Char): String =
+        latinSyllable(char)?.first()?.uppercaseChar()?.toString() ?: "#"
 
-        // 尝试 ICU Transliterator
-        if (transliterator != null) {
-            val pinyin = transliterator!!.transliterate(char.toString())
-            // Han-Latin 返回带声调拼音如 "Ài"，需去声调再取首字母
-            val stripped = Normalizer.normalize(pinyin, Normalizer.Form.NFD)
-                .filter { it in 'A'..'Z' || it in 'a'..'z' }
-            if (stripped.isNotEmpty()) {
-                return stripped.first().uppercaseChar().toString()
-            }
-        }
-
-        // 非汉字字符归入 #
-        if (!isChinese(char)) return "#"
-
-        // ICU 转写失败（汉字但无法识别），仍归入 #
-        return "#"
+    /**
+     * 整词的拼音检索信息：连写拼音与逐字首字母。
+     *
+     * 例如「狐狸」→ full = "huli"、initials = "HL"；得不到拉丁字母的字符（数字、标点）被忽略。
+     */
+    fun getPinyinText(text: String): PinyinText {
+        val syllables = text.mapNotNull(::latinSyllable)
+        return PinyinText(full = syllables.joinToString(""), initials = syllables.map { it.first() }.joinToString(""))
     }
 
     /**
@@ -55,13 +45,19 @@ object PinyinUtils {
             ?: "#"
     }
 
-    /**
-     * 判断是否为汉字
-     */
-    private fun isChinese(char: Char): Boolean {
-        val block = Character.UnicodeBlock.of(char)
-        return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS
-                || block == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS
-                || block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A
+    /** 单字对应的去声调小写拼音；无法得到拉丁字母时返回 null。 */
+    private fun latinSyllable(char: Char): String? {
+        if (char in 'A'..'Z') return char.lowercaseChar().toString()
+        if (char in 'a'..'z') return char.toString()
+
+        // Han-Latin 返回带声调拼音如 "Ài"，需去声调
+        val pinyin = transliterator?.transliterate(char.toString()) ?: return null
+        return Normalizer.normalize(pinyin, Normalizer.Form.NFD)
+            .filter { it in 'A'..'Z' || it in 'a'..'z' }
+            .lowercase()
+            .ifEmpty { null }
     }
 }
+
+/** [PinyinUtils.getPinyinText] 的结果：连写拼音与逐字首字母。 */
+data class PinyinText(val full: String, val initials: String)

@@ -11,24 +11,20 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
-import top.mcxiafeng.badger.utils.CountryCatalog
 import top.mcxiafeng.badger.utils.EncryptedPrefs
 
-enum class GaodeService(val label: String, internal val preferenceKey: String, internal val testCountry: String) {
-    Domestic("国内", "api_key", "中国"),
-    Overseas("海外", "overseas_api_key", "日本");
-
-    companion object {
-        internal fun forCatalogCountry(country: String): GaodeService? = when {
-            country !in CountryCatalog.ALL -> null
-            CountryCatalog.domesticAdcode(country) != null -> Domestic
-            else -> Overseas
-        }
-    }
+/** 高德的两套行政区划服务，各自的 Key 与接口相互独立。 */
+enum class GaodeService(val label: String, internal val preferenceKey: String) {
+    Domestic("国内", "api_key"),
+    Overseas("海外", "overseas_api_key");
 }
 
-/** 高德配置和请求可安全向用户显示的错误。 */
-internal class GaodeException(message: String) : IllegalStateException(message)
+/**
+ * 高德配置和请求可安全向用户显示的错误。
+ *
+ * [smallerRetryMayHelp] 为 true 表示失败可能与单次请求的数据量有关，换一种更小的请求还有机会成功。
+ */
+internal class GaodeException(message: String, val smallerRetryMayHelp: Boolean = false) : IllegalStateException(message)
 
 @Singleton
 class GaodeConfig internal constructor(openPrefs: () -> SharedPreferences) {

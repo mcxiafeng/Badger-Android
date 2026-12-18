@@ -25,6 +25,7 @@ import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
+import top.mcxiafeng.badger.data.account.AccountDatabaseDefaults
 import top.mcxiafeng.badger.data.account.LocalContactMetadata
 import top.mcxiafeng.badger.data.sync.workspaceTransaction
 import top.mcxiafeng.badger.utils.EncryptedPrefs
@@ -237,10 +238,10 @@ class LocalBackupManager @Inject constructor(
                 if (!options.resolvedOrLegacy().fullDataClone) {
                     raw.execSQL("DELETE FROM sync_state")
                 } else {
-                    raw.execSQL("DELETE FROM sync_state WHERE `key` LIKE ? OR `key` = ?",
-                        arrayOf(LocalContactMetadata.SPECIES_PREFIX + "%", LocalContactMetadata.EDITOR_GENERATION))
+                    // 编辑器代数只对本机有意义，恢复时会重新生成。
+                    raw.execSQL("DELETE FROM sync_state WHERE `key` = ?", arrayOf(LocalContactMetadata.EDITOR_GENERATION))
                 }
-                // The archive contains SQLite file bytes. Compact to remove deleted local-only text from free pages.
+                // The archive contains SQLite file bytes. Compact so deleted rows don't linger in free pages.
                 raw.execSQL("VACUUM")
             } finally {
                 raw.close()
@@ -533,13 +534,9 @@ class LocalBackupManager @Inject constructor(
         val restoreSyncState = sameAccount && options.resolvedOrLegacy().fullDataClone
         workspaceTransaction(db) {
             val sql = db.openHelper.writableDatabase
-            val retainedSpecies = if (sameAccount && options.contactsData == true) {
-                matchingLocalSpecies(sql, archive.rows["contacts"].orEmpty())
-            } else emptyList()
             TABLE_DELETE_ORDER.filter { it in selected }.forEach { table ->
                 if (table == "sync_state" && options.contactsData != true) {
-                    sql.execSQL("DELETE FROM sync_state WHERE `key` NOT LIKE ? AND `key` != ?",
-                        arrayOf(LocalContactMetadata.SPECIES_PREFIX + "%", LocalContactMetadata.EDITOR_GENERATION))
+                    sql.execSQL("DELETE FROM sync_state WHERE `key` != ?", arrayOf(LocalContactMetadata.EDITOR_GENERATION))
                 } else {
                     sql.execSQL("DELETE FROM $table")
                 }
@@ -553,41 +550,19 @@ class LocalBackupManager @Inject constructor(
                 archive.rows[table].orEmpty().forEach rowLoop@{ row ->
                     pathColumns.forEach { column -> rewritePathColumn(row, column, rewrite) }
                     if (table == "sync_state") {
-                        val key = row.get("key")?.asString.orEmpty()
-                        if (key.startsWith(LocalContactMetadata.SPECIES_PREFIX) ||
-                            key == LocalContactMetadata.EDITOR_GENERATION) return@rowLoop
+                        if (row.get("key")?.asString == LocalContactMetadata.EDITOR_GENERATION) return@rowLoop
                         rewriteSyncStateRow(row, targetRoot, rewrite)
                     }
                     sql.insertRow(table, row)
                 }
             }
             if (options.contactsData == true) {
-                val metadata = db.syncStateDao()
-                retainedSpecies.forEach { metadata.put(it) }
-                metadata.put(SyncStateEntity(LocalContactMetadata.EDITOR_GENERATION, UUID.randomUUID().toString()))
-                Log.d(TAG, "联系人备份已替换，旧草稿失效，保留本机种族=${retainedSpecies.size}")
+                db.syncStateDao().put(SyncStateEntity(LocalContactMetadata.EDITOR_GENERATION, UUID.randomUUID().toString()))
+                Log.d(TAG, "联系人备份已替换，旧草稿失效")
             }
             restoreSequences(sql, archive.sequences, selected)
-        }
-    }
-
-    private fun matchingLocalSpecies(sql: SupportSQLiteDatabase, archivedContacts: List<JsonObject>): List<SyncStateEntity> {
-        val archivedById = archivedContacts.associateBy { it.get("id").asLong }
-        return sql.query(
-            "SELECT c.id, c.createTime, s.`key`, s.value FROM contacts c " +
-                "JOIN sync_state s ON s.`key` = ? || c.id",
-            arrayOf(LocalContactMetadata.SPECIES_PREFIX),
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    val archived = archivedById[cursor.getLong(0)] ?: continue
-                    val createdAt = cursor.getLong(1)
-                    // Import never reads species from the archive. Only reattach a live value to a positively matched row.
-                    if (createdAt > 0 && archived.get("createTime").asLong == createdAt) {
-                        add(SyncStateEntity(cursor.getString(2), cursor.getString(3)))
-                    }
-                }
-            }
+            // 旧备份里没有后来新增的内置字段（如种族），恢复后补齐，否则这些字段要等下次打开数据库才能使用。
+            if (options.contactsData == true) AccountDatabaseDefaults.ensureDefaults(sql)
         }
     }
 

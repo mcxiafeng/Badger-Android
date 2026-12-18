@@ -17,7 +17,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.data.AppDatabase
-import top.mcxiafeng.badger.data.SyncStateEntity
 import top.mcxiafeng.badger.data.account.AccountContext
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountScope
@@ -197,30 +196,39 @@ class LocalBackupManagerTest {
         assertThat(sql.query("SELECT COUNT(*) FROM tags WHERE id = 9").use { it.moveToFirst(); it.getLong(0) }).isEqualTo(1)
     }
 
-    // Robolectric 将测试方法名写入目录名，Windows 下还要留出 SQLite 辅助文件后缀的空间。
     @Test
-    fun backupKeepsLocalSpecies() = runTest {
+    fun backupCarriesSpeciesLikeOtherFieldValues() = runTest {
         val scope = accounts.current()
         seedBusinessData(scope)
-        val dao = databases.open(scope).syncStateDao()
-        val speciesKey = LocalContactMetadata.speciesKey(1)
-        val species = "no-backup-species-fixture"
-        dao.put(SyncStateEntity(speciesKey, species))
+        val sql = sqlOf(scope)
+        val speciesField = sql.query("SELECT id FROM contact_fields WHERE fieldKey = 'species'").use { it.moveToFirst(); it.getLong(0) }
+        sql.execSQL("INSERT INTO contact_field_values (contactId, fieldId, value, createTime, updateTime) VALUES (1, ?, '赤狐', 1, 1)",
+            arrayOf<Any>(speciesField))
         val archive = exportArchive()
-        val database = zipEntries(archive).getValue(ENTRY_DATABASE)
+        sql.execSQL("UPDATE contact_field_values SET value = '改名后' WHERE contactId = 1 AND fieldId = $speciesField")
 
-        assertThat(String(database, Charsets.ISO_8859_1)).doesNotContain(species)
-        assertThat(dao.get(speciesKey)).isEqualTo(species)
-        sqlOf(scope).execSQL("UPDATE contacts SET name = '改名后' WHERE id = 1")
-        val replacedKey = LocalContactMetadata.speciesKey(2)
-        sqlOf(scope).execSQL("UPDATE contacts SET name = '另一位联系人', createTime = 2 WHERE id = 2")
-        dao.put(SyncStateEntity(replacedKey, "not-the-same-contact"))
         manager.restore(ByteArrayInputStream(archive))
 
-        assertThat(dao.get(speciesKey)).isEqualTo(species)
-        assertThat(dao.get(replacedKey)).isNull()
-        assertThat(dao.get(LocalContactMetadata.EDITOR_GENERATION)).isNotNull()
-        assertThat(dao.get("water/observed")).isEqualTo("r7")
+        val restored = sql.query("SELECT value FROM contact_field_values WHERE contactId = 1 AND fieldId = ?", arrayOf<Any>(speciesField))
+            .use { it.moveToFirst(); it.getString(0) }
+        assertThat(restored).isEqualTo("赤狐")
+    }
+
+    @Test
+    fun restoreFromArchiveWithoutSpeciesRecreatesTheField() = runTest {
+        val scope = accounts.current()
+        seedBusinessData(scope)
+        val sql = sqlOf(scope)
+        // 模拟种族字段出现之前导出的备份：归档里没有 species 的字段定义。
+        sql.execSQL("DELETE FROM contact_fields WHERE fieldKey = 'species'")
+        val archive = exportArchive()
+        val definitions = { sql.query("SELECT COUNT(*) FROM contact_fields WHERE fieldKey = 'species'").use { it.moveToFirst(); it.getLong(0) } }
+        assertThat(definitions()).isEqualTo(0)
+
+        manager.restore(ByteArrayInputStream(archive))
+
+        // 恢复后立即可用，不需要等下次打开数据库。
+        assertThat(definitions()).isEqualTo(1)
     }
 
     @Test

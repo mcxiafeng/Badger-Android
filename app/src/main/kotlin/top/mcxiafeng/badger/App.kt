@@ -347,6 +347,8 @@ private fun AppRoutes(
                 onNavigateToAvatar = { contactId ->
                     navController.pushUnique(Route.ContactAvatar(contactId))
                 },
+                // 地区编辑页里「配置高德地图 Key」直接进入高德设置，返回后回到正在编辑的联系人。
+                onOpenGaodeSettings = { navController.pushUnique(Route.SettingsSubPage(SettingsPage.Gaode)) },
                 localFieldsViewModel = hiltViewModel<ContactLocalFieldsViewModel>(),
                 onRefreshData = {
                     // 从名片夹或待办搜索进入详情时，刷新数据但保留来源 Tab。

@@ -6,78 +6,80 @@ import top.mcxiafeng.badger.data.ContactField
 import top.mcxiafeng.badger.data.ContactFieldValue
 import top.mcxiafeng.badger.data.repository.ContactLocalFields
 import top.mcxiafeng.badger.data.repository.ContactLocalIdentity
-import top.mcxiafeng.badger.data.repository.GaodeService
 import top.mcxiafeng.badger.data.repository.LocalRegionPart
 import top.mcxiafeng.badger.data.repository.LocalRegionRow
 
 class LocalFieldDraftTest {
     @Test
-    fun changingCountryAndChoosingRefillRequiresAnEditedRegion() {
-        val draft = original().update(RegionPart.Country, COUNTRY_ID, "日本")
-            .copy(existingRegion = ExistingRegionChoice.Edit)
-
-        assertThat(draft.needsNewRegion).isTrue()
-        assertThat(draft.valid).isFalse()
-        assertThat(draft.regionInput(REGION_ID)).isNull()
-        assertThat(draft.base.region.rows.single().value.value).isEqualTo("朝阳区")
-        assertThat(draft.update(RegionPart.Region, REGION_ID, " ").valid).isFalse()
-        val sameAsOriginal = draft.update(RegionPart.Region, REGION_ID, "朝阳区")
-        assertThat(sameAsOriginal.regionInput(REGION_ID)).isEqualTo("朝阳区")
-        assertThat(sameAsOriginal.valid).isFalse()
-        assertThat(sameAsOriginal.regionToSave.rows).isEmpty()
-        val filled = draft.update(RegionPart.Region, REGION_ID, "東京都")
-        assertThat(filled.valid).isTrue()
-        assertThat(filled.regionToSave.rows).containsEntry(REGION_ID, "東京都")
-    }
-
-    @Test
-    fun countryChoicesDoNotDiscardTheUnsubmittedRegionText() {
-        val draft = original().update(RegionPart.Region, REGION_ID, "東京都")
+    fun changingCountryKeepsExistingRegionTextAndOnlyInvalidatesVerifiedPath() {
+        val draft = LocalFieldDraft(snapshot(), path = listOf("北京市", "朝阳区"))
             .update(RegionPart.Country, COUNTRY_ID, "日本")
-        val keep = draft.copy(existingRegion = ExistingRegionChoice.Keep)
-        val clear = keep.copy(existingRegion = ExistingRegionChoice.Clear)
-        val edit = clear.copy(existingRegion = ExistingRegionChoice.Edit)
 
-        assertThat(keep.regionToSave.rows).isEmpty()
-        assertThat(clear.regionToSave.clearAll).isTrue()
-        assertThat(edit.regionToSave.rows).containsEntry(REGION_ID, "東京都")
-        assertThat(edit.regionInput(REGION_ID)).isEqualTo("東京都")
-        assertThat(edit.valid).isTrue()
-        val cleared = edit.update(RegionPart.Region, REGION_ID, null)
-        assertThat(cleared.isCleared(RegionPart.Region, REGION_ID)).isTrue()
-        val undone = cleared.undoClear(RegionPart.Region, REGION_ID)
-        assertThat(undone.regionInput(REGION_ID)).isNull()
-        assertThat(undone.isCleared(RegionPart.Region, REGION_ID)).isFalse()
+        assertThat(draft.countryChangedWithExistingRegion).isTrue()
+        assertThat(draft.regionInput(REGION_ID)).isEqualTo("朝阳区")
+        assertThat(draft.path).isEmpty()
+        assertThat(draft.valid).isTrue()
+
+        val edited = draft.update(RegionPart.Region, REGION_ID, "東京都")
+        assertThat(edited.countryChangedWithExistingRegion).isFalse()
+        assertThat(edited.regionInput(REGION_ID)).isEqualTo("東京都")
+        assertThat(edited.valid).isTrue()
     }
 
     @Test
-    fun regionLookupUsesTheDraftCountryAndRespectsTheExistingRegionDecision() {
-        val original = original()
-        assertThat(original.gaodeService).isEqualTo(GaodeService.Domestic)
+    fun manualRegionTextCanBeClearedAndRestored() {
+        val draft = LocalFieldDraft(snapshot())
+        val cleared = draft.clearAll(RegionPart.Region)
+        assertThat(cleared.regionInput(REGION_ID)).isNull()
+        assertThat(cleared.region.clearAll).isTrue()
+        assertThat(cleared.valid).isTrue()
+
+        val restored = cleared.undo(RegionPart.Region)
+        assertThat(restored.region.clearAll).isFalse()
+        assertThat(restored.regionInput(REGION_ID)).isEqualTo("朝阳区")
+    }
+
+    @Test
+    fun blankInputExplainsWhyTheDraftCannotBeSaved() {
+        val invalid = LocalFieldDraft(snapshot()).update(RegionPart.Region, REGION_ID, " ")
+        assertThat(invalid.valid).isFalse()
+        assertThat(invalid.validationReason).isEqualTo("此项不能为空，请填写或选择")
+    }
+
+    @Test
+    fun regionLookupUsesWhateverCountryIsCurrentlyWritten() {
+        val original = LocalFieldDraft(snapshot())
+        assertThat(original.lookupCountry).isEqualTo("中国")
 
         val overseas = original.update(RegionPart.Country, COUNTRY_ID, "日本")
-        assertThat(overseas.gaodeService).isNull()
-        val ready = overseas.copy(existingRegion = ExistingRegionChoice.Edit)
-        assertThat(ready.gaodeService).isEqualTo(GaodeService.Overseas)
-        assertThat(ready.gaodeCountry).isEqualTo("日本")
-        assertThat(original.update(RegionPart.Country, COUNTRY_ID, "中国香港")
-            .copy(existingRegion = ExistingRegionChoice.Edit).gaodeService).isEqualTo(GaodeService.Domestic)
-        assertThat(original.update(RegionPart.Country, COUNTRY_ID, "手填的上层地区")
-            .copy(existingRegion = ExistingRegionChoice.Edit).gaodeService).isNull()
+        assertThat(overseas.lookupCountry).isEqualTo("日本")
+        assertThat(overseas.regionInput(REGION_ID)).isEqualTo("朝阳区")
+
+        // 目录里没有的写法同样可以按行政区划选择，由高德按名称查找。
+        assertThat(original.update(RegionPart.Country, COUNTRY_ID, "手填的上层地区").lookupCountry).isEqualTo("手填的上层地区")
+        assertThat(original.clearAll(RegionPart.Country).lookupCountry).isNull()
     }
 
-    private fun original(): LocalFieldDraft {
-        val snapshot = ContactLocalFields(
-            contactId = CONTACT_ID,
-            identity = ContactLocalIdentity(1, null),
-            country = part(COUNTRY_ID, "country", "中国"),
-            region = part(REGION_ID, "region", "朝阳区"),
-            pathRecord = null,
-            verifiedPath = emptyList(),
-            speciesRecord = null,
-        )
-        return LocalFieldDraft(snapshot, LocalEditor.Region)
+    @Test
+    fun choosingACountryFromTheCatalogOnlyChangesTheDraft() {
+        val empty = snapshot().copy(country = LocalRegionPart(emptyList(), emptyList()), verifiedPath = emptyList())
+        assertThat(LocalFieldDraft(empty).dirty).isFalse()
+
+        val picked = LocalFieldDraft(empty).update(RegionPart.Country, null, "日本")
+        assertThat(picked.dirty).isTrue()
+        assertThat(picked.valid).isTrue()
+        assertThat(picked.text(RegionPart.Country, null)).isEqualTo("日本")
+        assertThat(picked.regionInput(REGION_ID)).isEqualTo("朝阳区")
     }
+
+    private fun snapshot(): ContactLocalFields = ContactLocalFields(
+        contactId = CONTACT_ID,
+        identity = ContactLocalIdentity(1, null),
+        country = part(COUNTRY_ID, "country", "中国"),
+        region = part(REGION_ID, "region", "朝阳区"),
+        pathRecord = null,
+        verifiedPath = listOf("北京市", "朝阳区"),
+    )
 
     private fun part(id: Long, key: String, text: String): LocalRegionPart {
         val definition = ContactField(id = id, fieldName = key, fieldKey = key, isSystem = true)

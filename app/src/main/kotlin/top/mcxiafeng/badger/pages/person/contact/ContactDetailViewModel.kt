@@ -66,13 +66,19 @@ class ContactDetailViewModel @Inject constructor(
     private val suggestionRepository: SearchSuggestionRepository,
 ) : ViewModel() {
 
-    /** 更新基础信息后重新加载联系人，让详情和列表使用已提交的值。 */
-    fun updateBasicInfoField(contactId: Long, fieldKey: String, newValue: String) {
-        saveBasicInfo(contactId) {
+    /** 更新基础信息后重新加载联系人；[onResult] 在保存结束后告知是否成功。 */
+    fun updateBasicInfoField(contactId: Long, fieldKey: String, newValue: String, onResult: ((Boolean) -> Unit)? = null) =
+        saveBasicInfo(contactId, onResult) {
             fieldRepository.updateFieldValueByKey(contactId, fieldKey, newValue)
             repository.bumpContact(contactId)
         }
-    }
+
+    /** 清除某个基础信息字段的全部取值（如种族），成功时提示已清空。 */
+    fun clearBasicInfoField(contactId: Long, fieldKey: String, clearedLabel: String, onResult: ((Boolean) -> Unit)? = null) =
+        saveBasicInfo(contactId, onResult, successMessage = "已清空$clearedLabel") {
+            val definitionId = checkNotNull(fieldRepository.getFieldByKey(fieldKey)) { "ContactField with key='$fieldKey' not found" }.id
+            fieldRepository.getFieldValuesByContactOnce(contactId).filter { it.fieldId == definitionId }.forEach { fieldRepository.deleteFieldValue(it) }
+        }
 
     fun refreshAfterRegionSave(contactId: Long) = refreshSavedFields(contactId, "地区")
 
@@ -93,20 +99,23 @@ class ContactDetailViewModel @Inject constructor(
         }
     }
 
-    private fun saveBasicInfo(contactId: Long, save: suspend () -> Unit) {
-        viewModelScope.launch {
-            try {
-                save()
-                repository.getContactWithFieldsById(contactId)?.let { _contactWithFields.value = it }
-                _events.send(ContactDetailEvent.ShowToast("已更新"))
-                _events.send(ContactDetailEvent.RefreshData)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("ContactDetailViewModelTester", "更新联系人基础信息失败", e)
-                _events.send(ContactDetailEvent.ShowToast("更新失败，请重试"))
-            }
+    private fun saveBasicInfo(
+        contactId: Long, onResult: ((Boolean) -> Unit)? = null, successMessage: String = "已更新", save: suspend () -> Unit,
+    ) = viewModelScope.launch {
+        val saved = try {
+            save()
+            repository.getContactWithFieldsById(contactId)?.let { _contactWithFields.value = it }
+            _events.send(ContactDetailEvent.ShowToast(successMessage))
+            _events.send(ContactDetailEvent.RefreshData)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("ContactDetailViewModelTester", "更新联系人基础信息失败", e)
+            _events.send(ContactDetailEvent.ShowToast("更新失败，请重试"))
+            false
         }
+        onResult?.invoke(saved)
     }
 
     private val _contactWithFields = MutableStateFlow<ContactWithFields?>(null)

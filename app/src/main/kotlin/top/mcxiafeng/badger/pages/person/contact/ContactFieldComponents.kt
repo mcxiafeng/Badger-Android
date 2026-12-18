@@ -227,4 +227,4 @@ internal fun SectionCard(
     }
 }
 
-// 基础信息卡已迁移至 ContactBasicInfoCard.kt：支持种族与国家/地区同格展示本机字段。
+// 基础信息卡已迁移至 ContactBasicInfoCard.kt：性别 / 生日 / 种族取自字段值，地区格展示已保存的国家与地区。
