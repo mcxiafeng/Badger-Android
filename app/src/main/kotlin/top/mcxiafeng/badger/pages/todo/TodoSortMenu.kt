@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,7 +72,7 @@ internal fun TodoMoreMenu(
             open = true
             Log.d(TAG, "Opened task more menu")
         }, enabled = enabled, minWidth = BadgerSize.minimumTouchTarget,
-            minHeight = BadgerSize.minimumTouchTarget) { Icon(Icons.Default.MoreHoriz, "更多待办操作") }
+            minHeight = BadgerSize.minimumTouchTarget) { Icon(Icons.Default.MoreVert, "更多待办操作") }
         OverlayListPopup(show = open, popupModifier = Modifier.testTag(MORE_MENU_WINDOW_TAG),
             alignment = PopupPositionProvider.Align.End, onDismissRequest = close) {
             TodoMoreOptions(sort, open && sorting, menuSurface, onManageTypes = { close(); onManageTypes() },
