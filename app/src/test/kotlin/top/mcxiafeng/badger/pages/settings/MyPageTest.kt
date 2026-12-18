@@ -25,8 +25,6 @@ import coil3.annotation.DelicateCoilApi
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.unmockkObject
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -34,7 +32,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.AppTheme
-import top.mcxiafeng.badger.network.ShortLinkService
 import top.mcxiafeng.badger.data.AppearanceMode
 import top.mcxiafeng.badger.data.AppearancePreferences
 import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
@@ -308,19 +305,14 @@ class MyPageTest {
     }
 
     @Test
-    fun repeatedNfcSettingsRequest_opensOnlyOnePageAndCanReopenAfterBack() {
-        mockkObject(ShortLinkService)
-        try {
-            // Robolectric does not provide AndroidKeyStore. Use an unconfigured short-link account.
-            every { ShortLinkService.getApiKey(any()) } returns ""
-            verifyNfcNavigation()
-        } finally {
-            unmockkObject(ShortLinkService)
-        }
+    fun repeatedSubPageRequest_opensOnlyOnePageAndCanReopenAfterBack() {
+        // NFC 设置页的 ViewModel 由 Hilt 注入，这个测试宿主没有 Hilt 环境，无法渲染；
+        // 这里验证的是设置页的导航去重，所以改用从同一个设置页进入、不依赖 Hilt 的「AI 配置」页。
+        verifyRepeatedNavigation(SettingsPageRoute.AiOcr, "AI 配置")
     }
 
-    private fun verifyNfcNavigation() {
-        val nfcRoute = Route.SettingsSubPage(SettingsPageRoute.NfcSettings)
+    private fun verifyRepeatedNavigation(page: SettingsPageRoute, entryTitle: String) {
+        val nfcRoute = Route.SettingsSubPage(page)
         lateinit var controller: NavController
         val appContext = ApplicationProvider.getApplicationContext<Context>()
         // 本测试宿主是普通 ComponentActivity，无 Hilt 图；SettingsSubPage 的
@@ -358,7 +350,8 @@ class MyPageTest {
             }
         }
         repeat(2) {
-            compose.onNodeWithText("NFC 设置").performClick()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(entryTitle))
+            compose.onNodeWithText(entryTitle).performClick()
             compose.runOnIdle {
                 assertThat(controller.backStack.toList()).containsExactly(Route.MainTabs, Route.Settings, nfcRoute).inOrder()
             }
