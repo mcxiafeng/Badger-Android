@@ -43,8 +43,12 @@ private const val DISABLED_ACCENT_BLEND = 0.60f
 private const val DARK_ACCENT_SATURATION_SCALE = 0.45f
 private const val DARK_ACCENT_MIN_VALUE = 0.9f
 
-/** 浅色主题下强调色同时用作前景文字，亮度过高会失去对比，按需压暗到该上限。 */
-private const val LIGHT_ACCENT_MAX_LUMINANCE = 0.25f
+/**
+ * 浅色主题下强调色同时用作小号文字，亮度过高会失去对比，按需压暗到该上限。
+ * 上限按 WCAG 的 4.5:1 反推：白色背景上文字亮度需不超过 0.183，
+ * 应用最浅的灰色表面 #F7F7F7（亮度 0.93）上需不超过 (0.93 + 0.05) / 4.5 − 0.05 ≈ 0.168。
+ */
+private const val LIGHT_ACCENT_MAX_LUMINANCE = 0.167f
 private const val LIGHT_ACCENT_SEARCH_STEPS = 12
 
 /** 超过该亮度视为浅色强调，前景改用深色，避免白字与浅底对比不足。 */
