@@ -17,6 +17,7 @@ import top.mcxiafeng.badger.data.repository.FieldRepository
 import top.mcxiafeng.badger.data.repository.GaodeDistrict
 import top.mcxiafeng.badger.data.repository.GaodeException
 import top.mcxiafeng.badger.data.repository.GaodeRegionRepository
+import top.mcxiafeng.badger.data.repository.GaodeService
 import javax.inject.Inject
 
 @Immutable
@@ -28,7 +29,17 @@ data class RegionPickerState(
     val savedRegionUnresolved: Boolean = false,
 ) {
     val selectedRegion: String?
-        get() = path.lastOrNull()?.name?.takeIf { path.size > 1 && !loading && errorMsg == null }
+        get() {
+            if (path.size <= 1 || loading || errorMsg != null) return null
+            return if (path.first().service == GaodeService.Overseas) {
+                path.drop(1).joinToString(" · ") { it.name }
+            } else path.last().name
+        }
+
+    val selectedDomesticPath: List<String>
+        get() = if (selectedRegion != null && path.all { it.service == GaodeService.Domestic }) {
+            path.map(GaodeDistrict::pathKey)
+        } else emptyList()
 
     val needsManualInput: Boolean
         get() = !loading && (errorMsg != null || savedRegionUnresolved || (path.size == 1 && children.isEmpty()))
@@ -45,20 +56,35 @@ class RegionPickerViewModel @Inject constructor(
     private var requestJob: Job? = null
     private var retryLoad: (() -> Unit)? = null
 
-    fun loadInitial(countryName: String, currentRegion: String? = null, contactId: Long? = null) {
+    fun loadInitial(
+        countryName: String,
+        currentRegion: String? = null,
+        contactId: Long? = null,
+        verifiedPath: List<String>? = null,
+        allowSavedNameLookup: Boolean = true,
+    ) {
         reset()
         loadLevels {
             val result = repo.queryCountry(countryName.trim())
             val root = result.top ?: throw GaodeException("高德没有返回该国家或地区的区划，请手动填写")
             val rootLevel = Level(root, result.children)
             val name = currentRegion?.trim()?.takeIf { it.isNotEmpty() }
-            if (name == null || rootLevel.children.isEmpty()) listOf(rootLevel)
-            else restoreLevels(countryName.trim(), name, contactId, rootLevel)
+            when {
+                name == null || rootLevel.children.isEmpty() || root.service == GaodeService.Overseas -> listOf(rootLevel)
+                !allowSavedNameLookup -> restoreSavedPath(rootLevel, verifiedPath.orEmpty(), name) ?: listOf(rootLevel)
+                else -> restoreLevels(countryName.trim(), name, contactId, rootLevel, verifiedPath)
+            }
         }
     }
 
-    private suspend fun restoreLevels(country: String, region: String, contactId: Long?, root: Level): List<Level> {
-        val saved = contactId?.let { fields.getContactRegionPath(it) }.orEmpty()
+    private suspend fun restoreLevels(
+        country: String,
+        region: String,
+        contactId: Long?,
+        root: Level,
+        verifiedPath: List<String>?,
+    ): List<Level> {
+        val saved = verifiedPath ?: contactId?.let { fields.getContactRegionPath(it) }.orEmpty()
         restoreSavedPath(root, saved, region)?.let { return it }
         val legacy = repo.findSavedPath(country, region).mapNotNull { result ->
             result.top?.let { Level(it, result.children) }

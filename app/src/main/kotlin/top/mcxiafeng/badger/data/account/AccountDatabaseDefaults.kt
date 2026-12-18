@@ -18,6 +18,7 @@ internal object AccountDatabaseDefaults : RoomDatabase.Callback() {
     override fun onOpen(db: SupportSQLiteDatabase) {
         ensureDefaults(db)
         dropLegacyFtsTriggers(db)
+        LocalContactMetadata.installContactTriggers(db)
     }
 
     private fun seedDefaults(db: SupportSQLiteDatabase) {

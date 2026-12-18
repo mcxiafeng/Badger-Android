@@ -345,12 +345,8 @@ suspend fun executeImport(
                         val freshContact = contactRepository.getContactById(existing.id) ?: existing
                         val updatedAvatarUrl = if (freshContact.avatarUrl.isNullOrBlank() && !contactConflict.contactExport.avatarUrl.isNullOrBlank()) contactConflict.contactExport.avatarUrl else freshContact.avatarUrl
                         contactRepository.updateContact(freshContact.copy(avatarUrl = updatedAvatarUrl, updateTime = System.currentTimeMillis()))
-                        val existingFieldMap = fieldRepository.getFieldValueMapByContact(existing.id)
-                        for (fieldExport in contactConflict.contactExport.fields) {
-                            if (existingFieldMap.containsKey(fieldExport.fieldKey)) continue
-                            val field = fieldKeyMap[fieldExport.fieldKey] ?: continue
-                            fieldRepository.insertFieldValue(ContactFieldValue(contactId = existing.id, fieldId = field.id, value = fieldExport.value))
-                        }
+                        fieldRepository.mergeMissingImportedFields(existing.id,
+                            contactConflict.contactExport.fields.map { it.fieldKey to it.value })
                         val existingPlatformKeys = contactRepository.getContactPlatformKeys(existing.id)
                         contactConflict.contactExport.platforms?.forEach { (key, entry) ->
                             if (key in existingPlatformKeys) return@forEach
@@ -546,12 +542,8 @@ suspend fun importContactsToCollection(
                 val freshContact = contactRepository.getContactById(existing.id) ?: existing
                 val updatedAvatarUrl = if (freshContact.avatarUrl.isNullOrBlank() && !contactConflict.contactExport.avatarUrl.isNullOrBlank()) contactConflict.contactExport.avatarUrl else freshContact.avatarUrl
                 contactRepository.updateContact(freshContact.copy(avatarUrl = updatedAvatarUrl, updateTime = System.currentTimeMillis()))
-                val existingFieldMap = fieldRepository.getFieldValueMapByContact(existing.id)
-                for (fieldExport in contactConflict.contactExport.fields) {
-                    if (existingFieldMap.containsKey(fieldExport.fieldKey)) continue
-                    val field = fieldKeyMap[fieldExport.fieldKey] ?: continue
-                    fieldRepository.insertFieldValue(ContactFieldValue(contactId = existing.id, fieldId = field.id, value = fieldExport.value))
-                }
+                fieldRepository.mergeMissingImportedFields(existing.id,
+                    contactConflict.contactExport.fields.map { it.fieldKey to it.value })
                 val existingPlatformKeys = contactRepository.getContactPlatformKeys(existing.id)
                 contactConflict.contactExport.platforms?.forEach { (key, entry) ->
                     if (key in existingPlatformKeys) return@forEach

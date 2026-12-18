@@ -74,13 +74,23 @@ class ContactDetailViewModel @Inject constructor(
         }
     }
 
-    fun updateCountry(contactId: Long, country: String) {
-        saveBasicInfo(contactId) { fieldRepository.updateContactCountry(contactId, country) }
-    }
+    fun refreshAfterRegionSave(contactId: Long) = refreshSavedFields(contactId, "地区")
 
-    fun updateRegion(contactId: Long, country: String?, name: String, path: List<String>) {
-        val countryName = country?.trim()?.ifEmpty { null }
-        saveBasicInfo(contactId) { fieldRepository.updateContactRegion(contactId, countryName, name, path) }
+    private fun refreshSavedFields(contactId: Long, savedLabel: String) {
+        contactLoadJob?.cancel()
+        contactLoadJob = viewModelScope.launch {
+            try {
+                val fresh = checkNotNull(repository.getContactWithFieldsById(contactId))
+                ensureActive()
+                if (activeContactId == contactId) _contactWithFields.value = fresh
+                Log.d("ContactDetailViewModelTester", "已保存字段，详情已刷新")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("ContactDetailViewModelTester", "已保存字段，详情刷新失败，类别=${e.javaClass.simpleName}")
+                if (activeContactId == contactId) _events.send(ContactDetailEvent.ShowToast("${savedLabel}已保存，详情刷新失败"))
+            }
+        }
     }
 
     private fun saveBasicInfo(contactId: Long, save: suspend () -> Unit) {

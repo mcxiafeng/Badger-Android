@@ -395,6 +395,9 @@ private fun backupWarningText(preview: BackupPreview): String {
     }
     return buildString {
         append("覆盖导入将替换「${preview.targetAccountName}」的$scope，此操作不可撤销。建议先导出当前数据。")
+        if (preview.options.contactsData == true) {
+            append("种族只存于此设备，备份不包含此项。覆盖时，仅保留同账号下可核对为同一联系人的本机种族，其余会被清除。")
+        }
         if (untouched.isNotEmpty()) append("未包含在备份中的${untouched.joinToString("、")}保持不变。")
     }
 }

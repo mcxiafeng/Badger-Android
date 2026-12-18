@@ -75,7 +75,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * @param onRefreshData 数据变更后的刷新回调（可选，用于通知外部刷新列表）
  */
 @Composable
-fun ContactDetailPage(
+internal fun ContactDetailPage(
     contactId: Long,
     onBack: () -> Unit,
     onRefreshData: (() -> Unit)? = null,
@@ -83,6 +83,7 @@ fun ContactDetailPage(
     onNavigateToEdit: (Long) -> Unit = {},
     onNavigateToAvatar: (Long) -> Unit = {},
     viewModel: ContactDetailViewModel = hiltViewModel(),
+    localFieldsViewModel: ContactLocalFieldsViewModel? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -95,6 +96,8 @@ fun ContactDetailPage(
     val aiTagCandidates by viewModel.aiTagCandidates.collectAsState()
     val aiTagLoading by viewModel.aiTagLoading.collectAsState()
     val aiTagError by viewModel.aiTagError.collectAsState()
+    // 本机字段（种族 / 国家与地区）状态
+    val localState = localFieldsViewModel?.state?.collectAsState()?.value
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showContextMenu by remember { mutableStateOf(false) }
@@ -298,13 +301,12 @@ fun ContactDetailPage(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         Log.d("ContactDetailPageTester", "详情页恢复，重读平台资料")
         viewModel.loadContact(contactId)
+        localFieldsViewModel?.load(contactId)
     }
 
     val topAppBarScrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
     val contact = contactWithFields?.contact
     val fields = contactWithFields?.fieldValues ?: emptyList()
-
-    val currentCountryName = fields.firstOrNull { it.fieldKey == "country" }?.value
 
     // 头像位图（异步加载）：本地 avatarPath 优先，其次远程 avatarUrl
     var avatarBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -348,6 +350,15 @@ fun ContactDetailPage(
     }.collectAsState(initial = emptyList())
     val contactCollectionIds by remember(contactCollectionIdsList) {
         mutableStateOf(contactCollectionIdsList.toSet())
+    }
+
+    // 本机字段编辑器打开时整页切换为编辑器；关闭后回到下方详情布局。
+    val localDraft = localState?.draft
+    if (localState != null && localDraft != null && localFieldsViewModel != null) {
+        ContactLocalFieldsEditor(localState, localDraft, localFieldsViewModel) {
+            viewModel.refreshAfterRegionSave(contactId)
+        }
+        return
     }
 
     Scaffold(
@@ -522,9 +533,16 @@ fun ContactDetailPage(
                 viewModel.generateAiTags(contactId)
             },
             onBasicInfoCellClick = { fieldKey, currentValue ->
-                basicInfoEditField = fieldKey
-                basicInfoEditCurrent = currentValue
+                when (fieldKey) {
+                    "region" -> localFieldsViewModel?.open(contactId, LocalEditor.Region)
+                    "species" -> localFieldsViewModel?.open(contactId, LocalEditor.Species)
+                    else -> {
+                        basicInfoEditField = fieldKey
+                        basicInfoEditCurrent = currentValue
+                    }
+                }
             },
+            localState = localState,
             selectedPlatformKey = selectedPlatform?.first,
             onDismissPlatformActions = dismissActions,
             onPlatformCopy = platformCopyAction,
@@ -534,7 +552,7 @@ fun ContactDetailPage(
         )
     }
 
-    // 基础信息编辑 Dialog(性别 / 生日 / 国家 / 地区) —— 详情页直接编辑
+    // 基础信息编辑 Dialog(性别 / 生日) —— 详情页直接编辑；国家/地区与种族走 ContactLocalFieldsEditor
     GenderPickerDialog(
         show = basicInfoEditField == "gender",
         current = basicInfoEditCurrent,
@@ -550,26 +568,6 @@ fun ContactDetailPage(
         onDismiss = { basicInfoEditField = null },
         onConfirm = { value ->
             viewModel.updateBasicInfoField(contactId, "birthday", value)
-            basicInfoEditField = null
-        },
-    )
-    CountryPickerDialog(
-        show = basicInfoEditField == "country",
-        current = basicInfoEditCurrent,
-        onDismiss = { basicInfoEditField = null },
-        onConfirm = { name ->
-            viewModel.updateCountry(contactId, name)
-            basicInfoEditField = null
-        },
-    )
-    RegionPickerDialog(
-        show = basicInfoEditField == "region",
-        current = basicInfoEditCurrent,
-        countryName = currentCountryName,
-        contactId = contactId,
-        onDismiss = { basicInfoEditField = null },
-        onConfirm = { value, path ->
-            viewModel.updateRegion(contactId, currentCountryName, value, path)
             basicInfoEditField = null
         },
     )
