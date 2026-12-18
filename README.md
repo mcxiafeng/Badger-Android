@@ -103,6 +103,16 @@
 
 Den 本地首次签名会自动生成仓库外的 `~/.android/badger-den.keystore` 并在后续复用。Foxfire / Trail / Hearth 的本地签名需要 `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 环境变量；`BADGER_RELEASE_DATE=YYYY-MM-DD` 可固定分发版本的选期日期；未设置时本地 Gradle 使用 UTC+8 当前日，不会自动执行 Actions 的日/周选源。本地构建不创建 Release，未配置分发签名时可能生成未签名 APK。
 
+### 模拟器验收
+
+先启动 Android 模拟器，安装要验收的 Den APK，并将 `agent-device` 加入 PATH。在 ZCode 的项目工作流中运行 `badger-emulator-acceptance`，或从仓库根运行：
+
+```bash
+python -I -B tools/emulator_acceptance.py
+```
+
+同时运行多台模拟器时，用 `--serial emulator-5554` 指定目标。固定场景覆盖「我的 → 设置 → UI 设置 → 系统返回」，运行无需子 Agent。每次在 `.zcode/emulator-acceptance/` 保存一份验收报告、截图和语义断言证据；手动运行时可用 `--output <目录>` 改到别处，工作流则要求输出留在默认目录。
+
 ## 发布渠道（维护者）
 
 主分支是唯一发布来源。Foxfire 每日 UTC+8 23:30 选取前一完整自然日最后一个 master first-parent 提交，无提交则跳过；Trail 每周六 UTC+8 09:30 从滚动 Foxfire 清单按窗口内最新成功日更的同一 SHA 重建；Hearth 手动授权，准备时冻结来源 SHA，输入版本必须与 master 的 `VERSION_NAME` 一致。Tag 推送不触发发布。

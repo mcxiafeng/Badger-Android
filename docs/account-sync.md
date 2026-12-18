@@ -76,7 +76,7 @@ FTS、拼音、图片缓存等派生内容在本机重建。文件路径和本�
 
 新增 `data/account`、`network/auth`、`data/sync`、`network/sync`、`pages/account` 的 JVM/Room/受控 HTTP/Compose semantics 测试，配合既有业务回归和服务端 schema 2 真实 HTTP/备份恢复测试。
 
-以实际执行报告为准；编译、语义测试和静态审查不能代替人工目视验收。项目禁止设备截图。
+以实际执行报告为准。视觉用截图或目视核对，账号隔离、冲突和同步结果结合交互、语义、数据或日志验证。
 
 ### 扩展闭环验证（2026-11-22）
 
