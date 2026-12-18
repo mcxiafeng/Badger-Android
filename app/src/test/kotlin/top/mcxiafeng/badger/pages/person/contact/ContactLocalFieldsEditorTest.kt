@@ -5,7 +5,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -46,19 +45,18 @@ class ContactLocalFieldsEditorTest {
     private val editor = mockk<ContactLocalFieldsViewModel>()
 
     @Test
-    fun theSaveIconStaysDisabledUntilSomethingChangesAndThenSaves() {
+    fun theSaveIconRespondsEvenWhenNothingChangedAndThenSaves() {
         mount()
 
-        compose.onNodeWithContentDescription("保存").assertHasNoClickAction()
         compose.onNodeWithText("保存").assertDoesNotExist()
+        compose.onNodeWithContentDescription("保存").assertHasClickAction().performClick()
+        coVerify(exactly = 1) { editor.save(any()) }
 
         compose.onNodeWithText("选择国家或地区").performClick()
         compose.onNodeWithContentDescription("返回").performClick()
-        compose.onNodeWithContentDescription("保存").assertHasNoClickAction()
-
         compose.runOnIdle { change { it.update(RegionPart.Country, null, "日本") } }
         compose.onNodeWithContentDescription("保存").assertHasClickAction().performClick()
-        coVerify(exactly = 1) { editor.save(any()) }
+        coVerify(exactly = 2) { editor.save(any()) }
     }
 
     @Test

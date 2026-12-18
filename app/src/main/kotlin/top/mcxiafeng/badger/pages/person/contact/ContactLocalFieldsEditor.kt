@@ -120,7 +120,7 @@ private fun EditorPage(
     onConfigureGaode: () -> Unit,
 ) {
     Scaffold(modifier = Modifier.contactForeground(true), topEffects = false, topBar = {
-        EditorTopBar(state.busy, draft.dirty && draft.valid && state.conflict == null && !state.unavailable, onLeave) {
+        EditorTopBar(state.busy, draft.valid && state.conflict == null && !state.unavailable, onLeave) {
             // The current EditText callback already supplied the composing text to the draft.
             // Keep input focus on a failed save so the user can make corrections in place.
             Log.d(TAG, "已请求保存国家与地区")
@@ -192,7 +192,7 @@ private fun DistrictPickerLayer(country: String, draft: LocalFieldDraft, editor:
 }
 
 /**
- * 顶栏右侧用对勾图标保存，只有做了改动且内容合法时才可点，避免「没改也能点保存」让人误以为已经保存了国家选择。
+ * 顶栏右侧用对勾图标保存，内容合法时即可点击；没有改动时点它直接退出编辑页（与返回一致，不弹放弃确认）。
  * 图标不占标题的宽度，窄屏和大字号下不再需要把保存按钮挪到第二行。
  */
 @Composable
