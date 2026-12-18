@@ -1,6 +1,6 @@
 # 本地资料与远端图片的有界加载
 
-日期：2026-11-22。适用当前 Android `:app` 与 `F:\GolandProjects\BadgerServer`。本轮沿用本地可独立使用、登录后按账号同步的方式。
+日期：2026-11-22。适用当前 Android `:app` 与服务端仓库。本轮沿用本地可独立使用、登录后按账号同步的方式。
 
 ## 资产状态
 
@@ -54,7 +54,7 @@ Application 在启动时显式注册 Hilt 图片加载器的惰性工厂，并�
 
 ## 列表与搜索
 
-联系人分页、搜索分组、标签窗口和稳定滚动锚点由本轮联系人纵切实现。文字保持完整本地保存；Room 主数据库版本保持 v6。额外搜索索引只保存可重建的本地派生数据，不进入同步协议。
+联系人分页、搜索分组、标签窗口和稳定滚动锚点由本轮联系人纵切实现。文字保持完整本地保存；Room 主数据库版本以 `data/AppDatabase.kt` 的 `@Database` 声明为准（现为 v8）。额外搜索索引只保存可重建的本地派生数据，不进入同步协议。
 
 ## 验证边界
 
@@ -62,8 +62,3 @@ Application 在启动时显式注册 Hilt 图片加载器的惰性工厂，并�
 
 公开名片、JS provider、OCR 模型可选下载及大图片完整离线备份仍需各自的协议与交付验证，本轮存储优化不代表这些能力已经交付。
 
-## 本轮技能与资料来源
-
-已按 SkillRadar 读取 curated core、general radar、design manifest 与 discovery coverage。general radar 的提取响应超过服务长度，仅返回前部完整记录；未将该部分结果冒称为完整候选审计。可确认的通用 A 级候选为 [Systematic Debugging](https://github.com/obra/superpowers/blob/main/skills/systematic-debugging/SKILL.md) 和 [Test-Driven Development](https://github.com/obra/superpowers/blob/main/skills/test-driven-development/SKILL.md)；未找到足够证据推荐新的原生 Android / Go 专项技能。使用当前会话已有的 Android Development、API and Interface Design、规划与代码质量技能，未安装外部包或新技能。
-
-Coil 3.4.0 的自定义 Fetcher、Keyer、ImageRequest 及磁盘缓存 API 已用本地锁版本源码与 [官方 image pipeline](https://github.com/coil-kt/coil/blob/3.4.0/docs/image_pipeline.md)、[图片类型与转换](https://github.com/coil-kt/coil/blob/3.4.0/docs/getting_started.md)核对；Paging 以项目现有 3.3.6 与 Room 2.8.4 为基准，不借机升级依赖。

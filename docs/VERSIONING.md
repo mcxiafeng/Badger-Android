@@ -173,6 +173,8 @@ Environment 必填变量 **`SIGNING_CERT_SHA256`** 固定预期发布证书身�
 | `date` 显式填写 | 已结束的目标日 | 已结束的目标周五 | 本次发布固定日期，不得为未来日 |
 | `version` | 留空，读取来源基础版本 | 留空，读取来源基础版本 | 必填，精确匹配准备时 master 的 `VERSION_NAME` |
 
+`channel` 另有历史值 `first-trail`：首个 Trail 支持手动从已批准的 master 提交 `fcdf1a3d` 构建，清单以 `source_kind=first-trail-master` 记录来源；后续周版继续使用 Foxfire 清单选源。
+
 上述默认值以原始运行 `created_at` 为基准，通过 `--as-of` 传入首次选源；跨日排队或 Re-run 不会把默认日期推进到执行当天。首次运行前确认所选源码已经包含新渠道配置。Foxfire 补发只接受比滚动 Release 当前编号更新的日期，更早日期因 versionCode 更低被拒绝（第 4 节）。
 
 选源完成后，工作流在源码构建前将 `release-plan.json` 上传为 **`release-plan-<channel>`** artifact，例如 `release-plan-foxfire`，请求最多保留 **30 天**。计划固定 SHA、日期、Tag、Trail 的 `source_tag`、版本名、版本号和构建任务；无来源的跳过结果也保存在计划中。计划上传失败不能继续构建。先检查选源摘要与计划，再检查构建、签名校验与公开结果。
@@ -200,7 +202,7 @@ GitHub 定时任务可能延迟、漏跑；公共仓库长期无活动时，计�
 
 本地与 CI 使用 JDK **21**，Gradle daemon toolchain 不限定厂商；Actions 当前通过 Temurin 提供 JDK 21。不要添加机器专属的 `org.gradle.java.home` 路径。Android SDK 需要 `platforms;android-37` 与 `build-tools;36.0.0`。
 
-共用的 [setup-android action](../.github/actions/setup-android/action.yml) 使用 runner 预装 SDK，从 `ANDROID_HOME` 寻找命令行工具，接受许可证后通过 SDK channel 3 安装所需组件。缺少 SDK、许可证处理失败或组件安装失败都必须中止构建，不能忽略错误继续发布。
+共用的 [setup-android action](../.github/actions/setup-android/action.yml) 下载指定版本的 Android 命令行工具，用 `android sdk install` 安装本项目所需的 platform 与 build-tools 组件（不依赖 runner 预装 SDK、不单独处理许可证）。缺少 SDK 或组件安装失败都必须中止构建，不能忽略错误继续发布。
 
 APK 命名为 `Badger-<版本名>-<versionCode>-<对外渠道>-<abi>.apk`，对外渠道使用小写 `den`、`foxfire`、`trail`、`hearth`，不额外附加构建时间戳。Den 时间已经包含在版本名中。
 

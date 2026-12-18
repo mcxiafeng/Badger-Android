@@ -87,13 +87,13 @@ Badger 是一款 Android 电子名片夹应用，核心功能：扫码存联系�
 | UI        | Jetpack Compose + Miuix（MIUI 风格组件库）                                     |
 | 架构      | MVVM + Use Cases（轻量 Clean Architecture）                                    |
 | DI        | Hilt（KSP 注解处理）                                                           |
-| 数据库    | Room v3（9 实体，含 FTS4 全文检索）                                            |
+| 数据库    | Room（版本以 `data/AppDatabase.kt` 的 `@Database` 为准，18 实体，含 FTS4 全文检索） |
 | 图片      | Coil 3                                                                         |
 | 分页      | Paging 3                                                                       |
 | 相机/扫码 | CameraX + WeChatQRCode + ML Kit Chinese                                        |
 | 网络      | OkHttp                                                                         |
 | NFC       | ReaderMode（标签读写）+ ForegroundDispatch（HCE 场景收系统分发，FLAG_MUTABLE） |
-| 导航      | 自定义栈式导航器（非 Jetpack Navigation）                                      |
+| 导航      | Miuix Nav（`NavDisplay` + `NavController`，miuix-nav）                        |
 
 ## 项目结构
 
@@ -101,34 +101,33 @@ Badger 是一款 Android 电子名片夹应用，核心功能：扫码存联系�
 app/src/main/kotlin/top/mcxiafeng/badger/
 ├── BadgerApplication.kt      # @HiltAndroidApp
 ├── MainActivity.kt            # @AndroidEntryPoint, edge-to-edge
-├── App.kt                     # HorizontalPager(4 tabs) + AnimatedContent 路由栈
-├── AppTheme.kt                # Miuix 主题
+├── App.kt                     # Miuix NavDisplay 宿主：MainTabs(4 Tab) + 各路由页面
+├── AppViewModel.kt            # 根 ViewModel（账号上下文等）
+├── AppTheme.kt                # Miuix 主题（强调色压暗规则）
+├── ai/                        # AI 标签生成（DeepSeek）
 ├── data/                      # 数据层
-│   ├── Models.kt              # Room 实体定义
-│   ├── Daos.kt                # 全部 DAO
-│   ├── AppDatabase.kt         # @Database(version=3)
-│   └── repository/            # Repository 接口 + Impl
-├── di/                        # Hilt 模块
-│   ├── DatabaseModule.kt      # Room @Provides
-│   ├── DataModule.kt          # @Binds Repository
-│   ├── NetworkModule.kt       # OkHttpClient
-│   └── ImageModule.kt         # Coil ImageLoader
+│   ├── Models.kt / Daos.kt    # Room 实体与 DAO（version 见 AppDatabase.kt）
+│   ├── AppDatabase.kt         # @Database
+│   └── repository/ account/ sync/ backup/ todo/ cache/
+├── di/                        # Hilt 模块（Database/Data/Network/Image 等）
 ├── domain/                    # Use Cases（纯业务逻辑）
 ├── network/                   # 网络层
-│   ├── adapter/               # 13 个 PlatformAdapter
+│   ├── adapter/               # 11 个 PlatformAdapter + Registry
+│   ├── auth/ core/ sync/      # 账号认证、服务器、同步 API
 │   └── ShortLinkService.kt   # short.io API
-├── ocr/                       # OCR + AI 识别
+├── nfc/                       # HCE 协议（BadgerProtocol、Type4Ndef）
+├── ocr/                       # OCR + AI 识别 + 平台字段注册表
 ├── pages/                     # UI 页面（按功能分包）
-│   ├── card/                  # 名片夹
-│   ├── person/                # 联系人列表（Paging 3）
-│   ├── scanner/               # 扫码
-│   ├── settings/              # 设置
-│   ├── setupguide/            # 首次引导
-│   └── social/                # 我的名片 + NFC
-├── ui/                        # 通用 UI 组件
-│   ├── FloatingNavBar.kt      # 液态导航栏（玻璃浮动胶囊底栏）
-│   ├── components/            # 头像、对话框、空状态等
-│   └── navigation/            # Route、AppNavigator、NavBarConfig
+│   ├── card/ person/ scanner/ settings/
+│   ├── account/ auth/ search/ server/ setupguide/
+│   ├── social/                # 我的名片 + NFC
+│   └── todo/ update/
+├── ui/                        # 通用 UI
+│   ├── FloatingNavBar.kt      # 液态导航栏（浮动胶囊底栏）
+│   ├── components/            # 头像、对话框、空状态、搜索框等
+│   ├── designsystem/           # 设计令牌（BadgerDesignTokens 等）
+│   ├── glass/                 # 页面骨架、顶栏、玻璃管线、弹出层、顶部效果
+│   └── navigation/            # Route、RouteNavigation、NavBarConfig、SearchNavigation
 └── utils/                     # 工具类（拼音、颜色、HTTP 等）
 ```
 
@@ -150,10 +149,10 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 
 ### 导航
 
-- `Route` sealed class 定义路由（MainTabs、Scanner、ContactDetail 等）
-- `AppNavigator` 手动路由栈（`MutableStateFlow` + `mutableListOf`）
-- `HorizontalPager` 实现 4 个主 Tab
-- `AnimatedContent` + 自定义 `NavTransitionEasing`（弹簧阻尼）处理转场
+- Miuix Nav（miuix-nav）：`App.kt` 用 `NavDisplay` 渲染，`Route`（`@Serializable sealed class : NavKey`）定义路由（MainTabs、Scanner、ContactDetail 等）
+- `RouteNavigation.kt` 提供 `pushUnique` / `replaceUnique`；搜索页有独立的 `SearchNavDisplay`
+- 栈底 `Route.MainTabs` 是 `HorizontalPager` 的 4 个主 Tab；被覆盖页面保持在 composition 中，转场由 NavDisplay 的连续深度动画驱动（`NavTransition`，见 `App.kt` 顶部注释）
+- Miuix NavDisplay 为每个 entry 提供独立 ViewModelStore：页面内 `hiltViewModel()` 拿不到 App 根 VM，跨页共享 VM 必须在 App() 根创建并逐层显式传参
 
 ### 平台适配器模式
 
@@ -163,6 +162,14 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 2. 创建 `PlatformAdapter` 实现
 3. `PlatformAdapterRegistry` 注册
 4. 添加图标 drawable
+
+QQ 昵称规则（2026-11-26 缺陷修复沉淀，验证函数在 `domain/PlatformNickname.kt`）：
+
+- `QqAdapter` 只返回实际获取到的昵称；查询失败时昵称为空，QQ 账号及兜底头像仍保留
+- 平台资料没有有效昵称和签名时返回空结果，不记作加载成功；仅获取签名而没有昵称时可后续重试
+- 统一昵称验证供首页、二维码、资料加载和联系人同步复用：只拒绝当前 QQ 账号对应的完整生成名称（「QQ用户＋号码」），支持别名与仅链接账号；正常的「QQ用户昵称」不被前缀规则误删
+- 首页显示顺序：有效的已保存平台昵称 → 有效的获取昵称 → 账号值 → 平台标签，不借用其他平台的名字；二维码保留全局姓名回退，同时过滤生成名称
+- 联系人同步分别验证远端和已保存昵称，避免历史生成名称再次覆盖联系人姓名
 
 ## 构建配置
 
@@ -223,7 +230,7 @@ app/src/main/kotlin/top/mcxiafeng/badger/
 
 - 禁止全限定类名调用，必须先 import 再用短名
 - 未获用户提交授权时，不自动 commit；收到提交／收尾授权后，按上方“分支与 PR 规则”完成提交、推送、合并和分支清理，不只停在 commit。
-- CI workflow 只负责构建 APK，不需要跑测试
+- 主 CI（ci.yml）只负责构建 APK，不跑测试；`room-migrations.yml` 在涉及数据库 schema、发布脚本或迁移的 PR 上运行 `tools/tests` 的 Python 测试和迁移测试类，手动运行见 docs/VERSIONING.md 第 8.3 节
 - **魔法数字必须提取为命名常量**：防抖间隔、超时时间、HTTP 状态码等不得写裸数字，如 `SCAN_DEBOUNCE_MS = 500L`
 - **错误处理禁止吞异常**：`catch (_: Exception)` 或 `catch` 返回 `null/false` 而不记录日志的行为禁止；至少 `Log.e` 记录，或用 sealed class 区分错误类型
 
@@ -296,7 +303,7 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 - `MiuixTextButton` 没有 content lambda，需要加载动画时改用 `Button`
 - `MiuixCircularProgressIndicator` 没有 color 参数，用 `colors: ProgressIndicatorColors`
 - `ToggleableState` 包路径：`androidx.compose.ui.state.ToggleableState`
-- Miuix 0.9.0 已自带 `ColorPalette`（HSV 色格）和 `ColorPicker`（色相环+滑块），无需升级版本即可使用
+- Miuix 已自带 `ColorPalette`（HSV 色格）和 `ColorPicker`（色相环+滑块）、`SnackbarHost`/`SnackbarHostState`（CardPage 已在用），无需升级版本即可使用
 
 ---
 
@@ -423,9 +430,9 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 
 ## AI OCR API 陷阱
 
-- ModelScope API 默认 SSE 流式响应，`HttpUtil` 无法解析。必须在请求体明确 `"stream": false`
 - AI OCR 文字模式的超时时间必须和视觉模式一致（60s），否则慢模型（Qwen3-235B）会超时
 - Gson `getAsJsonArray("choices")` 遇到 `"choices": null`（JsonNull）会抛 ClassCastException。必须先检查 `isJsonNull`
+- SSE 流式响应 `HttpUtil` 无法解析：对 OpenAI 兼容接口必须在请求体明确 `"stream": false`
 
 ---
 
@@ -433,12 +440,11 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 
 - AI OCR API key 和 short.io API key 存储在明文 SharedPreferences（`ai_ocr_config.xml`、`short_link_settings`）
 - `network_security_config.xml` 中 `cleartextTrafficPermitted=true` 在 `<base-config>` 中，对所有构建类型生效（包括 release）
-- `allowBackup=true` 可通过 ADB 导出完整数据库和 SharedPreferences
-- ProGuard 规则缺少 Gson TypeToken、OkHttp、Hilt 的反射 keep 规则，release 构建可能崩溃
+- ProGuard 规则缺少 Gson TypeToken、OkHttp、Hilt 的反射 keep 规则，混淆构建可能崩溃（未核实，AGP 9.1 R8 strictFullMode 下需按 docs/upgrade-agp9-miuix-0.9.5.md 排查）
 
 ## Android 系统兼容性
 
-- Android 16 "减弱模糊效果" 无障碍设置会静默禁用跨窗口模糊。NavBarConfig 必须在 API 31+ 检查 `WindowManager.isCrossWindowBlurEnabled`，不能只检查 SDK 版本
+- Android 16 "减弱模糊效果" 无障碍设置会静默禁用跨窗口模糊。当前 master 的玻璃效果走 `RenderEffect`（`ui/glass/GlassOptics.kt`），不经 `WindowManager` 跨窗口模糊；如后续恢复窗口模糊，必须在 API 31+ 检查 `WindowManager.isCrossWindowBlurEnabled`，不能只检查 SDK 版本
 - 液态界面（玻璃按钮/菜单/弹窗）已拆分到 `liquid-glass-interface` 分支；master 保留液态导航栏、自定义 TopBar 与顶部渐隐（页面顶部模糊已移除）
 
 ---
@@ -461,33 +467,15 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 
 ## 已知性能问题
 
-### AnimatedContent 转场 jank
-
-- `App.kt` 使用 `tween(500)` + `NavTransitionEasing(0.8f, 0.95f)`，弹簧过冲振荡 500ms，同时保持新旧 composable 在 composition tree 中。应改为 300ms
-
-### HttpUtil Bitmap 缓存无上限
-
-- `ConcurrentHashMap<String, Bitmap>` 无 eviction/size limit，`clearBitmapCache()` 从未自动调用。长期运行导致 OOM。应用 LruCache 或 WeakReference
-
-### AppNavigator 竞态
-
-- `synchronizedList.isNotEmpty()` + `removeAt()` 不原子。并发 `popBackStack()` → IndexOutOfBoundsException。需 synchronized 块包裹 check+remove
-
-### material-icons-extended 膨胀
-
-- 引入 2000+ 图标但只用 4 个（QrCodeScanner、Person、CreditCard、Settings），增加约 2MB class loading 开销
-
 ### 扫码预处理 GC 压力
 
 - `QrCodeUtils.detectQrCodesFromBitmap()` 每帧创建 6+ 预处理变体 x 9 网格区域 x 2x 缩放，大量临时 bitmap 导致 GC
 
-### e.printStackTrace() 在 release 中丢失
-
-- `ContactNetworkResolver` 等多处使用 `e.printStackTrace()` 写 stderr，release 构建不捕获。应用 `Log.e()`
-
 ### 无 Baseline Profile
 
 - 无 `BaselineProfile` 或 `Macrobenchmark` 模块。冷启动和首次导航无 AOT 预编译路径
+
+已修复并移除的历史条目：AnimatedContent 转场 jank（导航已重写为 Miuix Nav）、HttpUtil 位图内存缓存无上限（缓存已移除）、AppNavigator 竞态（AppNavigator 已删除）、material-icons-extended 膨胀（当前实际使用 78 种图标）、`e.printStackTrace()`（已清零，红线仍禁止）。
 
 ---
 
@@ -550,7 +538,7 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 
 - 框架：Robolectric + MockK + Truth + Turbine + Coroutines Test
 - 自定义 `InMemoryDatabaseRule` 创建 Room 内存数据库
-- 测试文件在 `app/src/test/`，共 26 个
+- 测试文件在 `app/src/test/`，按包分组；Robolectric 类必须带 `@Config(sdk = [35])` 或更低（Robolectric 4.14 最高支持 SDK 35，targetSdk 37 会无法启动）
 
 ## 重要参考文件
 
@@ -564,7 +552,7 @@ Room 数据库 version（定义于 `data/AppDatabase.kt`，以文件为准，勿
 | `ocr/PlatformFields.kt`                      | 平台字段定义注册表      |
 | `network/adapter/PlatformAdapterRegistry.kt` | 平台适配器注册          |
 | `ui/navigation/Route.kt`                     | 路由定义                |
-| `ui/navigation/AppNavigator.kt`              | 导航器实现              |
+| `ui/navigation/RouteNavigation.kt`           | pushUnique/replaceUnique 扩展 |
 | `ui/navigation/NavBarConfig.kt`              | 导航栏配置              |
-| `App.kt`                                     | 主入口、Tab + 路由组合  |
+| `App.kt`                                     | 主入口：NavDisplay + MainTabs + 路由组合 |
 | `libdocs/`                                   | Miuix 框架源码和示例    |
