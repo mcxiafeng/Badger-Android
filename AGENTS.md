@@ -4,7 +4,7 @@
 
 本文件保留当前客户端的工程约束。工作区入口见 [AGENTS.md](../AGENTS.md)。涉及页面、组件、文案、图标、弹窗或布局时，先读 [UI 规范](docs/ui-spec.md)、[页面规格](../docs/PAGE_DESIGN_SPEC.md)、[产品策略](../docs/PRODUCT_STRATEGY_DECISIONS.md)，再按 [UI Agent 工作流](../docs/ai/BADGER_UI_AGENT_WORKFLOW.md) 选组件并执行 [质量门禁](../docs/ai/UI_QUALITY_GATES.md)。组件选型、参考应用、回归案例和冲突处理见工作区入口。
 
-新版 UI 规范替代旧视觉模板；业务、隐私、数据库兼容和禁止设备截图的约束继续有效。产品建议不等于已实现能力。当前构建仅接入 :app，Miuix 全家 0.9.5-rc01 + compose 1.13 家族（2026-11-27 起，AGP 9.1.1 / Gradle 9.4.1 / AGP 内置 Kotlin、KGP 2.3.0 经根 buildscript classpath 声明、不再需要版本固定策略，见 [AGP9 与 Miuix 0.9.5 升级记录](docs/upgrade-agp9-miuix-0.9.5.md)）、Hilt，以实际 Gradle 配置和源码为准；不要照套件历史架构描述切换 Koin、启用 iOS 或迁移数据库。
+新版 UI 规范替代旧视觉模板；业务、隐私和数据库兼容约束继续有效。UI 视觉验收可用截图或目视，行为验收须结合实际操作、语义、关键状态、数据或日志。产品建议不等于已实现能力。当前构建仅接入 :app，Miuix 全家 0.9.5-rc01 + compose 1.13 家族（2026-11-27 起，AGP 9.1.1 / Gradle 9.4.1 / AGP 内置 Kotlin、KGP 2.3.0 经根 buildscript classpath 声明、不再需要版本固定策略，见 [AGP9 与 Miuix 0.9.5 升级记录](docs/upgrade-agp9-miuix-0.9.5.md)）、Hilt，以实际 Gradle 配置和源码为准；不要照套件历史架构描述切换 Koin、启用 iOS 或迁移数据库。
 
 ## 功能完成标准与分支合并规则
 

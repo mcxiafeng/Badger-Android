@@ -26,7 +26,11 @@ libdocs/
 
 # Agent 本地配置
 .agents/
-.zcode/
+/.zcode/*
+!/.zcode/workflows/
+/.zcode/workflows/*
+!/.zcode/workflows/badger-delivery.dwf.ts
+!/.zcode/workflows/badger-emulator-acceptance.dwf.ts
 
 # OS
 .DS_Store
