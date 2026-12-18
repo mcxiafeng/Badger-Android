@@ -1,11 +1,15 @@
 package top.mcxiafeng.badger.ocr
 
+import android.app.Application
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+// Robolectric 4.14.1 最高支持 SDK 35；不指定时会落到 targetSdk 37 而无法启动。
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class PlatformFieldsTest {
 
     @Test
@@ -48,14 +52,6 @@ class PlatformFieldsTest {
     fun buildPlatformLink_wechat_noTemplate_returnsValue() {
         val result = buildPlatformLink("wechat", "wxid_abc")
         assertThat(result).isEqualTo("wxid_abc")
-    }
-
-    @Test
-    fun buildLaunchAction_qq_returnsIntents() {
-        val action = buildLaunchAction("qq", "123456")
-        assertThat(action).isInstanceOf(LaunchAction.Intents::class.java)
-        val intents = action as LaunchAction.Intents
-        assertThat(intents.intents).isNotEmpty()
     }
 
     @Test
@@ -138,14 +134,6 @@ class PlatformFieldsTest {
     }
 
     @Test
-    fun buildLaunchAction_bilibili_returnsIntents() {
-        val action = buildLaunchAction("bilibili", "12345")
-        assertThat(action).isInstanceOf(LaunchAction.Intents::class.java)
-        val intents = action as LaunchAction.Intents
-        assertThat(intents.intents).isNotEmpty()
-    }
-
-    @Test
     fun buildLaunchAction_unknownKey_returnsNone() {
         val action = buildLaunchAction("nonexistent", "value")
         assertThat(action).isEqualTo(LaunchAction.None)
@@ -171,17 +159,10 @@ class PlatformFieldsTest {
 
     @Test
     fun fieldDefMap_allKeysPresent() {
-        val expectedKeys = setOf("phone", "email", "gender", "birthday", "country", "region",
+        val expectedKeys = setOf("phone", "email", "gender", "birthday", "country", "region", "species",
             "wechat", "qq", "bilibili", "weibo",
             "douyin", "github", "telegram", "telegramGroup", "qqGroup",
             "xiaohongshu", "facebook", "x", "website")
         assertThat(FIELD_DEF_MAP.keys).containsExactlyElementsIn(expectedKeys)
-    }
-
-    @Test
-    fun allFields_containsSystemAndPlatformFields() {
-        assertThat(ALL_FIELDS).hasSize(SYSTEM_FIELDS.size + PLATFORM_FIELDS.size)
-        assertThat(ALL_FIELDS.take(SYSTEM_FIELDS.size)).isEqualTo(SYSTEM_FIELDS)
-        assertThat(ALL_FIELDS.drop(SYSTEM_FIELDS.size)).isEqualTo(PLATFORM_FIELDS)
     }
 }

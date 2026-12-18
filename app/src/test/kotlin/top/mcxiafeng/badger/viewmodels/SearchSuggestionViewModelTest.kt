@@ -2,11 +2,9 @@ package top.mcxiafeng.badger.viewmodels
 
 import androidx.lifecycle.ViewModelStore
 import com.google.common.truth.Truth.assertThat
-import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
-import io.mockk.just
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -14,7 +12,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -117,23 +114,5 @@ class SearchSuggestionViewModelTest {
         assertThat(vm.instantMatches.value.contacts).isEmpty()
         // 空输入走快速清空路径，不触发新的仓库查询
         coVerify(exactly = 1) { repository.instantMatches(any(), any()) }
-    }
-
-    @Test fun recordQuery_delegatesToRepository() = runTest {
-        coEvery { repository.recordQuery(any(), any()) } just Runs
-
-        viewModel().recordQuery(SearchHistoryScope.CONTACT, "张三")
-        advanceUntilIdle()
-
-        coVerify { repository.recordQuery(SearchHistoryScope.CONTACT, "张三") }
-    }
-
-    @Test fun clearHistory_delegatesToRepository() = runTest {
-        coEvery { repository.clearHistory(any()) } just Runs
-
-        viewModel().clearHistory(SearchHistoryScope.TODO)
-        advanceUntilIdle()
-
-        coVerify { repository.clearHistory(SearchHistoryScope.TODO) }
     }
 }

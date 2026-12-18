@@ -65,12 +65,4 @@ object TestDataProvider {
         id = id, contactId = contactId, collectionId = collectionId,
         sourceType = sourceType, qrCodeContent = qrCodeContent, ocrText = ocrText
     )
-
-    fun testUserProfile(
-        name: String = "测试用户",
-        platforms: Map<String, PlatformEntry>? = null,
-        defaultPlatform: String? = null
-    ) = UserProfile(
-        id = 1L, name = name, platforms = platforms, defaultPlatform = defaultPlatform
-    )
 }
