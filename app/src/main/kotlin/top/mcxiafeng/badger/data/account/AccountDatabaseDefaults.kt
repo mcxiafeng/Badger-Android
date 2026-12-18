@@ -18,7 +18,8 @@ internal object AccountDatabaseDefaults : RoomDatabase.Callback() {
     override fun onOpen(db: SupportSQLiteDatabase) {
         ensureDefaults(db)
         dropLegacyFtsTriggers(db)
-        LocalContactMetadata.installContactTriggers(db)
+        // 旧版本的本机种族要在 species 字段定义补齐之后再迁移。
+        LocalContactMetadata.migrateLegacySpecies(db)
     }
 
     private fun seedDefaults(db: SupportSQLiteDatabase) {
@@ -41,7 +42,8 @@ internal object AccountDatabaseDefaults : RoomDatabase.Callback() {
         Log.d(TAG, "seedDefaults: done")
     }
 
-    private fun ensureDefaults(db: SupportSQLiteDatabase) {
+    /** 补齐缺失的内置字段与默认资料。恢复旧备份后也要调用一次，因为归档里可能没有后来新增的内置字段。 */
+    internal fun ensureDefaults(db: SupportSQLiteDatabase) {
         val now = System.currentTimeMillis()
         ALL_FIELDS.forEachIndexed { index, def ->
             val cursor = db.query("SELECT id FROM contact_fields WHERE fieldKey = ?", arrayOf(def.fieldKey))

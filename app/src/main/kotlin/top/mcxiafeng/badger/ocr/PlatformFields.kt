@@ -166,8 +166,22 @@ val PLATFORM_FIELDS = listOf(
         inputHint = ""),
 )
 
-/** 所有可保存字段（系统 + 平台） */
-val ALL_FIELDS = SYSTEM_FIELDS + PLATFORM_FIELDS
+/** 联系人的「种族」字段：详情页基础信息卡里按目录选择的单值字段。 */
+const val SPECIES_FIELD_KEY = "species"
+
+/**
+ * 详情页基础信息里按目录选择的单值字段。
+ *
+ * 不放进 [SYSTEM_FIELDS]：它们不出现在「增加联系方式」网格里，也不占用平台字段的默认排序号
+ * （排序号按 [ALL_FIELDS] 的下标生成，老账号云端保存的仍是旧的排序号）。
+ * iconRes 沿用占位图标，界面按 fieldKey 另选图标。
+ */
+val CATALOG_FIELDS = listOf(
+    PlatformFieldDef(SPECIES_FIELD_KEY, "种族", ContactType.None, R.drawable.ic_phone),
+)
+
+/** 所有可保存字段（系统 + 平台 + 目录字段） */
+val ALL_FIELDS = SYSTEM_FIELDS + PLATFORM_FIELDS + CATALOG_FIELDS
 
 /** fieldKey → PlatformFieldDef 查找表 */
 val FIELD_DEF_MAP = ALL_FIELDS.associateBy { it.fieldKey }
