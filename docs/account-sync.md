@@ -16,14 +16,6 @@
 
 “登录与切换账号”使用独立页面，列出本地用户、当前账号及本机已登记的云端账号。历史记录只代表本机保留的资料空间，不代表有效会话；重新验证身份后才能切换。服务器实例、账号或资料代次不匹配时保留当前空间，不把旧空间的待写带到新的身份。登录其他账号沿用现有认证入口，返回本地沿用退出与远端会话撤销流程。
 
-首轮界面验证（2026-11-22）：15 套件、109 项定向回归通过，0 失败／错误／跳过，覆盖账号枚举与隔离、认证与取消、页面选择、返回、导入、冲突及大字号可达性；账号页面静态审计 0 预警。另有冲突重入回归：旧实现恢复过期选择时失败，修正为离开详情清空未提交选择后通过。未做人工视觉或真机键盘验收，不将这些自动检查作为完整视觉验收。
-
-`:app:assembleDebug` 与 `:app:lintDebug` 通过，生成 arm64-v8a、armeabi-v7a、x86_64 三个 Debug APK。lint 沿用当前 baseline，报告仍有 60 条 warning、6 条 hint（包括切换 ViewModel 的空 super 调用提示），不宣称 lint 零预警。原始测试 XML 保存在 `build/account-ui-verified-tests/`，汇总在 `build/account-ui-verified-tests.json`，完整执行日志在 `build/account-ui-final-checks.log`。
-
-精简轮验证（2026-11-22）：`:app:testDebugUnitTest --tests 'top.mcxiafeng.badger.pages.account.*' :app:assembleDebug` 通过，3 套件、24 项，0 失败／错误／跳过；账号页面静态审计 0 预警。本轮未重跑 lint 或人工视觉验收。报告位于 `build/account-ui-reduction-tests/`，构建日志为 `build/account-ui-reduction-checks.log`。
-
-状态与空态调整验证（2026-11-22）：4 套件、34 项页面与呈现状态测试通过，0 失败／错误／跳过，`:app:assembleDebug` 通过。覆盖登录失效入口、地址默认隐藏与详情展开、空态重新检查、真实读取失败、200% 字号下按钮与目标卡不重叠，以及长地址详情关闭可达性。静态审计的 3 项“已同步”预警已按真实进度、待同步标记及冲突条件复核；本轮未重跑 lint、未安装到模拟器、未进行人工视觉验收。报告：`build/account-ui-hierarchy-tests/`；日志：`build/account-ui-hierarchy-final.log`。
-
 ## 同步范围
 
 联系人与我的名片的姓名、备注、简介、平台完整条目、系统/自定义联系方式、字段定义及设置、头像、名片背景；名片夹说明、背景、颜色、成员及重复扫描来源记录；标签颜色、显示方式及关联来源/置信度/时间，均属于私有业务同步。
@@ -60,7 +52,7 @@ FTS、拼音、图片缓存等派生内容在本机重建。文件路径和本�
 | 两端修改或删除/编辑相遇 | 没有业务同步冲突基线 | 保留本机意图与远端版本，裁决后以新命令条件写 |
 | 写入后响应丢失 | 没有业务待确认请求 | 原命令重放核对，发送后的新编辑保留 |
 
-本机增加同步元数据表，采用非破坏性 Room v5→v6 迁移。不能以降 schema、清库或重新安装旧包作为代码回退方式；旧版构建不具备读取新本机库的兼容承诺。
+本机增加同步元数据表，采用非破坏性 Room 迁移；数据库版本以 `data/AppDatabase.kt` 的 `@Database` 声明为准（现为 v8）。不能以降 schema、清库或重新安装旧包作为代码回退方式；旧版构建不具备读取新本机库的兼容承诺。
 
 ## 服务端兼容与边界
 
@@ -74,25 +66,4 @@ FTS、拼音、图片缓存等派生内容在本机重建。文件路径和本�
 
 ## 验证入口
 
-新增 `data/account`、`network/auth`、`data/sync`、`network/sync`、`pages/account` 的 JVM/Room/受控 HTTP/Compose semantics 测试，配合既有业务回归和服务端 schema 2 真实 HTTP/备份恢复测试。
-
-以实际执行报告为准。视觉用截图或目视核对，账号隔离、冲突和同步结果结合交互、语义、数据或日志验证。
-
-### 扩展闭环验证（2026-11-22）
-
-当前工作树重新构建与聚焦回归已完成：16 套件、134 项，0 失败/错误/跳过；assembleDebug 和 lintDebug 通过。Go 本轮 build/test/vet/真实进程 smoke 均通过，71 个顶层测试、151 个含子测试的通过事件。
-
-使用本轮 APK、新 Go 二进制和独立干净 API 33 只读模拟器，通过真实表单验证：本地录入、登录不自动上传、预览确认导入、私有图片摘要、双向编辑、离线同字段冲突与实际裁决、A/B 账号隔离、退出撤销会话、重新登录续用及重复导入不重写。本地源资料保留，测试数据、明文 fixture 凭据和自建进程已清理，原有模拟器未操作。
-
-本轮未修改业务源码，未重跑全量 Android 单测；不将单模拟器加 HTTP 控制端称为两台 Android 设备联调。Go 完整恢复工具和 JS provider 仍为后续能力。
-
-### 本次执行记录（2026-11-17）
-
-- 客户端账号、认证、同步、导入、冲突、页面及直接相关 Repository 回归：**132 项通过，0 失败/错误/跳过**。证据：`build/account-delivery-verified-98645a38`；命令和过程日志：`build/account-delivery-regressions.log`。
-- 标准测试 JVM 曾通过 **104 项定向回归**，证据：`build/account-verified-tests-5c1baa77`。最终 132 项使用本机测试进程临时 C1 设置，配置仅在忽略目录 `build/account-test-diagnostics.init.gradle`，没有改变应用 JVM/构建配置或断言。
-- 服务端同步/快照/资产/迁移/备份恢复定向回归：**208 项通过，0 失败/错误/跳过**；服务端 `build/schema2-verified-regression-4911982e` 保存原始 XML。最后受影响的 196 项重跑和 `shadowJar` 也已通过。
-- `:app:assembleDebug`、`:app:lintDebug` 完成，生成三个 ABI 的 Debug APK；lint 为 59 条 Warning、11 条 Hint，无未被基线过滤的 Error。
-- UI 静态脚本自身 4 项测试通过；启发式扫描 9 条预警，其中 8 条在既有页面，新增“已同步”文案预警已按远端确认及待写/冲突条件复核。没有设备截图或人工目视验收。
-- 纯合并条件反转变异被 `divergentFieldWaitsForAChoice` 捕获，源码已从副本恢复并核对 SHA-256，随后正常源码回归通过。
-
-**全量测试没有通过结论。** 标准模式的测试 JVM 在 C2 编译 Robolectric SQLite 方法时发生原生崩溃（`app/hs_err_pid40216.log`）；临时 C1 模式下仍观察到三项既有 SDK 选择初始化失败，以及 5 万条插入压力用例的协程测试超时。扩展压力运行已停止，没有降低或跳过断言来宣称全量通过。日志分别为 `build/account-full-checks-final.log` 和 `build/account-full-tests-c1.log`。此前观察到的头像编码夹具和弹窗实时时钟问题已修正，后续相关回归包含在 132 项通过结果中。
+新增 `data/account`、`network/auth`、`data/sync`、`network/sync`、`pages/account` 的 JVM/Room/受控 HTTP/Compose semantics 测试，配合既有业务回归和服务端 schema 2 真实 HTTP/备份恢复测试（以实际执行报告为准，任务用 Den 变体）。视觉用截图或目视核对，账号隔离、冲突和同步结果结合交互、语义、数据或日志验证。

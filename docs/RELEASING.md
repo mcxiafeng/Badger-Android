@@ -133,6 +133,8 @@ Den artifact 请求最多保留 3 天。PR 页面没有 artifact 是正常行为
 
 ### 6.2 首次 Trail
 
+> 历史备注：首个 Trail（2026-12-05）是例外，手动从已批准的 master 提交 `fcdf1a3d` 构建，入口选择 `channel=first-trail`，清单以 `source_kind=first-trail-master` 记录来源。以下为后续周版的常规流程。
+
 1. 确认目标周五已结束。检查固定 Tag `foxfire` 的公开清单，源码日期应落在上周五至本周四（含首尾），对应上周六至本周五的七次晚间日更。
 2. 同一入口选择 `channel=trail`，`date` 填目标周五，`version` 留空。例如 2026-12-05（周六）运行时填 `2026-12-04`，对应的源码日期为 `2026-11-27` 至 `2026-12-03`。
 3. 核对计划的 `source_tag` 为 `foxfire`，SHA 与窗口内最后一次成功日更的清单一致。Trail 用该 SHA 重建 `.trail` 包。
@@ -221,7 +223,7 @@ Trail / Hearth 公开后不可覆盖或改写附件，精确重试只校验一�
 | 缺少分发 secrets / 指纹 | 在 Environment `Action Key` 核对五个 Secret 与变量 `SIGNING_CERT_SHA256`，名称、范围、值均要正确 |
 | `403` / 发布令牌失败 | 核对 `RELEASE_TOKEN` 有效期、仓库选择、Contents/Workflows 写权限及组织审批；替换后按计划是否存在选择重跑或新建 |
 | 等待 Environment 审批 | 运行页 `Review deployments`；核对分支限制允许 master，审批后才会选源与构建，日更/周更同样会等待 |
-| SDK 安装或验证失败 | 检查 JDK 21、Platform 37、Build Tools 36.0.0 及 SDK channel 3 安装日志；不要忽略安装错误 |
+| SDK 安装或验证失败 | 检查 JDK 21、Platform 37、Build Tools 36.0.0 及 setup-android action 的安装日志；不要忽略安装错误 |
 | keystore 密码/别名错误 | 用第 3 节 `keytool` 在本机验证实际文件与别名；更新对应密码，不在聊天中提供密码 |
 | 签名证书不匹配 | 对照实际 keystore 和可信历史 APK；确认上传了正确密钥，禁止直接把预期指纹改为失败 APK 的值 |
 | 当日或整周没有来源 | Foxfire 核对前一完整自然日的主线提交；Trail 核对滚动清单的源码日期是否落在目标周五之前的七天内 |
