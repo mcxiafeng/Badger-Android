@@ -155,7 +155,9 @@ internal class ContactLocalFieldsViewModel @Inject constructor(
     fun load(id: Long, openEditor: Boolean = false) {
         if (_state.value.busy && _state.value.draft != null) return
         readJob?.cancel()
-        if (contactId != id) _state.value = ContactLocalFieldsState()
+        // catalog 是全局的高德 Key 与区划状态，切换联系人重置时要保留：
+        // 它只靠 init 里的 collect 赋值，而 StateFlow 值不变不会重新发射，清掉后入口会一直不出现。
+        if (contactId != id) _state.value = ContactLocalFieldsState(catalog = _state.value.catalog)
         contactId = id
         readJob = viewModelScope.launch {
             try {

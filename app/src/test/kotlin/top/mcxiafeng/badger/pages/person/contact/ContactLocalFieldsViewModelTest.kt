@@ -121,5 +121,21 @@ class ContactLocalFieldsViewModelTest {
         assertThat(viewModel.state.value.busy).isFalse()
     }
 
+    @Test
+    fun reloadingAnotherContactKeepsTheGaodeCatalogState() = runTest {
+        val catalogState = MutableStateFlow(RegionCatalogState(domesticKeyConfigured = true))
+        every { catalog.state } returns catalogState
+        val viewModel = ContactLocalFieldsViewModel(repository, catalog)
+        coEvery { repository.read(any()) } returns original
+        advanceUntilIdle()
+
+        viewModel.load(CONTACT_ID + 1)
+        advanceUntilIdle()
+
+        // catalog 只靠 init 里的 collect 赋值，而稳定的 StateFlow 不会重新发射；
+        // 切换联系人重置状态时丢掉它，「按行政区划选择」的入口就不会再出现。
+        assertThat(viewModel.state.value.catalog).isEqualTo(RegionCatalogState(domesticKeyConfigured = true))
+    }
+
     private companion object { const val CONTACT_ID = 11L }
 }
