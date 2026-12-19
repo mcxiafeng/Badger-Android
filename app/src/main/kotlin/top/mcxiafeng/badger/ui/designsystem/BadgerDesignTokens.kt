@@ -1,5 +1,7 @@
 package top.mcxiafeng.badger.ui.designsystem
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -68,6 +70,11 @@ object BadgerMotion {
     const val DURATION_TOUCH_FEEDBACK = 239
     const val DURATION_INDICATOR = 239
     const val DURATION_INDICATOR_GLASS = 100
+
+    /** 弹出层单段时长与单调贝塞尔：进场 easeOutQuint 快速到位再缓收，出场加速离开，不过冲、不回摆。 */
+    const val DURATION_POPUP_SEGMENT = 239
+    val PopupEnterEasing: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val PopupExitEasing: Easing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
 }
 
 /** 按压反馈：按住轻微缩小 + 内容微暗，150ms 单段进出，无回弹、无光晕（2026-11-27 动效重做）。 */
@@ -165,5 +172,14 @@ object BadgerDesignColors {
     val nfcIncomingLight: Color = Color(0xFF0D9488)
     val nfcIncomingDark: Color = Color(0xFF2DD4BF)
     val nfcOutgoingLight: Color = Color(0xFF2563EB)
-    val nfcOutgoingDark: Color = Color(0xFF60A5FA)
+    val nfcOutgoingDark: Color = Color(0xFF60A5FB)
+
+    /**
+     * 气泡面板反色 tooltip 语言：深灰实心底 + 纯白文字，不随主题翻转（浅色页面上同样深底白字）。
+     * 取值对齐经典 tooltip 配方 #333333；危险动作在深底上用提亮红，保证 4.5:1 以上对比。
+     */
+    val tooltipFill: Color = Color(0xFF333333)
+    val tooltipContent: Color = Color.White
+    val tooltipDestructive: Color = Color(0xFFFF6B6B)
+    val tooltipSeparator: Color = Color.White.copy(alpha = 0.28f)
 }

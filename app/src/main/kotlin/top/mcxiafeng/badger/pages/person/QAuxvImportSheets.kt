@@ -75,6 +75,7 @@ import top.mcxiafeng.badger.data.QqImportTarget
 import top.mcxiafeng.badger.data.QqTargetBlock
 import top.mcxiafeng.badger.ui.components.BadgerSearchField
 import top.mcxiafeng.badger.ui.components.BadgerTextAction
+import top.mcxiafeng.badger.ui.components.BadgerTextActionEntry
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.designsystem.BadgerMotion
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
@@ -259,8 +260,8 @@ private fun QqAssignmentSheet(
                     anchorBounds = { anchor.boundsIn(containerCoordinates) },
                     onDismiss = { bubble = null },
                     actions = listOf(
-                        QqBubbleAction("重命名") { vm.openRenamer(panel, anchor.target) },
-                        QqBubbleAction("删除") { deleting = anchor.target },
+                        BadgerTextActionEntry(label = "重命名", onClick = { vm.openRenamer(panel, anchor.target) }),
+                        BadgerTextActionEntry(label = "删除", destructive = true, onClick = { deleting = anchor.target }),
                     ),
                 )
             }

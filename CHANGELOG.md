@@ -64,6 +64,7 @@
 - 统一 JDK 21 工具链（不限定厂商）、Android SDK Platform 37 与 Build Tools 36.0.0；Actions 复用预装 SDK，组件安装失败立即中止。
 - Foxfire、Trail、Hearth 在 `Action Key` 配置五项 Secret 和必填证书变量 `SIGNING_CERT_SHA256`。Environment 审批发生在选源与构建前，日更和周更也会等待。
 - master/手动 Den CI 从仓库 Secret `DEN_KEYSTORE_BASE64` 恢复固定开发签名；PR 不读取密钥 Secret、不上传产物。Den artifact 按 ABI 分开请求最多保留 3 天，分发 artifact 请求最多保留 30 天，实际受仓库和组织策略限制；主 CI 不运行测试。
+- QQ 导入归属面板长按名片夹/标签的气泡菜单与文字选择工具栏共用同一气泡面板：深灰实心底、白色文字、小三角尾巴指向长按对象，危险动作用红色并排在末尾。面板默认悬浮在长按对象上方，空间不足时落到下方并把尾巴转朝上；文字与左右边距对称收紧，条目之间用细线分隔。
 
 ### 修复
 
