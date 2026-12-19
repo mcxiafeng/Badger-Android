@@ -101,7 +101,7 @@ internal fun QAuxvImportScreen(
             contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = BadgerSize.contentMaxWidth).fillMaxSize()) {
                 key(state.draft?.source?.batchId) {
-                    QAuxvImportBody(state, viewModel, onContact, onPickFile)
+                    QAuxvImportBody(state, viewModel, onContact, onPickFile, onDone = onBack)
                 }
             }
         }
@@ -122,6 +122,7 @@ private fun QAuxvImportBody(
     viewModel: QAuxvImportViewModel,
     onContact: (Long) -> Unit,
     onPickFile: () -> Unit,
+    onDone: () -> Unit,
 ) {
     val selectionScroll = rememberLazyListState()
     val previewScroll = rememberLazyListState()
@@ -133,7 +134,7 @@ private fun QAuxvImportBody(
         QAuxvImportStage.Saving -> QqProgress("正在核对并保存联系人")
         QAuxvImportStage.Finished -> {
             val receipt = requireNotNull(state.receipt)
-            QqResult(receipt, state.enrichmentProgress, state.notice, onRestart = { viewModel.newBatch(receipt) }) { id ->
+            QqResult(receipt, state.notice, onRestart = { viewModel.newBatch(receipt) }, onDone = onDone) { id ->
                 if (viewModel.canOpen(receipt, id)) onContact(id)
             }
         }
@@ -172,11 +173,18 @@ private fun QAuxvImportTopBar(state: QAuxvImportUiState, onCancel: () -> Unit, o
 
 @Composable
 internal fun QqImportFooter(
-    text: String, enabled: Boolean = true, option: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+    text: String, enabled: Boolean = true, onClick: () -> Unit, done: (() -> Unit)? = null,
 ) {
     HorizontalDivider()
-    if (option != null) Box(Modifier.padding(horizontal = BadgerSpacing.lg)) { option() }
-    TextButton(text, onClick, enabled = enabled, minHeight = BadgerSize.minimumTouchTarget,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.sm),
-        colors = ButtonDefaults.textButtonColorsPrimary())
+    if (done == null) {
+        TextButton(text, onClick, enabled = enabled, minHeight = BadgerSize.minimumTouchTarget,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.sm),
+            colors = ButtonDefaults.textButtonColorsPrimary())
+    } else {
+        // 结果页双按钮：开始新一批为次要操作，完成并退出导入为主要操作。
+        Box(Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.sm)) {
+            DialogButtonRow(negativeText = text, positiveText = "完成",
+                positiveEnabled = enabled, onNegative = onClick, onPositive = done)
+        }
+    }
 }

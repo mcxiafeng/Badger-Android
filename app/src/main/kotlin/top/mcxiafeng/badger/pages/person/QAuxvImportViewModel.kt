@@ -23,17 +23,18 @@ import top.mcxiafeng.badger.data.QqImportException
 import top.mcxiafeng.badger.data.QqImportFileError
 import top.mcxiafeng.badger.data.QqImportFileException
 import top.mcxiafeng.badger.data.QqImportFileSource
+import top.mcxiafeng.badger.data.QqImportManageException
+import top.mcxiafeng.badger.data.QqImportOptions
 import top.mcxiafeng.badger.data.QqImportPlan
 import top.mcxiafeng.badger.data.QqImportReceipt
 import top.mcxiafeng.badger.data.QqImportRow
 import top.mcxiafeng.badger.data.QqImportSkipReason
 import top.mcxiafeng.badger.data.QqImportTarget
+import top.mcxiafeng.badger.data.QqOptionsUpdate
 import top.mcxiafeng.badger.data.QqSourceBatch
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.repository.QqImportRepository
-import top.mcxiafeng.badger.domain.QqEnrichmentProgress
-import top.mcxiafeng.badger.domain.QqImportEnrichment
 import java.security.MessageDigest
 import javax.inject.Inject
 
@@ -44,12 +45,10 @@ internal class QAuxvImportViewModel @Inject constructor(
     private val scope: AccountScope,
     private val accounts: AccountStore,
     private val savedState: SavedStateHandle,
-    private val enrichment: QqImportEnrichment,
 ) : ViewModel() {
     private val current = MutableStateFlow(QAuxvImportUiState())
     val state = current.asStateFlow()
     private var work: Job? = null
-    private var progressObserver: Job? = null
     // 只在当前草稿存活时核对来源，不保存 URI，也不把摘要写入选择器票据。
     private var draftUriDigest: ByteArray? = null
     private val selectionVersion = accounts.selectionVersion.value
@@ -169,8 +168,6 @@ internal class QAuxvImportViewModel @Inject constructor(
 
     private fun reset(next: QAuxvImportUiState = QAuxvImportUiState()) {
         work?.cancel()
-        progressObserver?.cancel()
-        progressObserver = null
         savedState.remove<ArrayList<String>>(PICKER)
         show(next)
     }
@@ -239,6 +236,82 @@ internal class QAuxvImportViewModel @Inject constructor(
         show(screen.copy(draft = panel.applyTo(draft), panel = null, notice = null))
     }
 
+    // 面板管理期间保持归属面板打开：新建项自动选中，删除项清理引用，重命名按 ID 保留选择。
+    // 上一次失败留在 panel.error 的文案在下一次提交时清除；编辑对话框随面板状态驱动，成功即关、失败保留供修正。
+
+    private fun canManage(panel: QqAssignmentPanel): Boolean {
+        val ready = current.value.panel === panel && !panel.loading && !panel.working && active()
+        if (!ready) Log.d(TAG, "忽略已过期或进行中的归属管理")
+        return ready
+    }
+
+    private fun <T> manage(
+        panel: QqAssignmentPanel, read: suspend () -> T, accept: (T, QqAssignmentPanel) -> Unit,
+    ) {
+        if (!canManage(panel)) return
+        val working = panel.copy(working = true, error = null)
+        request(current.value.copy(panel = working), read) { result -> accept(result, working) }
+    }
+
+    fun openCreator(panel: QqAssignmentPanel, kind: QqManageKind) {
+        if (!canManage(panel)) return
+        show(current.value.copy(panel = panel.copy(editor = QqEditTarget(kind, null, null))))
+    }
+
+    fun openRenamer(panel: QqAssignmentPanel, target: QqManageTarget) {
+        if (!canManage(panel)) return
+        show(current.value.copy(panel = panel.copy(editor = QqEditTarget(target.kind, target.id, target.name))))
+    }
+
+    fun closeEditor(panel: QqAssignmentPanel) {
+        if (current.value.panel === panel && !panel.working) {
+            show(current.value.copy(panel = panel.copy(editor = null, error = null)))
+        }
+    }
+
+    fun createCollection(panel: QqAssignmentPanel, name: String) = manage(panel, { repository.createCollection(name) }) { result, working ->
+        showPanelOptions(result.options, working.copy(working = false, editor = null,
+            value = working.value.copy(collectionId = result.createdId)))
+    }
+
+    fun renameCollection(panel: QqAssignmentPanel, id: Long, name: String) = manage(panel, { repository.renameCollection(id, name) }) { options, working ->
+        showPanelOptions(options, working.copy(working = false, editor = null))
+    }
+
+    fun deleteCollection(panel: QqAssignmentPanel, id: Long) = manage(panel, { repository.deleteCollection(id) }) { options, working ->
+        val value = if (working.value.collectionId == id) working.value.copy(collectionId = null) else working.value
+        showPanelOptions(options, working.copy(working = false, value = value))
+    }
+
+    fun createTag(panel: QqAssignmentPanel, name: String) = manage(panel, { repository.createTag(name) }) { result, working ->
+        showPanelOptions(result.options, working.copy(working = false, editor = null,
+            value = working.value.copy(tagIds = working.value.tagIds + result.createdId)))
+    }
+
+    fun renameTag(panel: QqAssignmentPanel, id: Long, name: String) = manage(panel, { repository.renameTag(id, name) }) { options, working ->
+        showPanelOptions(options, working.copy(working = false, editor = null))
+    }
+
+    fun deleteTag(panel: QqAssignmentPanel, id: Long) = manage(panel, { repository.deleteTag(id) }) { options, working ->
+        showPanelOptions(options, working.copy(working = false,
+            value = working.value.copy(tagIds = working.value.tagIds - id)))
+    }
+
+    private fun showPanelOptions(options: QqImportOptions, panel: QqAssignmentPanel) {
+        show(current.value.copy(
+            options = options,
+            collectionLabels = options.distinctCollectionLabels(),
+            panel = panel,
+        ))
+    }
+
+    /** 编辑对话框被放弃时清除错误，恢复归属面板可交互。 */
+    fun clearManageError(panel: QqAssignmentPanel) {
+        if (current.value.panel === panel && !panel.working && !panel.loading) {
+            show(current.value.copy(panel = panel.copy(error = null)))
+        }
+    }
+
     fun preview(draft: QqImportDraft) {
         if (selectable(draft) && draft.selectedUins.isNotEmpty()) checkDraft(draft)
     }
@@ -250,9 +323,7 @@ internal class QAuxvImportViewModel @Inject constructor(
                 show(checking.selection("预览已过期，请重新预览"))
                 return@request
             }
-            val consent = checking.enrichmentConsent?.restrictTo(plan)
-            if (checking.enrichmentConsent != null && consent == null) Log.d(TAG, "补全范围已变化，清除授权")
-            show(checking.copy(stage = QAuxvImportStage.Preview, checking = false, plan = plan, enrichmentConsent = consent))
+            show(checking.copy(stage = QAuxvImportStage.Preview, checking = false, plan = plan))
         }
     }
 
@@ -263,15 +334,6 @@ internal class QAuxvImportViewModel @Inject constructor(
         val screen = current.value
         if (screen.stage != QAuxvImportStage.Preview || screen.checking || screen.discarding || screen.plan !== plan) return null
         return screen.draft?.takeIf { plan.matches(it) && active() }
-    }
-
-    fun setEnrichment(plan: QqImportPlan, enabled: Boolean) {
-        val screen = current.value
-        if (reviewed(plan) == null || screen.panel != null || !plan.counts.hasWrites) return
-        if (enabled == (screen.enrichmentConsent != null)) return
-        val consent = if (enabled) QqEnrichmentConsent(plan.enrichmentRecipients()) else null
-        Log.d(TAG, "切换本批资料补全，启用=$enabled")
-        show(screen.copy(enrichmentConsent = consent))
     }
 
     fun linkPicker(plan: QqImportPlan, row: QqImportRow) {
@@ -352,36 +414,8 @@ internal class QAuxvImportViewModel @Inject constructor(
             invalidate("无法核对本批结果，请返回联系人查看")
             return
         }
-        val consent = current.value.enrichmentConsent
         savedState.remove<ArrayList<String>>(PICKER)
-        // 先消费草稿并固定本地回执。后续联网失败也不能退回保存流程。
         show(QAuxvImportUiState(stage = QAuxvImportStage.Finished, receipt = receipt))
-        if (consent == null || !receipt.counts.hasWrites || !active() || current.value.receipt !== receipt) return
-        if (!consent.covers(receipt)) {
-            Log.d(TAG, "回执与授权范围不符，未启动补全")
-            show(current.value.copy(notice = "导入对象有变化，未补全资料"))
-            return
-        }
-        try {
-            val updates = enrichment.start(receipt)
-            Log.d(TAG, "已启动本批资料补全")
-            if (current.value.receipt === receipt && active()) observeProgress(receipt.batchId, updates)
-        } catch (failure: Exception) {
-            Log.e(TAG, "资料补全启动失败，类型=${failure.javaClass.simpleName}")
-            if (current.value.receipt === receipt && active()) show(current.value.copy(notice = "资料补全未能启动"))
-        }
-    }
-
-    // 任务属于应用进程。仅观察当前批次，结束即退订，不在协程中留存草稿或回执。
-    private fun observeProgress(batchId: String, updates: StateFlow<QqEnrichmentProgress>) {
-        progressObserver = viewModelScope.launch {
-            updates.first { progress ->
-                if (current.value.receipt?.batchId != batchId || !active()) return@first true
-                current.value = current.value.copy(enrichmentProgress = progress)
-                if (progress.finished) Log.d(TAG, "资料补全结束，更新=${progress.updated}，失败=${progress.failed}，取消=${progress.cancelled}")
-                progress.finished
-            }
-        }
     }
 
     fun canOpen(receipt: QqImportReceipt, id: Long): Boolean = current.value.receipt === receipt &&
@@ -406,6 +440,7 @@ internal class QAuxvImportViewModel @Inject constructor(
                 when (failure) {
                     is QqImportFileException -> fileFailed(failure.reason)
                     is QqImportException -> failed(failure.reason)
+                    is QqImportManageException -> manageFailed(failure.messageText)
                     else -> when (expected.stage) {
                         QAuxvImportStage.Reading -> fileFailed(QqImportFileError.UNREADABLE)
                         QAuxvImportStage.Saving -> failed(QqImportError.WRITE_FAILED)
@@ -421,6 +456,13 @@ internal class QAuxvImportViewModel @Inject constructor(
         else show(current.value.copy(stage = QAuxvImportStage.File, notice = reason.message()))
     }
 
+    private fun manageFailed(message: String) {
+        Log.d(TAG, "归属面板管理未完成，原因=$message")
+        val screen = current.value
+        val panel = screen.panel as? QqAssignmentPanel ?: return show(screen.copy(notice = message))
+        show(screen.copy(panel = panel.copy(loading = false, working = false, error = message)))
+    }
+
     private fun failed(reason: QqImportError) {
         Log.d(TAG, "本次操作未完成，原因=$reason")
         if (reason == QqImportError.SCOPE_CHANGED || reason == QqImportError.ALREADY_COMMITTED) {
@@ -431,7 +473,7 @@ internal class QAuxvImportViewModel @Inject constructor(
         val message = reason.message()
         when (val panel = screen.panel) {
             is QqTargetPanel -> show(screen.copy(panel = panel.copy(loading = false, error = message)))
-            is QqAssignmentPanel -> show(screen.copy(panel = panel.copy(loading = false, error = message)))
+            is QqAssignmentPanel -> show(screen.copy(panel = panel.copy(loading = false, error = message, working = false)))
             null -> show(screen.selection(message))
         }
     }

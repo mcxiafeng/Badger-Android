@@ -35,6 +35,7 @@ import top.mcxiafeng.badger.data.QqImportCounts
 import top.mcxiafeng.badger.data.QqImportDraft
 import top.mcxiafeng.badger.data.QqImportError
 import top.mcxiafeng.badger.data.QqImportException
+import top.mcxiafeng.badger.data.QqImportManageException
 import top.mcxiafeng.badger.data.QqImportPlan
 import top.mcxiafeng.badger.data.QqImportReceipt
 import top.mcxiafeng.badger.data.QqImportSkipReason
@@ -60,6 +61,8 @@ class QqImportRepositoryTest {
     private val db get() = rule.db
     private lateinit var store: AccountStore
     private lateinit var scope: AccountScope
+    private lateinit var collections: CollectionRepositoryImpl
+    private lateinit var tags: TagRepositoryImpl
     private lateinit var repository: QqImportRepository
 
     @Before
@@ -67,7 +70,9 @@ class QqImportRepositoryTest {
         ContactSearchIndex.onOpen(db.openHelper.writableDatabase)
         store = AccountStore(context)
         scope = store.switchToLocal()
-        repository = QqImportRepositoryImpl(db, scope, store, AccountContext(context, scope))
+        collections = CollectionRepositoryImpl(db.cardCollectionDao(), db.scanResultDao(), db.contactDao())
+        tags = TagRepositoryImpl(db.tagDao(), db.contactTagDao(), db.tagFtsDao(), db.contactDao(), db)
+        repository = QqImportRepositoryImpl(db, scope, store, collections, tags, AccountContext(context, scope))
     }
 
     private fun entry(uin: Long, name: String = "Remark", nick: String? = "Nick", group: QqSourceGroup? = null) =
@@ -99,6 +104,7 @@ class QqImportRepositoryTest {
     private suspend fun qq(id: Long) = db.contactPlatformDao().getPlatformsByContact(id).single { it.platformKey == "qq" }
     private suspend fun members(id: Long) = db.scanResultDao().getContactCollectionIds(id).first()
     private suspend fun search(text: String) = db.contactDao().getPersonContactIds(PersonContactQueries.ids(text))
+    private fun qqAvatarUrl(number: String) = "https://q1.qlogo.cn/g?b=qq&nk=$number&s=100"
 
     @Test
     fun nineRecordsGiveFiveChoicesAndReceiptReflectsOnlyActualContactChanges() = runBlocking<Unit> {
@@ -120,27 +126,28 @@ class QqImportRepositoryTest {
         val unchanged = contact("Alice", 10004L, "Manual nickname")
         val input = draft(parsed.entries).copy(links = mapOf(10002L to linked), skippedUins = setOf(10005L))
         val plan = repository.preview(input)
-        assertThat(plan.counts).isEqualTo(QqImportCounts(5, 1, 2, 2))
+        assertThat(plan.counts).isEqualTo(QqImportCounts(5, 1, 1, 3))
         assertThat(plan.rows[1].linked).isTrue()
-        assertThat(plan.rows[2].addedNickname).isEqualTo("MissingNick")
+        assertThat(plan.rows[2].skipReason).isEqualTo(QqImportSkipReason.UNCHANGED)
         assertThat(plan.rows.mapNotNull { it.skipReason }).containsExactly(
-            QqImportSkipReason.UNCHANGED, QqImportSkipReason.USER).inOrder()
+            QqImportSkipReason.UNCHANGED, QqImportSkipReason.UNCHANGED, QqImportSkipReason.USER).inOrder()
         val result = save(plan)
         val created = checkNotNull(result.rows.first().contactId)
-        assertThat(result.rows.map { it.contactId }).isEqualTo(listOf(created, linked, fill, null, null))
+        assertThat(result.rows.map { it.contactId }).isEqualTo(listOf(created, linked, null, null, null))
         assertThat(created).isNotEqualTo(unchanged)
         val person = checkNotNull(db.contactDao().getContactById(created))
         assertThat(person.name).isEqualTo("Alice")
         assertThat(person.pinyinInitial).isEqualTo("A")
-        assertThat(person.avatarUrl).isNull()
-        assertThat(qq(created).displayName).isEqualTo("NewNick")
-        assertThat(qq(created).avatarUrl).isNull()
+        assertThat(person.avatarUrl).isEqualTo(qqAvatarUrl("10001"))
+        assertThat(qq(created).displayName).isEqualTo("Alice")
+        assertThat(qq(created).avatarUrl).isEqualTo(qqAvatarUrl("10001"))
         assertThat(qq(created).jumpLink).endsWith("?qq=10001")
         assertThat(db.contactDao().getContactById(linked)?.name).isEqualTo("Handwritten")
         assertThat(qq(linked).value).isEqualTo("10002")
-        assertThat(qq(fill)).isEqualTo(original.copy(displayName = "MissingNick"))
+        // 追加场景只补 QQ 号与归属，不覆盖已有资料。
+        assertThat(qq(fill)).isEqualTo(original)
         assertThat(qq(unchanged).displayName).isEqualTo("Manual nickname")
-        assertThat(search("MissingNick")).containsExactly(fill)
+        assertThat(search("MissingNick")).isEmpty()
         assertThat(search("10001")).containsExactly(created)
         assertThat(search("SkippedNick")).isEmpty()
         val repeated = draft(parsed.entries).copy(skippedUins = input.skippedUins)
@@ -187,7 +194,8 @@ class QqImportRepositoryTest {
         assertThat(db.contactTagDao().getContactIdsByTag(extra)).containsExactly(id, second)
         assertThat(members(second)).containsExactly(folder)
         assertThat(members(ungrouped)).isEmpty()
-        assertThat(qq(ungrouped).displayName).isNull()
+        // 昵称备注优先：无分组好友的 QQ 平台行直接写备注。
+        assertThat(qq(ungrouped).displayName).isEqualTo("Remark")
         assertThat(db.contactPlatformDao().getAllPlatforms().map { it.value }).doesNotContain("3")
     }
 
@@ -417,6 +425,69 @@ class QqImportRepositoryTest {
         assertThat(search("RollbackNick")).isEmpty()
         sql.execSQL("DROP TRIGGER reject_last")
         assertThat(save(repository.preview(input)).counts).isEqualTo(plan.counts)
+    }
+
+    @Test
+    fun createdContactGetsRemarkFirstNicknameAndUnifiedAvatarUrlWhileAppendNeverOverwrites() = runBlocking<Unit> {
+        val appended = contact("Keep everything", 100L)
+        val original = qq(appended)
+        val group = QqSourceGroup("k", "G")
+        // remark 优先、空 remark 回退昵称、号码昵称被剔除；三行都建新联系人。
+        val entries = listOf(
+            QAuxvFriendEntry(200L, "备注甲", "备注甲", "昵称甲", 4, group),
+            QAuxvFriendEntry(201L, "昵称乙", null, "昵称乙", 4, group),
+            QAuxvFriendEntry(202L, "202", null, "202", 4, group),
+        )
+        val input = draft(entries + listOf(entry(100L, name = "Remark")))
+        val plan = repository.preview(input)
+        assertThat(plan.rows.take(3).all { it.action == QqImportAction.CREATE && it.addedQq }).isTrue()
+        assertThat(plan.rows[0].addedNickname).isEqualTo("备注甲")
+        assertThat(plan.rows[1].addedNickname).isEqualTo("昵称乙")
+        assertThat(plan.rows[2].addedNickname).isNull()
+        assertThat(plan.rows[3].skipReason).isEqualTo(QqImportSkipReason.UNCHANGED)
+        val result = save(plan)
+        val created = result.rows.take(3).map { checkNotNull(it.contactId) }
+        assertThat(created.map { qq(it).displayName }).containsExactly("备注甲", "昵称乙", null).inOrder()
+        assertThat(created.map { qq(it).avatarUrl }).containsExactly(
+            qqAvatarUrl("200"), qqAvatarUrl("201"), qqAvatarUrl("202")).inOrder()
+        assertThat(created.map { db.contactDao().getContactById(it)?.avatarUrl }).containsExactly(
+            qqAvatarUrl("200"), qqAvatarUrl("201"), qqAvatarUrl("202")).inOrder()
+        // 追加行保持原资料不动。
+        assertThat(qq(appended)).isEqualTo(original)
+    }
+
+    @Test
+    fun panelCreatesRenamesAndDeletesCollectionsAndTagsWithFreshOptions() = runBlocking<Unit> {
+        val update = repository.createCollection("新建夹")
+        assertThat(update.createdId).isGreaterThan(0L)
+        assertThat(update.options.collections.map { it.name }).contains("新建夹")
+        assertThat(repository.createTag("新标签").options.tags.map { it.name }).contains("新标签")
+        // 同名标签复用已有项，不重复插入。
+        val reuse = repository.createTag("新标签")
+        assertThat(reuse.options.tags.map { it.name }).contains("新标签")
+        assertThat(reuse.createdId).isEqualTo(db.tagDao().getAllTagsOnce().single { it.name == "新标签" }.id)
+        repository.renameCollection(update.createdId, "改名夹")
+        assertThat(repository.options().collections.first { it.id == update.createdId }.name).isEqualTo("改名夹")
+        repository.renameTag(reuse.createdId, "改名标签")
+        assertThat(repository.options().tags.first { it.id == reuse.createdId }.name).isEqualTo("改名标签")
+        repository.deleteCollection(update.createdId)
+        assertThat(repository.options().collections.map { it.id }).doesNotContain(update.createdId)
+        // 删除标签级联清理联系人上的引用。
+        val id = contact("Person", 100L)
+        db.contactTagDao().insertCrossRef(ContactTagCrossRef(id, reuse.createdId))
+        repository.deleteTag(reuse.createdId)
+        val options = repository.options()
+        assertThat(options.collections.map { it.id }).doesNotContain(update.createdId)
+        assertThat(options.tags.map { it.id }).doesNotContain(reuse.createdId)
+        assertThat(db.contactTagDao().getCrossRefsForContacts(listOf(id))).isEmpty()
+        // 空名与重名拒绝，消息面向用户。
+        assertThat(runCatching { repository.createCollection("  ") }.exceptionOrNull())
+            .isInstanceOf(QqImportManageException::class.java)
+        val occupied = db.tagDao().insertTag(Tag(name = "占用"))
+        val victim = db.tagDao().insertTag(Tag(name = "待改名"))
+        assertThat(runCatching { repository.renameTag(victim, "占用") }.exceptionOrNull())
+            .isInstanceOf(QqImportManageException::class.java)
+        assertThat(occupied).isGreaterThan(0L)
     }
 
     @Test

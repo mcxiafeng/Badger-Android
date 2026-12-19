@@ -23,7 +23,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
@@ -34,9 +36,8 @@ import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,13 +58,15 @@ import top.mcxiafeng.badger.data.QqImportCommitResult
 import top.mcxiafeng.badger.data.QqImportCounts
 import top.mcxiafeng.badger.data.QqImportFileError
 import top.mcxiafeng.badger.data.QqImportFileException
+import top.mcxiafeng.badger.data.QqImportManageException
 import top.mcxiafeng.badger.data.QqImportSkipReason
 import top.mcxiafeng.badger.data.QqImportTargetPage
+import top.mcxiafeng.badger.data.QqOptionsUpdate
 import top.mcxiafeng.badger.data.QqSourceBatch
 import top.mcxiafeng.badger.data.QqSourceGroup
 import top.mcxiafeng.badger.data.QqSourceReport
+import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.account.AccountScope
-import top.mcxiafeng.badger.domain.QqEnrichmentProgress
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -107,10 +110,8 @@ class QAuxvConflictDialogTest {
         assertEquals(listOf(10002L), plan.rows.map { it.entry.uin })
         assertEquals(QqImportCounts(1, 1, 0, 0), plan.counts)
         coVerify(exactly = 0) { repository.commit(any()) }
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOff()
         click("确认导入")
         compose.onNodeWithText("已存本机").assertIsDisplayed()
-        assertNoEnrichment()
         assertNull(screen.draft)
         assertNull(screen.plan)
         assertNull(screen.panel)
@@ -169,10 +170,8 @@ class QAuxvConflictDialogTest {
         assertNull(screen.panel)
         assertEquals(mapOf(10001L to 81L), draft.links)
         assertEquals(QqImportCounts(1, 0, 1, 0), plan.counts)
-        authorizeEnrichment()
         action("撤销关联 好友甲")
         assertTrue(draft.links.isEmpty())
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOff()
         action("关联已有联系人 好友甲")
         click("小林老师")
         action("变更明细 好友甲")
@@ -247,99 +246,84 @@ class QAuxvConflictDialogTest {
         }
     }
 
-    @Test fun singleTapTogglesEnrichmentWithoutDialogAndStalePreviewCannotReenableIt() {
-        previewOne()
-        val old = plan
-        compose.onNodeWithText("QQ 号将发送至 xiaoapi.cn 和 qlogo.cn").assertIsDisplayed().performClick()
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOn()
-        compose.onNodeWithText("同意").assertDoesNotExist()
-        compose.onNodeWithText("暂不").assertDoesNotExist()
-        coVerify(exactly = 0) { repository.commit(any()) }
-        assertNoEnrichment()
-        click(ENRICHMENT_OPTION)
-        assertNull(screen.enrichmentConsent)
-        compose.runOnIdle { vm.back() }
-        click("预览导入（1）")
-        compose.runOnIdle { vm.setEnrichment(old, true) }
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOff()
-        click("确认导入")
-        compose.onNodeWithText("已存本机").assertExists()
-        assertNoEnrichment()
-    }
-
-    @Test fun disablingConsentAndReturningToSamePreviewNeverStartsEnrichment() {
-        previewOne()
-        authorizeEnrichment()
-        click(ENRICHMENT_OPTION)
-        compose.runOnIdle { vm.back() }
-        click("预览导入（1）")
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOff()
-        click("确认导入")
-        compose.onNodeWithText("已存本机").assertExists()
-        assertNoEnrichment()
-    }
-
-    @Test fun changingFriendsWithSameCountAndDiscardingResetConsent() {
-        previewOne()
-        authorizeEnrichment()
-        compose.runOnIdle {
-            vm.back()
-            vm.toggle(draft, 10001L)
-            vm.toggle(draft, 10002L)
-            vm.preview(draft)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun panelCreatesRenamesAndDeletesCollectionsWhileStayingOpen() {
+        val options = MutableStateFlow(QqImportOptions(listOf(CardCollection(1L, "同学")), emptyList()))
+        coEvery { repository.options() } answers { options.value }
+        coEvery { repository.createCollection(any()) } coAnswers {
+            val created = CardCollection(9L, firstArg<String>().trim())
+            options.value = options.value.copy(collections = options.value.collections + created)
+            QqOptionsUpdate(options.value, created.id)
         }
-        assertEquals(10002L, plan.rows.single().entry.uin)
-        authorizeEnrichment()
-        click("取消")
-        click("放弃")
-        assertEquals(QAuxvImportUiState(), screen)
-        assertNoEnrichment()
-    }
-
-    @Test fun switchingAwayAndBackBeforeConfirmationInvalidatesTheWholeGrant() {
-        previewOne()
-        authorizeEnrichment()
-        val reviewed = plan
-        compose.runOnIdle {
-            // scopeFlow 仍是原空间，提交回调可能先于账号观察协程执行。
-            fixture.selectionVersion.value += 2
-            vm.confirm(reviewed)
+        coEvery { repository.renameCollection(any(), any()) } coAnswers {
+            val id = firstArg<Long>()
+            val name = secondArg<String>().trim()
+            options.value = options.value.copy(collections = options.value.collections.map {
+                if (it.id == id) it.copy(name = name) else it
+            })
+            options.value
         }
-        compose.waitForIdle()
-        assertEquals(QAuxvImportStage.Invalidated, screen.stage)
-        assertNull(screen.enrichmentConsent)
+        coEvery { repository.deleteCollection(any()) } coAnswers {
+            options.value = options.value.copy(collections = options.value.collections.filterNot { it.id == firstArg() })
+            options.value
+        }
+        load()
+        click("好友甲")
+        click("名片夹与标签")
+        click("新建名片夹")
+        compose.onNode(hasSetTextAction()).performTextInput("兽聚")
+        click("创建")
+        compose.onNodeWithText("兽聚").assertExists()
+        assertEquals(9L, (screen.panel as QqAssignmentPanel).value.collectionId)
+        // 长按已有名片夹：重命名保留选择，删除清空选择。
+        longPress("同学")
+        click("重命名")
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("老同学")
+        click("保存")
+        compose.onNodeWithText("老同学").assertExists()
+        compose.onNodeWithText("同学").assertDoesNotExist()
+        assertEquals(9L, (screen.panel as QqAssignmentPanel).value.collectionId)
+        longPress("兽聚")
+        click("删除")
+        compose.onNodeWithText("确定删除「兽聚」吗？其中的联系人不会被删除。").assertExists()
+        click("删除")
+        compose.onNodeWithText("兽聚").assertDoesNotExist()
+        assertNull((screen.panel as QqAssignmentPanel).value.collectionId)
         coVerify(exactly = 0) { repository.commit(any()) }
-        assertNoEnrichment()
     }
 
-    @Test fun allSkippedDisablesConsentButCanStillFinishLocalReview() {
-        previewOne()
-        authorizeEnrichment()
-        action("跳过 好友甲")
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOff().assertIsNotEnabled()
-        compose.runOnIdle { vm.setEnrichment(plan, true) }
-        assertNull(screen.enrichmentConsent)
-        click("确认导入")
-        compose.onNodeWithText("已跳过全部好友").assertExists()
-        assertNoEnrichment()
-    }
-
-    @Test fun enrichmentStartupFailureKeepsTheReceiptAndCannotResubmit() {
-        every { fixture.enrichment.start(any()) } throws IllegalStateException()
-        previewOne()
-        authorizeEnrichment()
-        val reviewed = plan
-        click("确认导入")
-        compose.onNodeWithText("已存本机").assertIsDisplayed()
-        compose.onNodeWithText("资料补全未能启动").assertIsDisplayed()
-        val receipt = requireNotNull(screen.receipt)
-        compose.runOnIdle { vm.confirm(reviewed); vm.back() }
-        assertSame(receipt, screen.receipt)
-        assertEquals(QAuxvImportStage.Finished, screen.stage)
-        assertFalse(screen.handlesBack)
-        assertNull(screen.enrichmentProgress)
-        coVerify(exactly = 1) { repository.commit(any()) }
-        verify(exactly = 1) { fixture.enrichment.start(receipt) }
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun panelManagesTagsWithAutoCheckAndInlineDuplicateError() {
+        val options = MutableStateFlow(QqImportOptions(emptyList(), listOf(Tag(5L, "绘画"))))
+        coEvery { repository.options() } answers { options.value }
+        coEvery { repository.createTag(any()) } coAnswers {
+            val created = Tag(9L, firstArg<String>().trim())
+            options.value = options.value.copy(tags = options.value.tags + created)
+            QqOptionsUpdate(options.value, created.id)
+        }
+        coEvery { repository.deleteTag(any()) } coAnswers {
+            options.value = options.value.copy(tags = options.value.tags.filterNot { it.id == firstArg() })
+            options.value
+        }
+        coEvery { repository.renameTag(any(), any()) } throws QqImportManageException("已存在同名标签")
+        load()
+        click("好友甲")
+        click("名片夹与标签")
+        click("新建标签")
+        compose.onNode(hasSetTextAction()).performTextInput("约稿")
+        click("创建")
+        compose.onNodeWithText("约稿").assertExists()
+        assertEquals(setOf(9L), (screen.panel as QqAssignmentPanel).value.tagIds)
+        // 重名失败：对话框保留并展示面向用户的消息，面板选择不被破坏。
+        longPress("绘画")
+        click("重命名")
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("约稿")
+        click("保存")
+        compose.onNodeWithText("已存在同名标签").assertExists()
+        assertEquals(setOf(9L), (screen.panel as QqAssignmentPanel).value.tagIds)
+        coVerify(exactly = 0) { repository.commit(any()) }
     }
 
     @Test fun pendingSaveBlocksBackAndDoubleSubmitThenLeavesOnlyTheReceipt() {
@@ -349,11 +333,9 @@ class QAuxvConflictDialogTest {
         click("全选")
         click("预览导入（3）")
         val pending = plan
-        authorizeEnrichment()
         click("确认导入")
         compose.onNodeWithText("正在核对并保存联系人").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回").assertIsNotEnabled()
-        assertNoEnrichment()
         compose.runOnIdle {
             vm.confirm(pending)
             back.backCompleted()
@@ -366,30 +348,20 @@ class QAuxvConflictDialogTest {
         assertFalse(screen.handlesBack)
         assertNull(screen.draft)
         assertNull(screen.plan)
-        assertNull(screen.enrichmentConsent)
         val receipt = requireNotNull(screen.receipt)
-        compose.onNodeWithText("正在补全资料 0/2").assertIsDisplayed()
-        fixture.progress.value = QqEnrichmentProgress(total = 2, processed = 1, failed = 1)
-        compose.onNodeWithText("正在补全资料 1/2 · 失败 1 位").assertExists()
-        fixture.progress.value = QqEnrichmentProgress(total = 2, processed = 2, updated = 1, failed = 1)
-        compose.onNodeWithText("已补全 1 位 · 失败 1 位").assertIsDisplayed()
         compose.onNodeWithText("已存本机").assertIsDisplayed()
         assertSame(receipt, screen.receipt)
-        assertEquals(0, fixture.progress.subscriptionCount.value)
-        verify(exactly = 1) { fixture.enrichment.start(receipt) }
         coVerify(exactly = 1) { repository.commit(any()) }
     }
 
     @Test fun changedTargetsAndWriteFailureRequireNewReviewAndNeverCountAsSkipped() {
         coEvery { repository.commit(any()) } returns QqImportCommitResult.ReviewRequired andThenThrows IllegalStateException()
         previewOne()
-        authorizeEnrichment()
         val old = plan
         click("确认导入")
         compose.onNodeWithText("联系人或归属已变化，请重新预览").assertExists()
         assertNull(screen.plan)
         click("预览导入（1）")
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOn()
         compose.runOnIdle { vm.confirm(old) }
         coVerify(exactly = 1) { repository.commit(any()) }
         click("确认导入")
@@ -398,7 +370,6 @@ class QAuxvConflictDialogTest {
         assertNull(screen.plan)
         assertEquals(setOf(10001L), draft.selectedUins)
         coVerify(exactly = 2) { repository.commit(any()) }
-        assertNoEnrichment()
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -429,7 +400,6 @@ class QAuxvConflictDialogTest {
             associate(0)
             vm.toggleSkip(plan, plan.rows[1])
         }
-        authorizeEnrichment()
         val previous = draft
         val stale = plan
         compose.runOnIdle { vm.back(); vm.back() }
@@ -440,27 +410,21 @@ class QAuxvConflictDialogTest {
         click("预览导入（3）")
         assertEquals(81L, plan.rows.first().target?.contactId)
         assertEquals(QqImportSkipReason.USER, plan.rows[1].skipReason)
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOn()
         compose.runOnIdle { vm.confirm(stale) }
         coVerify(exactly = 0) { repository.commit(any()) }
         compose.runOnIdle { vm.toggleSkip(plan, plan.rows[1]) }
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOff()
         click("确认导入")
         compose.onNodeWithText("已存本机").assertExists()
-        assertNoEnrichment()
     }
 
     @Test fun matchingFileNameCannotRestoreChoicesForDifferentContentOrUri() {
         previewOne()
-        authorizeEnrichment()
         compose.runOnIdle { vm.back(); vm.back() }
         fixture.batch = fixture.batch.copy(batchId = "edited", entries = fixture.batch.entries.reversed())
         click("重新选择文件")
         assertTrue(draft.selectedUins.isEmpty())
-        assertNull(screen.enrichmentConsent)
         click("好友甲")
         click("预览导入（1）")
-        authorizeEnrichment()
         compose.runOnIdle {
             vm.back()
             vm.back()
@@ -469,9 +433,7 @@ class QAuxvConflictDialogTest {
         }
         compose.waitForIdle()
         assertTrue(draft.selectedUins.isEmpty())
-        assertNull(screen.enrichmentConsent)
         coVerify(exactly = 0) { repository.commit(any()) }
-        assertNoEnrichment()
     }
 
     @Test fun obsoletePreviewAndUnreadableReplacementPreserveCurrentChoicesWithoutAllowingSave() {
@@ -591,7 +553,7 @@ class QAuxvConflictDialogTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h360dp-mdpi")
-    fun shortWindowWithLargeTextCanToggleEnrichmentAndConfirmInline() {
+    fun shortWindowWithLargeTextCanScrollToConfirmInline() {
         mount(fontScale = 2f)
         compose.runOnIdle {
             fixture.pick(vm)
@@ -601,36 +563,17 @@ class QAuxvConflictDialogTest {
         val list = compose.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("好友甲"))
         compose.onNodeWithText("好友甲").assertIsDisplayed()
-        list.performScrollToNode(hasText(ENRICHMENT_OPTION))
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsDisplayed().performClick()
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOn()
-        compose.onNodeWithText("qlogo.cn", substring = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("同意").assertDoesNotExist()
-        assertNoEnrichment()
         val confirm = compose.onNodeWithText("确认导入")
         if (!confirm.isDisplayed()) list.performScrollToNode(hasText("确认导入"))
         confirm.assertIsDisplayed().performClick()
         compose.waitForIdle()
         assertEquals(QAuxvImportStage.Finished, screen.stage)
-        verify(exactly = 1) { fixture.enrichment.start(any()) }
     }
 
     private fun previewOne() {
         load()
         click("好友甲")
         click("预览导入（1）")
-    }
-
-    private fun authorizeEnrichment() {
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOff().performClick()
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOn()
-        assertTrue(handle.keys().isEmpty())
-        assertNoEnrichment()
-    }
-
-    private fun assertNoEnrichment() {
-        verify(exactly = 0) { fixture.enrichment.start(any()) }
-        assertNull(screen.enrichmentProgress)
     }
 
     private fun recreate() {
@@ -668,6 +611,30 @@ class QAuxvConflictDialogTest {
         mount(fontScale)
         click("选择文件")
         assertEquals(QAuxvImportStage.Selection, screen.stage)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun bubbleMenuKeepsChipLayoutStable() {
+        load()
+        click("好友甲")
+        click("名片夹与标签")
+        val chipBefore = compose.onNodeWithText("同学").fetchSemanticsNode().positionInRoot
+        val tagBefore = compose.onNodeWithText("摄影").fetchSemanticsNode().positionInRoot
+        longPress("同学")
+        compose.onNodeWithText("重命名").assertExists()
+        compose.onNodeWithText("删除").assertExists()
+        // 气泡弹出前后，chips 位置不得变化（气泡不得影响宿主布局）。
+        assertEquals(chipBefore, compose.onNodeWithText("同学").fetchSemanticsNode().positionInRoot)
+        assertEquals(tagBefore, compose.onNodeWithText("摄影").fetchSemanticsNode().positionInRoot)
+    }
+
+    private fun longPress(text: String) {
+        compose.onNodeWithText(text).performTouchInput {
+            down(center)
+            advanceEventTime(1_000)
+            up()
+        }
+        compose.waitForIdle()
     }
 
     private fun click(text: String) {

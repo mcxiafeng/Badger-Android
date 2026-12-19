@@ -16,6 +16,7 @@ import top.mcxiafeng.badger.data.QqImportPlan
 import top.mcxiafeng.badger.data.QqImportRow
 import top.mcxiafeng.badger.data.QqImportSkipReason
 import top.mcxiafeng.badger.data.Tag
+import top.mcxiafeng.badger.network.PlatformNetworkMethods
 import java.io.File
 
 private const val TAG = "QqImportRepositoryPlanTester"
@@ -119,16 +120,21 @@ private fun QqAssignmentBaseline.changes(
         ?.let(collections::getValue)
     val existing = id?.let(references::get).orEmpty().mapTo(mutableSetOf()) { it.tagId }
     val additions = choice?.tagIds.orEmpty().filterNot { it in existing }.map(tags::getValue)
-    val nickname = entry.rawNick?.takeIf { it.isNotBlank() && person?.hasNickname != true }
+    // 追加（关联或同号更新）不补资料：昵称与头像只随新建联系人写入。
+    // 昵称备注优先、回退昵称，并剔除等于 QQ 号本身的值（文件里存在号码昵称，无展示意义）。
+    val nickname = if (person == null) (entry.rawRemark ?: entry.rawNick)
+        ?.takeIf { it.isNotBlank() && it != entry.uin.toString() } else null
+    val avatarUrl = if (person == null) PlatformNetworkMethods.qqFallbackAvatarUrl(entry.uin.toString()) else null
     val addAccount = person?.hasQq != true
     val action = when {
         person == null -> QqImportAction.CREATE
-        addAccount || nickname != null || collection != null || additions.isNotEmpty() -> QqImportAction.UPDATE
+        addAccount || collection != null || additions.isNotEmpty() -> QqImportAction.UPDATE
         else -> QqImportAction.SKIP
     }
     return QqImportRow(
         entry, action, target = person?.target(directory), linked = entry.uin in draft.links,
         skipReason = if (action == QqImportAction.SKIP) QqImportSkipReason.UNCHANGED else null,
-        addedQq = addAccount, addedNickname = nickname, addedCollection = collection, addedTags = additions,
+        addedQq = addAccount, addedNickname = nickname, addedAvatarUrl = avatarUrl,
+        addedCollection = collection, addedTags = additions,
     )
 }

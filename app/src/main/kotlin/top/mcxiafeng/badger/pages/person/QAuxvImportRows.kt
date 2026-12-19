@@ -109,9 +109,8 @@ internal fun QqSelection(state: QAuxvImportUiState, vm: QAuxvImportViewModel, sc
                     friendSection(index, members, state, vm, named)
                 }
             }
-            QqImportFooter(if (state.checking) "正在预览" else "预览导入（$count）", count > 0 && !state.checking) {
-                vm.preview(draft)
-            }
+            QqImportFooter(if (state.checking) "正在预览" else "预览导入（$count）", count > 0 && !state.checking,
+                onClick = { vm.preview(draft) })
         }
     }
 }
@@ -283,9 +282,9 @@ internal fun QqCheck(state: ToggleableState, enabled: Boolean = true) {
 }
 
 @Composable
-internal fun QqAvatar(name: String, path: String? = null, size: Int = FRIEND_AVATAR_SIZE) {
+internal fun QqAvatar(name: String, path: String? = null, url: String? = null, size: Int = FRIEND_AVATAR_SIZE) {
     val safeName = if (name.hashCode() == Int.MIN_VALUE) name.take(1) else name
-    ContactAvatar(name = safeName, avatarPath = path?.takeIf { it.startsWith('/') }, size = size,
+    ContactAvatar(name = safeName, avatarPath = path?.takeIf { it.startsWith('/') }, avatarUrl = url, size = size,
         modifier = Modifier.clearAndSetSemantics {})
 }
 

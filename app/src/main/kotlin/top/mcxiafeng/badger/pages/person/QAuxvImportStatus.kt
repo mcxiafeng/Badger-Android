@@ -32,7 +32,6 @@ import top.mcxiafeng.badger.data.QqImportAction
 import top.mcxiafeng.badger.data.QqImportDraft
 import top.mcxiafeng.badger.data.QqImportReceipt
 import top.mcxiafeng.badger.data.QqImportResultRow
-import top.mcxiafeng.badger.domain.QqEnrichmentProgress
 import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
@@ -98,11 +97,12 @@ internal fun QqFileContent(state: QAuxvImportUiState, onPickFile: () -> Unit, re
 
 @Composable
 internal fun QqResult(
-    receipt: QqImportReceipt, progress: QqEnrichmentProgress?, notice: String?,
-    onRestart: () -> Unit, onContact: (Long) -> Unit,
+    receipt: QqImportReceipt, notice: String?,
+    onRestart: () -> Unit, onDone: () -> Unit, onContact: (Long) -> Unit,
 ) {
     val saved = receipt.counts.hasWrites
-    QqReviewList(receipt.counts, rememberLazyListState(), action = "开始新一批导入", onAction = onRestart) {
+    QqReviewList(receipt.counts, rememberLazyListState(), action = "开始新一批导入",
+        onAction = onRestart, done = onDone) {
         item(key = "result") {
             Row(Modifier.fillMaxWidth().padding(top = BadgerSpacing.lg, bottom = BadgerSpacing.sm)
                 .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -111,7 +111,7 @@ internal fun QqResult(
                 if (saved) Icon(Icons.Outlined.CheckCircle, null, tint = MiuixTheme.colorScheme.primary)
                 Text(if (saved) "已存本机" else "已跳过全部好友", style = MiuixTheme.textStyles.title4)
             }
-            if (notice != null || progress != null) QqEnrichmentStatus(progress, notice)
+            if (notice != null) QqNotice(notice)
             QqSummary("处理明细", Modifier.padding(top = BadgerSpacing.sm))
         }
         itemsIndexed(receipt.rows, key = { _, item -> item.row.entry.uin }) { index, item ->
@@ -120,30 +120,6 @@ internal fun QqResult(
             }
         }
     }
-}
-
-@Composable
-private fun QqEnrichmentStatus(progress: QqEnrichmentProgress?, notice: String?) {
-    val terminal = notice != null || progress?.finished == true
-    Text(notice ?: requireNotNull(progress).summary(), Modifier.fillMaxWidth().semantics {
-        if (terminal) liveRegion = LiveRegionMode.Polite
-    }, textAlign = TextAlign.Center, style = MiuixTheme.textStyles.body2,
-        color = if (notice != null) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary)
-}
-
-private fun QqEnrichmentProgress.summary(): String {
-    if (!cancelled && total == 0) return "没有可补全的资料"
-    if (!cancelled && !finished) {
-        val failures = if (failed > 0) " · 失败 $failed 位" else ""
-        return "正在补全资料 $processed/$total$failures"
-    }
-    val unchanged = processed - updated - failed
-    return buildList {
-        if (cancelled) add("资料补全已停止（$processed/$total）")
-        if (updated > 0) add("已补全 $updated 位")
-        if (unchanged > 0) add(if (updated == 0) "$unchanged 位资料无变化" else "无变化 $unchanged 位")
-        if (failed > 0) add(if (updated == 0) "$failed 位补全失败" else "失败 $failed 位")
-    }.joinToString(" · ")
 }
 
 @Composable
@@ -157,7 +133,6 @@ private fun QqResultRow(item: QqImportResultRow, onContact: (Long) -> Unit) {
             row.skipReason != null -> row.skipReason.label()
             row.linked -> "已关联${row.entry.displayName}的 QQ"
             row.action == QqImportAction.CREATE -> row.addedNickname?.let { "QQ 昵称 · $it" } ?: "QQ ${row.entry.uin}"
-            row.addedNickname != null -> "已补入 QQ 昵称"
             else -> "已更新名片夹或标签"
         }
     }
@@ -165,7 +140,7 @@ private fun QqResultRow(item: QqImportResultRow, onContact: (Long) -> Unit) {
         else Modifier.semantics(mergeDescendants = true) {}
     Row(Modifier.fillMaxWidth().then(link).padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.md),
         horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-        QqAvatar(name, target?.avatarPath)
+        QqAvatar(name, target?.avatarPath, row.addedAvatarUrl)
         Column(Modifier.weight(1f)) {
             Text(name, style = MiuixTheme.textStyles.body1)
             QqSummary(hint)
