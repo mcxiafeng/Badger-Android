@@ -4,10 +4,8 @@ import android.os.Build
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
@@ -40,10 +38,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.CompletableDeferred
-import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
 private const val TAG = "TextEditingToolbarTester"
@@ -157,16 +152,10 @@ private fun rememberTextEditingPosition(
 
 @Composable
 private fun TextEditingActions(items: List<TextContextMenuItem>, onAction: (TextContextMenuItem) -> Unit) {
-    Card(cornerRadius = BadgerRadius.surface) {
-        FlowRow(Modifier.padding(horizontal = BadgerSpacing.xs)) {
-            items.forEach { item ->
-                BadgerTextAction(
-                    text = item.label, onClick = { onAction(item) },
-                    color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2,
-                )
-            }
-        }
-    }
+    // Popup 子窗口会裁掉窗口外绘制，不带指针也不加阴影，靠提升底色与 rim 与页面分离。
+    BadgerActionBubble(items.map { item ->
+        BadgerTextActionEntry(label = item.label, onClick = { onAction(item) })
+    })
 }
 
 private fun editingActionName(item: TextContextMenuItem): String = when (item.key) {

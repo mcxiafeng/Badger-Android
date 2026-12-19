@@ -5,10 +5,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -31,12 +29,15 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import top.mcxiafeng.badger.ui.components.BadgerTextAction
+import top.mcxiafeng.badger.ui.components.ActionBubblePointerExtent
+import top.mcxiafeng.badger.ui.components.BadgerActionBubble
+import top.mcxiafeng.badger.ui.components.BadgerTextActionEntry
+import top.mcxiafeng.badger.ui.components.BubblePointer
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.components.TextEditingWindowDialog
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
+import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -55,9 +56,6 @@ internal enum class QqManageKind(val noun: String) { COLLECTION("名片夹"), TA
 /** 名称编辑对话框目标；id 为 null 表示新建。挂在面板状态上，保存成功由 ViewModel 关闭。 */
 internal data class QqEditTarget(val kind: QqManageKind, val id: Long?, val initial: String?)
 
-/** 气泡菜单项，长按 chip 弹出。 */
-internal data class QqBubbleAction(val label: String, val onClick: () -> Unit)
-
 /** 气泡锚点：长按的 chip 及其布局坐标，坐标系随宿主容器换算。 */
 internal class QqBubbleAnchor(val target: QqManageTarget, val coordinates: LayoutCoordinates)
 
@@ -72,15 +70,17 @@ internal fun QqBubbleAnchor.boundsIn(container: LayoutCoordinates?): Rect? {
 }
 
 /**
- * 长按名片夹/标签后的气泡菜单，样式与文字选择工具栏一致：Card 圆角胶囊水平居中悬浮在 chip 上方，
- * 空间不足时落到下方。直接画在弹层自身布局里，不创建子窗口，避免真机上子窗口触发宿主内边距重派发
- * 导致面板跳动；点外部或返回关闭。
+ * 长按名片夹/标签后的气泡菜单：反色 tooltip 面板悬浮在 chip 上方（小三角尾巴指向 chip），
+ * 空间不足时落到下方（尾巴转朝上）。直接画在弹层自身布局里，不创建子窗口，避免真机上
+ * 子窗口触发宿主内边距重派发导致面板跳动；点外部或返回关闭。
+ * 动作经共享 [BadgerActionBubble] 渲染：深灰实心底白字、无描边、239ms 锚点侧进场；
+ * 面板阴影由气泡组件随进场层自带，尾巴方向由测量结果回填（ui-spec 弹层规范）。
  */
 @Composable
 internal fun QqBubbleOverlay(
     anchorBounds: () -> Rect?,
     onDismiss: () -> Unit,
-    actions: List<QqBubbleAction>,
+    actions: List<BadgerTextActionEntry>,
 ) {
     val bounds = anchorBounds()
     if (bounds == null || actions.isEmpty()) {
@@ -88,32 +88,46 @@ internal fun QqBubbleOverlay(
         return
     }
     BackHandler(onBack = onDismiss)
+    // 指针规格由测量回填：方向（锚点在面板下方/上方）与锚点中心相对面板的水平比例。
+    var pointer by remember { mutableStateOf<BubblePointer?>(null) }
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) {
             detectTapGestures { onDismiss() }
         }
     ) {
         Layout(content = {
-            Card(cornerRadius = BadgerRadius.surface) {
-                FlowRow(Modifier.padding(horizontal = BadgerSpacing.xs)) {
-                    actions.forEach { action ->
-                        BadgerTextAction(
-                            text = action.label, onClick = { onDismiss(); action.onClick() },
-                            color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2,
-                        )
-                    }
-                }
-            }
+            BadgerActionBubble(
+                actions = actions.map { entry ->
+                    entry.copy(onClick = {
+                        onDismiss()
+                        entry.onClick()
+                    })
+                },
+                shadowElevation = BadgerSize.menuShadowElevation,
+                pointer = { pointer },
+            )
         }) { measurables, constraints ->
             val bubble = measurables.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
             val margin = BadgerSpacing.sm.roundToPx()
             val anchor = anchorBounds() ?: return@Layout layout(0, 0) {}
             val x = (anchor.center.x.roundToInt() - bubble.width / 2)
                 .coerceIn(0, (constraints.maxWidth - bubble.width).coerceAtLeast(0))
-            val above = anchor.top.roundToInt() - bubble.height - margin
-            val below = (anchor.bottom.roundToInt() + margin)
+            // 指针净延伸量叠进锚点间隙：上方放置时多让出 extent，下方放置时同样多让出。
+            val extent = ActionBubblePointerExtent.roundToPx()
+            val above = anchor.top.roundToInt() - bubble.height - margin - extent
+            val below = (anchor.bottom.roundToInt() + margin + extent)
                 .coerceAtMost((constraints.maxHeight - bubble.height).coerceAtLeast(0))
-            val y = if (above >= 0) above else below.coerceAtLeast(0)
+            val panelAbove = above >= 0
+            val y = if (panelAbove) above else below.coerceAtLeast(0)
+            // 面板定位后回填指针规格；BubblePointer 结构相等，重复测量不会循环。
+            pointer = BubblePointer(
+                belowAnchor = panelAbove,
+                anchorFraction = if (bubble.width > 0) {
+                    ((anchor.center.x - x) / bubble.width).coerceIn(0f, 1f)
+                } else {
+                    0.5f
+                },
+            )
             layout(constraints.maxWidth, constraints.maxHeight) { bubble.placeRelative(x, y) }
         }
     }
