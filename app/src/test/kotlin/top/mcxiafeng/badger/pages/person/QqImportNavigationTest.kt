@@ -3,9 +3,8 @@ package top.mcxiafeng.badger.pages.person
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasNoClickAction
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -20,7 +19,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,7 +31,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import top.mcxiafeng.badger.data.CardCollection
-import top.mcxiafeng.badger.data.ContactPlatform
 import top.mcxiafeng.badger.data.QAuxvFriendEntry
 import top.mcxiafeng.badger.data.QqImportAction
 import top.mcxiafeng.badger.data.QqImportCommitResult
@@ -54,8 +51,6 @@ import top.mcxiafeng.badger.data.Tag
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.repository.QqImportRepository
-import top.mcxiafeng.badger.domain.QqEnrichmentProgress
-import top.mcxiafeng.badger.domain.QqImportEnrichment
 import top.mcxiafeng.badger.ui.navigation.Route
 import top.mcxiafeng.badger.ui.navigation.pushUnique
 import top.yukonga.miuix.kmp.basic.Text
@@ -66,7 +61,7 @@ import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class, qualifiers = "w411dp-h1000dp-mdpi")
+@Config(sdk = [28], application = Application::class, qualifiers = "en-rUS-w400dp-h820dp")
 class QqImportNavigationTest {
     @get:Rule val compose = createComposeRule()
     private val fixture = QqImportFixture()
@@ -81,7 +76,7 @@ class QqImportNavigationTest {
 
     @Test fun savedIdOpensDetailBackToSameReceiptThenExitsAndReentryIsClean() {
         mount()
-        val plan = importWithConsent()
+        val plan = importAndConfirm()
         compose.onNodeWithText("已存本机").assertExists()
         compose.onNodeWithContentDescription("返回", useUnmergedTree = true).assertDoesNotExist()
         val original = vm
@@ -92,11 +87,8 @@ class QqImportNavigationTest {
         compose.onNodeWithText("好友乙").performClick()
         compose.onNodeWithText("联系人 72").assertExists()
         assertEquals(listOf(Route.MainTabs, Route.QAuxvImport, Route.ContactDetail(72L)), controller.backStack.toList())
-        fixture.progress.value = QqEnrichmentProgress(total = 2, processed = 2, updated = 1)
         systemBack()
         compose.onNodeWithText("已存本机").assertExists()
-        compose.onNodeWithText("已补全 1 位 · 无变化 1 位").assertExists()
-        assertEquals(0, fixture.progress.subscriptionCount.value)
         compose.onNodeWithContentDescription("返回", useUnmergedTree = true).assertDoesNotExist()
         assertSame(receipt, vm.state.value.receipt)
         compose.runOnIdle { vm.confirm(plan) }
@@ -107,47 +99,38 @@ class QqImportNavigationTest {
         assertNotSame(original, vm)
         assertEquals(QAuxvImportUiState(), vm.state.value)
         coVerify(exactly = 1) { fixture.repository.commit(any()) }
-        verify(exactly = 1) { fixture.enrichment.start(receipt) }
     }
 
-    @Test fun newBatchAndChangedSpaceDetachFromProgressAndNeverReuseConsent() {
+    @Test fun newBatchResetsTheWholeFlowAndChangedSpaceInvalidates() {
         mount()
-        importWithConsent()
-        assertEquals(1, fixture.progress.subscriptionCount.value)
+        importAndConfirm()
         compose.onNodeWithText("开始新一批导入").performClick()
         compose.onNodeWithText("选择文件").assertExists()
-        assertEquals(0, fixture.progress.subscriptionCount.value)
         assertEquals(QAuxvImportUiState(), vm.state.value)
 
-        val next = MutableStateFlow(QqEnrichmentProgress(total = 2))
-        every { fixture.enrichment.start(any()) } returns next
         fixture.batch = fixture.batch.copy(batchId = "batch-2")
-        importWithConsent()
-        assertEquals(1, next.subscriptionCount.value)
-        fixture.progress.value = QqEnrichmentProgress(total = 2, processed = 2, failed = 2)
-        compose.waitForIdle()
-        assertEquals(next.value, vm.state.value.enrichmentProgress)
+        importAndConfirm()
         compose.runOnIdle { fixture.active.value = AccountScope.local("other") }
         compose.onNodeWithText(SPACE_CHANGED).assertExists()
-        assertEquals(0, next.subscriptionCount.value)
-        next.value = QqEnrichmentProgress(total = 2, processed = 2, updated = 2)
-        compose.waitForIdle()
         assertEquals(QAuxvImportUiState(QAuxvImportStage.Invalidated, notice = SPACE_CHANGED), vm.state.value)
-        verify(exactly = 2) { fixture.enrichment.start(any()) }
     }
 
-    private fun importWithConsent(): QqImportPlan {
+    @Test fun finishingTheReceiptExitsTheImportPage() {
+        mount()
+        importAndConfirm()
+        compose.onNodeWithText("完成").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(Route.MainTabs), controller.backStack.toList())
+    }
+
+    private fun importAndConfirm(): QqImportPlan {
         compose.onNodeWithText("选择文件").performClick()
         compose.onNodeWithText("全选").performClick()
         compose.onNodeWithText("预览导入（3）").performClick()
         val plan = requireNotNull(vm.state.value.plan)
         compose.onNodeWithContentDescription("返回").assertExists()
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOff().performClick()
-        compose.onNodeWithText(ENRICHMENT_OPTION).assertIsOn()
-        compose.onNodeWithText("同意").assertDoesNotExist()
-        verify(exactly = 0) { fixture.enrichment.start(match { it.batchId == plan.batchId }) }
         compose.onNodeWithText("确认导入").performClick()
-        compose.onNodeWithText("正在补全资料 0/2").assertExists()
+        compose.onNodeWithText("已存本机").assertExists()
         return plan
     }
 
@@ -177,14 +160,10 @@ class QqImportNavigationTest {
     }
 }
 
-internal const val ENRICHMENT_OPTION = "联网补全昵称和头像"
-
 /** Synthetic repository responses for UI tests only. Matching and persistence use separate Room tests. */
 internal class QqImportFixture {
     val source = mockk<QqImportFileSource>()
     val repository = mockk<QqImportRepository>()
-    val enrichment = mockk<QqImportEnrichment>()
-    val progress = MutableStateFlow(QqEnrichmentProgress(total = 2))
     val scope = AccountScope.local("ui")
     val active = MutableStateFlow(scope)
     val selectionVersion = MutableStateFlow(0L)
@@ -209,11 +188,10 @@ internal class QqImportFixture {
         coEvery { repository.targets(any(), any(), any(), any()) } returns QqImportTargetPage(listOf(target, blocked), null)
         coEvery { repository.preview(any()) } answers { preview(firstArg()) }
         coEvery { repository.commit(any()) } answers { saved(firstArg()) }
-        every { enrichment.start(any()) } returns progress
     }
 
     fun create(handle: SavedStateHandle = SavedStateHandle()) =
-        QAuxvImportViewModel(source, repository, scope, accounts, handle, enrichment)
+        QAuxvImportViewModel(source, repository, scope, accounts, handle)
 
     fun pick(vm: QAuxvImportViewModel) {
         val id = "pick-${++request}"
@@ -230,8 +208,10 @@ internal class QqImportFixture {
                 entry.uin in draft.skippedUins -> QqImportRow(entry, QqImportAction.SKIP, skipReason = QqImportSkipReason.USER)
                 entry.uin == 10003L -> QqImportRow(entry, QqImportAction.SKIP, skipReason = QqImportSkipReason.SELF)
                 draft.links[entry.uin] == target.contactId -> QqImportRow(entry, QqImportAction.UPDATE, target,
-                    linked = true, addedQq = true, addedNickname = entry.rawNick)
-                else -> QqImportRow(entry, QqImportAction.CREATE, addedQq = true, addedNickname = entry.rawNick)
+                    linked = true, addedQq = true)
+                else -> QqImportRow(entry, QqImportAction.CREATE, addedQq = true,
+                    addedNickname = entry.rawRemark ?: entry.rawNick,
+                    addedAvatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=${entry.uin}&s=100")
             }
         }
         override val counts = QqImportCounts(rows.size, rows.count { it.action == QqImportAction.CREATE },
@@ -245,9 +225,7 @@ internal class QqImportFixture {
                 QqImportAction.UPDATE -> row.target?.contactId
                 QqImportAction.CREATE -> if (row.entry.uin == 10002L) 72L else 71L
             }
-            val account = id?.let { ContactPlatform(id = it, contactId = it, platformKey = "qq",
-                value = row.entry.uin.toString(), displayName = row.addedNickname) }
-            QqImportResultRow(row, id, account, missingAvatar = id != null)
+            QqImportResultRow(row, id)
         }
         return QqImportCommitResult.Saved(QqImportReceipt(plan.scopeKey, plan.batchId, rows, plan.counts, selectionVersion.value))
     }

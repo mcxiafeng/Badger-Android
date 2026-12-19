@@ -28,6 +28,12 @@ class QqImportFileException(val reason: QqImportFileError) : Exception(reason.na
 
 data class QqImportOptions(val collections: List<CardCollection>, val tags: List<Tag>)
 
+/** 归属面板新建/重命名/删除后的刷新结果；createdId 供面板自动勾选新建项。 */
+data class QqOptionsUpdate(val options: QqImportOptions, val createdId: Long)
+
+/** 面板管理操作失败，消息直接展示给用户（如重名），不携带文件内容或账号。 */
+class QqImportManageException(val messageText: String) : Exception(messageText)
+
 /** null 和空集表示本次不追加，绝不删除联系人原来的归属。 */
 data class QqImportAssignment(
     val collectionId: Long? = null,
@@ -65,7 +71,8 @@ enum class QqImportAction { CREATE, UPDATE, SKIP }
 
 enum class QqImportSkipReason { USER, UNCHANGED, SELF, AMBIGUOUS, TARGET_UNAVAILABLE }
 
-/** 只列出将实际写入的差异。target 是写入前的联系人，linked 仅表示用户手动关联。 */
+/** 只列出将实际写入的差异。target 是写入前的联系人，linked 仅表示用户手动关联。
+ *  addedNickname 与 addedAvatarUrl 只在新建联系人时产生：昵称备注优先、回退昵称并剔除等于号码的值；头像直接拼接统一接口。 */
 data class QqImportRow(
     val entry: QAuxvFriendEntry,
     val action: QqImportAction,
@@ -74,6 +81,7 @@ data class QqImportRow(
     val skipReason: QqImportSkipReason? = null,
     val addedQq: Boolean = false,
     val addedNickname: String? = null,
+    val addedAvatarUrl: String? = null,
     val addedCollection: CardCollection? = null,
     val addedTags: List<Tag> = emptyList(),
 )
@@ -94,9 +102,6 @@ interface QqImportPlan {
 data class QqImportResultRow(
     val row: QqImportRow,
     val contactId: Long?,
-    // 只在本批内存中持有提交时的账号身份，避免删除后重新添加同号时沿用旧授权。
-    val account: ContactPlatform? = null,
-    val missingAvatar: Boolean = false,
 )
 
 data class QqImportReceipt(

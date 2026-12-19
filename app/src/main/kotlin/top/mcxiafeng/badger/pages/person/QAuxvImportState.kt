@@ -3,7 +3,6 @@ package top.mcxiafeng.badger.pages.person
 import androidx.compose.runtime.Immutable
 import top.mcxiafeng.badger.data.CardCollection
 import top.mcxiafeng.badger.data.QAuxvFriendEntry
-import top.mcxiafeng.badger.data.QqImportAction
 import top.mcxiafeng.badger.data.QqImportAssignment
 import top.mcxiafeng.badger.data.QqImportCounts
 import top.mcxiafeng.badger.data.QqImportDraft
@@ -14,7 +13,6 @@ import top.mcxiafeng.badger.data.QqImportPlan
 import top.mcxiafeng.badger.data.QqImportReceipt
 import top.mcxiafeng.badger.data.QqImportTarget
 import top.mcxiafeng.badger.data.QqSourceReport
-import top.mcxiafeng.badger.domain.QqEnrichmentProgress
 
 internal enum class QAuxvImportStage(val title: String) {
     File("导入 QQ 好友"), Reading("读取好友"), Selection("选择好友"), Preview("预览导入"),
@@ -34,8 +32,6 @@ internal data class QAuxvImportUiState(
     val receipt: QqImportReceipt? = null,
     val notice: String? = null,
     val discarding: Boolean = false,
-    val enrichmentConsent: QqEnrichmentConsent? = null,
-    val enrichmentProgress: QqEnrichmentProgress? = null,
 ) {
     val handlesBack: Boolean get() = panel == null && !discarding &&
         (draft != null || stage == QAuxvImportStage.Reading || stage == QAuxvImportStage.Saving)
@@ -44,29 +40,6 @@ internal data class QAuxvImportUiState(
 }
 
 internal val QqImportCounts.hasWrites: Boolean get() = created > 0 || updated > 0
-
-/** 授权只随当前草稿留在内存。每个 QQ 号对应预览中的目标联系人，null 表示新建。 */
-@Immutable
-internal data class QqEnrichmentConsent(private val recipients: Map<Long, Long?>) {
-    fun restrictTo(plan: QqImportPlan): QqEnrichmentConsent? {
-        val next = plan.enrichmentRecipients()
-        if (next.isEmpty() || !recipients.entries.containsAll(next.entries)) return null
-        return copy(recipients = next)
-    }
-
-    fun covers(receipt: QqImportReceipt): Boolean {
-        val written = receipt.rows.filter { it.row.action != QqImportAction.SKIP }
-        return written.isNotEmpty() && written.all { (row, id) ->
-            val uin = row.entry.uin
-            id != null && id > 0 && uin in recipients && recipients[uin] == row.target?.contactId &&
-                (row.action == QqImportAction.CREATE || id == recipients[uin])
-        }
-    }
-}
-
-internal fun QqImportPlan.enrichmentRecipients(): Map<Long, Long?> = buildMap {
-    for (row in rows) if (row.action != QqImportAction.SKIP) put(row.entry.uin, row.target?.contactId)
-}
 
 internal const val QQ_KEEP_FOLDER = "保持各组原有名片夹"
 internal const val QQ_NO_FOLDER = "不设置"
@@ -88,7 +61,8 @@ internal fun QqImportOptions.distinctCollectionLabels(): Map<CardCollection, Str
 
 internal sealed interface QqImportPanel
 
-/** 单组允许修改本次设置，批量只为勾选范围追加标签。null 键对应无分组的好友。 */
+/** 单组允许修改本次设置，批量只为勾选范围追加标签。null 键对应无分组的好友。
+ *  working 表示面板正在执行名片夹/标签的增删改；editor 非空时显示名称编辑对话框，保存成功由 ViewModel 关闭。 */
 @Immutable
 internal data class QqAssignmentPanel(
     val keys: Set<String?>,
@@ -98,6 +72,8 @@ internal data class QqAssignmentPanel(
     val value: QqImportAssignment,
     val loading: Boolean = true,
     val error: String? = null,
+    val working: Boolean = false,
+    val editor: QqEditTarget? = null,
 ) : QqImportPanel {
     fun applyTo(draft: QqImportDraft): QqImportDraft {
         val changes = keys.associateWith { key ->

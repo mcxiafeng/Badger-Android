@@ -6,13 +6,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -30,6 +35,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -42,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -50,9 +57,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -141,6 +153,7 @@ private fun QqSheetLayout(
     title: String,
     dismiss: () -> Unit,
     query: String? = null,
+    onScroll: (() -> Unit)? = null,
     actions: @Composable () -> Unit,
     content: LazyListScope.() -> Unit,
 ) {
@@ -151,6 +164,10 @@ private fun QqSheetLayout(
         LaunchedEffect(pinned) { Log.d(SHEET_TAG, "面板=$title，固定首尾=$pinned") }
         LaunchedEffect(query) {
             if (query != null) scroll.scrollToItem(if (query.isBlank()) 0 else if (pinned) 1 else 2)
+        }
+        // 列表一旦开始滚动即关闭气泡，避免锚点跟随滞后。
+        if (onScroll != null) LaunchedEffect(scroll) {
+            snapshotFlow { scroll.isScrollInProgress }.collect { if (it) onScroll() }
         }
         Column(Modifier.fillMaxWidth()) {
             if (pinned) QqSheetHeading(title, dismiss)
@@ -189,53 +206,119 @@ private fun QqAssignmentSheet(
 ) {
     val options = state.options
     val title = if (panel.bulk) "批量设置" else "名片夹与标签"
-    QqSheetLayout(title, dismiss, actions = {
-        DialogButtonRow(positiveText = "应用", onNegative = dismiss,
-            positiveEnabled = !panel.loading && panel.error == null, onPositive = { vm.applyAssignment(panel) })
-    }) {
-        item { QqSummary(panel.description) }
-        when {
-            panel.loading -> item { QqSummary("正在读取名片夹与标签") }
-            panel.error != null -> item { QqNotice(panel.error) }
-            else -> {
-                collectionChoices(panel, state, vm)
-                item { QqSectionLabel(if (panel.bulk) "添加标签 · 可多选" else "标签 · 可多选") }
-                if (options.tags.isEmpty()) item { QqSummary("暂无标签") }
-                choiceBlocks(options.tags.size, multiple = true) { index ->
-                    val tag = options.tags[index]
-                    val ids = panel.value.tagIds
-                    val checked = tag.id in ids
-                    QqChoice(tag.name, checked, multiple = true) {
-                        val next = panel.value.copy(tagIds = if (checked) ids - tag.id else ids + tag.id)
-                        vm.editAssignment(panel, panel.copy(value = next))
+    // 长按名片夹/标签弹出气泡菜单：气泡画在弹层自身布局里（非子窗口），
+    // 避免真机上子窗口触发宿主内边距重派发导致面板布局跳动。
+    // 宿主 Box 只占内容高度（fillMaxWidth），气泡覆盖层用 matchParentSize 跟随面板实际尺寸，不把面板撑成全屏。
+    var deleting by remember { mutableStateOf<QqManageTarget?>(null) }
+    var bubble by remember { mutableStateOf<QqBubbleAnchor?>(null) }
+    var containerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    Box(Modifier.fillMaxWidth().onGloballyPositioned { containerCoordinates = it }) {
+        QqSheetLayout(title, dismiss, onScroll = { bubble = null }, actions = {
+            DialogButtonRow(positiveText = "应用", onNegative = dismiss,
+                positiveEnabled = !panel.loading && panel.error == null, onPositive = { vm.applyAssignment(panel) })
+        }) {
+            item { QqSummary(panel.description) }
+            when {
+                panel.loading -> item { QqSummary("正在读取名片夹与标签") }
+                else -> {
+                    if (panel.error != null && panel.editor == null) item { QqNotice(panel.error) }
+                    collectionChoices(panel, state, vm,
+                        onCreate = { vm.openCreator(panel, QqManageKind.COLLECTION) },
+                        onManage = { bubble = it })
+                    item { QqSectionLabel(if (panel.bulk) "添加标签 · 可多选" else "标签 · 可多选") }
+                    choiceBlocks(options.tags.size + 1, multiple = true) { index ->
+                        val tag = options.tags.getOrNull(index)
+                        if (tag == null) {
+                            QqCreateChoice("新建标签", enabled = !panel.working) { vm.openCreator(panel, QqManageKind.TAG) }
+                        } else {
+                            val ids = panel.value.tagIds
+                            val checked = tag.id in ids
+                            QqChoice(tag.name, checked, multiple = true,
+                                onManage = if (panel.working) null else { coords ->
+                                    bubble = QqBubbleAnchor(QqManageTarget(tag.id, tag.name, QqManageKind.TAG), coords)
+                                }) {
+                                val next = panel.value.copy(tagIds = if (checked) ids - tag.id else ids + tag.id)
+                                vm.editAssignment(panel, panel.copy(value = next))
+                            }
+                        }
+                    }
+                    item {
+                        val scope = when {
+                            panel.bulk -> "只添加勾选的标签，保留原有标签。"
+                            null in panel.keys -> "只对选中的无分组好友生效。"
+                            else -> "只对组内选中的好友生效。"
+                        }
+                        QqSummary(scope, Modifier.padding(vertical = BadgerSpacing.md))
                     }
                 }
-                item {
-                    val scope = when {
-                        panel.bulk -> "只添加勾选的标签，保留原有标签。"
-                        null in panel.keys -> "只对选中的无分组好友生效。"
-                        else -> "只对组内选中的好友生效。"
-                    }
-                    QqSummary(scope, Modifier.padding(vertical = BadgerSpacing.md))
+            }
+        }
+        bubble?.let { anchor ->
+            Box(Modifier.matchParentSize()) {
+                QqBubbleOverlay(
+                    anchorBounds = { anchor.boundsIn(containerCoordinates) },
+                    onDismiss = { bubble = null },
+                    actions = listOf(
+                        QqBubbleAction("重命名") { vm.openRenamer(panel, anchor.target) },
+                        QqBubbleAction("删除") { deleting = anchor.target },
+                    ),
+                )
+            }
+        }
+    }
+    panel.editor?.let { edit ->
+        QqNameEditorDialog(edit.kind, edit.initial, busy = panel.working, error = panel.error,
+            onDismiss = { vm.closeEditor(panel) },
+            onConfirm = { name ->
+                when {
+                    edit.id == null && edit.kind == QqManageKind.COLLECTION -> vm.createCollection(panel, name)
+                    edit.id == null -> vm.createTag(panel, name)
+                    edit.kind == QqManageKind.COLLECTION -> vm.renameCollection(panel, edit.id, name)
+                    else -> vm.renameTag(panel, edit.id, name)
+                }
+            })
+    }
+    deleting?.let { target ->
+        QqDeleteConfirmDialog(target,
+            onDismiss = { deleting = null },
+            onConfirm = {
+                deleting = null
+                if (target.kind == QqManageKind.COLLECTION) vm.deleteCollection(panel, target.id)
+                else vm.deleteTag(panel, target.id)
+            })
+    }
+}
+
+private fun LazyListScope.collectionChoices(
+    panel: QqAssignmentPanel, state: QAuxvImportUiState, vm: QAuxvImportViewModel,
+    onCreate: () -> Unit, onManage: (QqBubbleAnchor) -> Unit,
+) {
+    val options = state.options
+    item { QqSectionLabel("名片夹") }
+    val fixed = if (panel.bulk) listOf(QQ_KEEP_FOLDER, QQ_NO_FOLDER) else listOf(QQ_NO_FOLDER)
+    choiceBlocks(fixed.size + options.collections.size + 1, multiple = false) { index ->
+        if (index < fixed.size) {
+            val keep = panel.bulk && index == 0
+            val selected = if (keep) panel.keepCollection else !panel.keepCollection && panel.value.collectionId == null
+            QqChoice(fixed[index], selected, multiple = false) {
+                vm.editAssignment(panel, panel.copy(keepCollection = keep, value = panel.value.copy(collectionId = null)))
+            }
+        } else {
+            val collection = options.collections.getOrNull(index - fixed.size)
+            if (collection == null) {
+                QqCreateChoice("新建名片夹", enabled = !panel.working, onCreate)
+            } else {
+                val selected = !panel.keepCollection && panel.value.collectionId == collection.id
+                QqChoice(state.collectionLabel(collection), selected, multiple = false,
+                    onManage = if (panel.working) null else { coords ->
+                        val target = QqManageTarget(collection.id, state.collectionLabel(collection), QqManageKind.COLLECTION)
+                        onManage(QqBubbleAnchor(target, coords))
+                    }) {
+                    vm.editAssignment(panel, panel.copy(value = panel.value.copy(collectionId = collection.id)))
                 }
             }
         }
     }
-}
-
-private fun LazyListScope.collectionChoices(panel: QqAssignmentPanel, state: QAuxvImportUiState, vm: QAuxvImportViewModel) {
-    val options = state.options
-    item { QqSectionLabel("名片夹") }
-    val fixed = if (panel.bulk) listOf(QQ_KEEP_FOLDER, QQ_NO_FOLDER) else listOf(QQ_NO_FOLDER)
-    choiceBlocks(fixed.size + options.collections.size, multiple = false) { index ->
-        val collection = options.collections.getOrNull(index - fixed.size)
-        val keep = panel.bulk && index == 0
-        val selected = if (keep) panel.keepCollection else !panel.keepCollection && panel.value.collectionId == collection?.id
-        QqChoice(collection?.let(state::collectionLabel) ?: fixed[index], selected, multiple = false) {
-            vm.editAssignment(panel, panel.copy(keepCollection = keep, value = panel.value.copy(collectionId = collection?.id)))
-        }
-    }
-    if (options.collections.isEmpty()) item { QqSummary("暂无名片夹") }
 }
 
 /** 限制每个 FlowRow 的组合量，小列表自然换行，大列表按块惰性加载。 */
@@ -258,7 +341,10 @@ private fun QqSectionLabel(label: String) {
 }
 
 @Composable
-private fun QqChoice(name: String, selected: Boolean, multiple: Boolean, onClick: () -> Unit) {
+private fun QqChoice(
+    name: String, selected: Boolean, multiple: Boolean,
+    onManage: ((LayoutCoordinates) -> Unit)? = null, onClick: () -> Unit,
+) {
     val colors = MiuixTheme.colorScheme
     val fill by animateColorAsState(if (selected) colors.primary.copy(alpha = CHOICE_TINT) else colors.primary.copy(alpha = 0f),
         tween(BadgerMotion.DURATION_FAST), label = "QqChoiceFill")
@@ -266,9 +352,26 @@ private fun QqChoice(name: String, selected: Boolean, multiple: Boolean, onClick
         tween(BadgerMotion.DURATION_FAST), label = "QqChoiceBorder")
     val ink by animateColorAsState(if (selected) colors.primary else colors.onSurface,
         tween(BadgerMotion.DURATION_FAST), label = "QqChoiceText")
-    val select = if (multiple) Modifier.toggleable(selected, role = Role.Checkbox) { onClick() }
+    val checked = selected
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val tracked = if (onManage != null) Modifier.onGloballyPositioned { coordinates = it } else Modifier
+    val select = if (onManage != null) {
+        // 长按弹出气泡菜单；点击保持原有选择语义，选中态经 semantics 保留。
+        Modifier.combinedClickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = LocalIndication.current,
+            role = if (multiple) Role.Checkbox else Role.RadioButton,
+            onLongClickLabel = "修改或删除",
+            onLongClick = { coordinates?.let(onManage) },
+            onClick = onClick,
+        ).semantics {
+            if (multiple) this[SemanticsProperties.ToggleableState] = if (checked) ToggleableState.On else ToggleableState.Off
+            else this.selected = checked
+        }
+    } else if (multiple) Modifier.toggleable(selected, role = Role.Checkbox) { onClick() }
         else Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)
     Row(Modifier.continuousClip(ChoiceShape).background(fill).border(ChoiceBorder, border, ChoiceShape).then(select)
+        .then(tracked)
         .sizeIn(minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget)
         .padding(horizontal = BadgerSpacing.md, vertical = BadgerSpacing.xs),
         horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.xs, Alignment.CenterHorizontally),
@@ -277,6 +380,21 @@ private fun QqChoice(name: String, selected: Boolean, multiple: Boolean, onClick
             Modifier.size(BadgerSpacing.lg), tint = if (selected) ink else colors.onSurfaceVariantSummary)
         Text(name, style = MiuixTheme.textStyles.body2, color = ink,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun QqCreateChoice(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Row(Modifier.continuousClip(ChoiceShape).background(colors.primary.copy(alpha = 0f))
+        .border(ChoiceBorder, colors.primary, ChoiceShape)
+        .clickable(enabled = enabled, role = Role.Button, onClickLabel = text) { onClick() }
+        .sizeIn(minWidth = BadgerSize.minimumTouchTarget, minHeight = BadgerSize.minimumTouchTarget)
+        .padding(horizontal = BadgerSpacing.md, vertical = BadgerSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.xs, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.Add, null, Modifier.size(BadgerSpacing.lg), tint = colors.primary)
+        Text(text, style = MiuixTheme.textStyles.body2, color = colors.primary)
     }
 }
 
@@ -348,7 +466,7 @@ private fun QqTargetRow(target: QqImportTarget, enabled: Boolean, onClick: () ->
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(vertical = BadgerSpacing.sm, horizontal = BadgerSpacing.xs),
         horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.md), verticalAlignment = Alignment.CenterVertically) {
-        QqAvatar(target.name, target.avatarPath, SHEET_AVATAR_SIZE)
+        QqAvatar(target.name, target.avatarPath, size = SHEET_AVATAR_SIZE)
         Column(Modifier.weight(1f)) {
             Text(target.name, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.SemiBold,
                 color = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary)

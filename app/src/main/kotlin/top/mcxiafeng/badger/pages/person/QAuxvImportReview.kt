@@ -9,14 +9,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -30,12 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import top.mcxiafeng.badger.data.QqImportAction
@@ -63,8 +59,7 @@ internal fun QqReview(state: QAuxvImportUiState, vm: QAuxvImportViewModel, scrol
     val groups = remember(plan) { plan.rows.groupBy { it.entry.group?.key } }
     val expanded = remember(plan) { mutableStateMapOf<Long, Boolean>() }
     QqReviewList(plan.counts, scroll, action = if (state.checking) "正在核对" else "确认导入",
-        enabled = !state.checking, onAction = { vm.confirm(plan) },
-        option = { QqEnrichmentOption(state) { vm.setEnrichment(plan, it) } }) {
+        enabled = !state.checking, onAction = { vm.confirm(plan) }) {
         groups.values.forEachIndexed { index, rows ->
             val name = rows.first().entry.group?.name
             if (name != null || groups.size > 1) item(key = "section-$index") {
@@ -91,42 +86,23 @@ private val MinPinnedActionHeight = BadgerSize.minimumTouchTarget * 2 + BadgerSp
 @Composable
 internal fun QqReviewList(
     counts: QqImportCounts, scroll: LazyListState, action: String, onAction: () -> Unit,
-    enabled: Boolean = true, option: (@Composable () -> Unit)? = null, content: LazyListScope.() -> Unit,
+    enabled: Boolean = true, done: (() -> Unit)? = null, content: LazyListScope.() -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale
         val pinned = maxWidth >= MinPinnedReviewWidth * scale && maxHeight >= MinPinnedReviewHeight * scale
         val pinAction = maxHeight >= MinPinnedActionHeight * scale
         LaunchedEffect(pinned, pinAction) {
-            Log.d("QAuxvImportReviewTester", "固定计数与补全选项=$pinned，固定主操作=$pinAction")
+            Log.d("QAuxvImportReviewTester", "固定计数=$pinned，固定主操作=$pinAction")
         }
         Column(Modifier.fillMaxSize()) {
             if (pinned) QqImportCountsHeader(counts, Modifier.padding(horizontal = BadgerSpacing.lg))
             LazyColumn(Modifier.weight(1f).scrollTopFade(), state = scroll, contentPadding = qqContentPadding) {
                 if (!pinned) item(key = "counts") { QqImportCountsHeader(counts) }
                 content()
-                if (!pinned && option != null) item(key = "enrichment") { option() }
-                if (!pinAction) item(key = "action") { QqImportFooter(action, enabled, onClick = onAction) }
+                if (!pinAction) item(key = "action") { QqImportFooter(action, enabled, onClick = onAction, done = done) }
             }
-            if (pinAction) QqImportFooter(action, enabled, if (pinned) option else null, onAction)
-        }
-    }
-}
-
-@Composable
-private fun QqEnrichmentOption(state: QAuxvImportUiState, onChange: (Boolean) -> Unit) {
-    val available = state.plan?.counts?.hasWrites == true
-    val enabled = available && !state.checking
-    val checked = available && state.enrichmentConsent != null
-    Row(Modifier.fillMaxWidth().heightIn(min = BadgerSize.minimumTouchTarget)
-        .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
-        .padding(top = BadgerSpacing.sm, bottom = BadgerSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-        QqCheck(if (checked) ToggleableState.On else ToggleableState.Off, enabled)
-        Column(Modifier.weight(1f)) {
-            Text("联网补全昵称和头像", style = MiuixTheme.textStyles.body1,
-                color = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSurface)
-            if (available) QqSummary("QQ 号将发送至 xiaoapi.cn 和 qlogo.cn")
+            if (pinAction) QqImportFooter(action, enabled, onAction, done)
         }
     }
 }
@@ -243,7 +219,7 @@ private fun QqLinkedTarget(target: QqImportTarget, linked: Boolean) {
         val avatarSize = with(LocalDensity.current) {
             LINKED_AVATAR_SIZE.sp.toDp().value.roundToInt().coerceIn(LINKED_AVATAR_SIZE, BadgerSize.minimumTouchTarget.value.roundToInt())
         }
-        QqAvatar(target.name, target.avatarPath, avatarSize)
+        QqAvatar(target.name, target.avatarPath, size = avatarSize)
         Text(target.name, style = MiuixTheme.textStyles.subtitle)
     }
 }

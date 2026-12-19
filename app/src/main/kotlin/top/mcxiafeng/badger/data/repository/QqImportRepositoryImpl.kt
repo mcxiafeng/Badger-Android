@@ -9,8 +9,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import top.mcxiafeng.badger.data.AppDatabase
+import top.mcxiafeng.badger.data.CardCollection
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.ContactPlatform
+import top.mcxiafeng.badger.data.ContactPlatformDao
 import top.mcxiafeng.badger.data.ContactTagCrossRef
 import top.mcxiafeng.badger.data.QqImportAction
 import top.mcxiafeng.badger.data.QqImportCommitResult
@@ -18,18 +20,21 @@ import top.mcxiafeng.badger.data.QqImportCounts
 import top.mcxiafeng.badger.data.QqImportDraft
 import top.mcxiafeng.badger.data.QqImportError
 import top.mcxiafeng.badger.data.QqImportException
+import top.mcxiafeng.badger.data.QqImportManageException
 import top.mcxiafeng.badger.data.QqImportOptions
 import top.mcxiafeng.badger.data.QqImportPlan
 import top.mcxiafeng.badger.data.QqImportReceipt
 import top.mcxiafeng.badger.data.QqImportResultRow
 import top.mcxiafeng.badger.data.QqImportRow
 import top.mcxiafeng.badger.data.QqImportTargetPage
+import top.mcxiafeng.badger.data.QqOptionsUpdate
 import top.mcxiafeng.badger.data.ScanResult
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountScopedContext
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.sync.workspaceTransaction
 import top.mcxiafeng.badger.ocr.buildPlatformLink
+import top.mcxiafeng.badger.utils.Methods
 import top.mcxiafeng.badger.utils.PinyinUtils
 import javax.inject.Inject
 
@@ -37,6 +42,8 @@ class QqImportRepositoryImpl @Inject constructor(
     private val db: AppDatabase,
     private val scope: AccountScope,
     private val store: AccountStore,
+    private val collections: CollectionRepository,
+    private val tags: TagRepository,
     @param:AccountScopedContext private val context: Context,
 ) : QqImportRepository {
     // 仅串行化本条目签发和消费计划。数据库共享锁统一由 workspaceTransaction 获取。
@@ -156,8 +163,7 @@ class QqImportRepositoryImpl @Inject constructor(
             }
             check(contactId > 0L)
             val local = plan.matches.contacts[contactId]
-            val account = writeAccount(row, contactId, local?.account)
-            val missingAvatar = local?.contact?.avatarPath.isNullOrBlank() && local?.contact?.avatarUrl.isNullOrBlank()
+            writeAccount(row, contactId, local?.account)
             row.addedCollection?.let { collection ->
                 val membership = ScanResult(contactId = contactId, collectionId = collection.id, sourceType = "manual")
                 check(db.scanResultDao().insertQqImportMembership(membership) > 0L)
@@ -168,7 +174,7 @@ class QqImportRepositoryImpl @Inject constructor(
                 check(inserted.size == refs.size && inserted.all { it > 0L })
             }
             db.contactDao().bumpContact(contactId)
-            QqImportResultRow(row, contactId, account, missingAvatar)
+            QqImportResultRow(row, contactId)
         }
         val counts = QqImportCounts(results.size, created.size, updated.size, results.count { it.contactId == null })
         check(counts == plan.counts && created.none { it in updated })
@@ -177,23 +183,111 @@ class QqImportRepositoryImpl @Inject constructor(
 
     private suspend fun createContact(row: QqImportRow): Long {
         val name = row.entry.displayName
-        return db.contactDao().insertContact(Contact(name = name, pinyinInitial = PinyinUtils.getContactPinyinInitial(name)))
+        return db.contactDao().insertContact(Contact(
+            name = name,
+            pinyinInitial = PinyinUtils.getContactPinyinInitial(name),
+            avatarUrl = row.addedAvatarUrl,
+        ))
     }
 
-    private suspend fun writeAccount(row: QqImportRow, contactId: Long, account: ContactPlatform?): ContactPlatform {
+    private suspend fun writeAccount(row: QqImportRow, contactId: Long, account: ContactPlatform?) {
         val dao = db.contactPlatformDao()
         val platform = if (row.addedQq) {
             check(account == null)
             val value = row.entry.uin.toString()
             ContactPlatform(contactId = contactId, platformKey = QQ_KEY, value = value,
-                displayName = row.addedNickname, jumpLink = buildPlatformLink(QQ_KEY, value))
+                displayName = row.addedNickname, avatarUrl = row.addedAvatarUrl,
+                jumpLink = buildPlatformLink(QQ_KEY, value))
         } else {
             check(account != null && account.contactId == contactId)
-            if (row.addedNickname == null) return account
+            if (row.addedNickname == null) return
             check(account.displayName.isNullOrBlank())
             account.copy(displayName = row.addedNickname)
         }
-        return dao.saveImportedAccount(platform)
+        dao.saveImportedAccount(platform)
+    }
+
+    /** 仅旧版 JSON 中的记录尚无行 ID。已存在的行必须原位更新，不能 REPLACE。 */
+    private suspend fun ContactPlatformDao.saveImportedAccount(platform: ContactPlatform) {
+        if (platform.id == 0L) {
+            check(insertImportedPlatform(platform) > 0L)
+        } else {
+            check(updateImportedPlatform(platform) == 1)
+        }
+    }
+
+    // ========== 归属面板的名片夹/标签管理 ==========
+
+    /** 面板管理不走预览事务：空间切换即时中断，业务校验失败以中文消息回传面板。 */
+    private suspend fun <T> manage(block: suspend () -> T): T = try {
+        checkScope(scope.key)
+        val value = block()
+        checkScope(scope.key)
+        value
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: QqImportManageException) {
+        throw error
+    } catch (error: QqImportException) {
+        throw error
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        Log.e(TAG, "面板管理操作失败 (${error.javaClass.simpleName})")
+        // require/check 抛出的消息是面向用户的中文提示；其余异常细节不外泄。
+        val message = when (error) {
+            is IllegalArgumentException, is IllegalStateException -> error.message
+            else -> null
+        } ?: "操作未完成，请重试"
+        throw QqImportManageException(message)
+    }
+
+    private suspend fun freshOptions(): QqImportOptions = QqImportOptions(
+        db.cardCollectionDao().getAllCollectionsOnce(), db.tagDao().getAllTagsOnce(),
+    )
+
+    override suspend fun createCollection(name: String): QqOptionsUpdate = manage {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "名称不能为空" }
+        val id = collections.insertCollection(CardCollection(name = trimmed))
+        Log.d(TAG, "面板新建名片夹 id=$id")
+        QqOptionsUpdate(freshOptions(), id)
+    }
+
+    override suspend fun renameCollection(id: Long, name: String): QqImportOptions = manage {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "名称不能为空" }
+        val latest = collections.getCollectionById(id) ?: throw QqImportManageException("名片夹已不存在，请刷新后重试")
+        collections.updateCollection(latest.copy(name = trimmed))
+        Log.d(TAG, "面板重命名名片夹 id=$id")
+        freshOptions()
+    }
+
+    override suspend fun deleteCollection(id: Long): QqImportOptions = manage {
+        val latest = collections.getCollectionById(id) ?: throw QqImportManageException("名片夹已不存在，请刷新后重试")
+        Methods.deleteFileIfExists(latest.backgroundImagePath)
+        collections.deleteCollection(latest)
+        Log.d(TAG, "面板删除名片夹 id=$id")
+        freshOptions()
+    }
+
+    override suspend fun createTag(name: String): QqOptionsUpdate = manage {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "名称不能为空" }
+        val id = tags.upsertTag(trimmed)
+        Log.d(TAG, "面板新建标签 id=$id")
+        QqOptionsUpdate(freshOptions(), id)
+    }
+
+    override suspend fun renameTag(id: Long, name: String): QqImportOptions = manage {
+        tags.renameTag(id, name.trim())
+        Log.d(TAG, "面板重命名标签 id=$id")
+        freshOptions()
+    }
+
+    override suspend fun deleteTag(id: Long): QqImportOptions = manage {
+        tags.deleteTag(id)
+        Log.d(TAG, "面板删除标签 id=$id")
+        freshOptions()
     }
 
     private companion object {
