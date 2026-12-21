@@ -60,7 +60,11 @@ internal fun QqProgress(text: String) {
 
 /** 首屏双入口：一键导入为主，文件导入为备选。两个入口始终同时显示，出错后按提示重试即可。 */
 @Composable
-internal fun QqFileContent(state: QAuxvImportUiState, onPickFile: () -> Unit, onMailLogin: () -> Unit) {
+internal fun QqFileContent(
+    state: QAuxvImportUiState,
+    onPickFile: () -> Unit,
+    onMailLogin: () -> Unit,
+) {
     val invalid = state.stage == QAuxvImportStage.Invalidated
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = BadgerSpacing.xl), contentAlignment = Alignment.Center) {
         val artHeight = maxHeight / 3
@@ -83,6 +87,7 @@ internal fun QqFileContent(state: QAuxvImportUiState, onPickFile: () -> Unit, on
     }
 }
 
+/** 首屏主按钮 */
 @Composable
 private fun QqPrimaryAction(text: String, onClick: () -> Unit) {
     TextButton(text, onClick, Modifier.fillMaxWidth().padding(top = BadgerSpacing.md), minHeight = BadgerSize.minimumTouchTarget,
