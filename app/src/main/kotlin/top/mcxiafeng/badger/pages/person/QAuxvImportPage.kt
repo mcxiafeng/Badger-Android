@@ -23,6 +23,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +48,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.DialogButtonRow
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
+import top.mcxiafeng.badger.utils.QqAuthAppLink
 import top.mcxiafeng.badger.ui.designsystem.BadgerSpacing
 import top.mcxiafeng.badger.ui.glass.Scaffold
 import top.mcxiafeng.badger.ui.glass.TopAppBar
@@ -85,16 +89,22 @@ internal fun QAuxvImportPage(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     QAuxvImportScreen(viewModel, onBack, onContact, onMailLogin = {
-        val url = viewModel.requestMailLogin()
-        if (url != null) {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            } catch (unavailable: ActivityNotFoundException) {
-                Log.e("QAuxvImportPageTester", "未找到 QQ 或 TIM", unavailable)
-                viewModel.cancelMailLogin("未找到 QQ 或 TIM，可改用文件导入")
-            } catch (failure: RuntimeException) {
-                Log.e("QAuxvImportPageTester", "拉起 QQ / TIM 失败，类型=${failure.javaClass.simpleName}")
-                viewModel.cancelMailLogin("无法打开 QQ / TIM，可改用文件导入")
+        // 未允许本应用打开授权链接时，授权回跳会落回浏览器：点一键导入即引导到设置页。
+        if (!QqAuthAppLink.isApproved(context)) {
+            Toast.makeText(context, "需要先在设置中允许 Badger 打开授权链接", Toast.LENGTH_SHORT).show()
+            QqAuthAppLink.openSettings(context)
+        } else {
+            val url = viewModel.requestMailLogin()
+            if (url != null) {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (unavailable: ActivityNotFoundException) {
+                    Log.e("QAuxvImportPageTester", "未找到 QQ 或 TIM", unavailable)
+                    viewModel.cancelMailLogin("未找到 QQ 或 TIM，可改用文件导入")
+                } catch (failure: RuntimeException) {
+                    Log.e("QAuxvImportPageTester", "拉起 QQ / TIM 失败，类型=${failure.javaClass.simpleName}")
+                    viewModel.cancelMailLogin("无法打开 QQ / TIM，可改用文件导入")
+                }
             }
         }
     }, onPickFile = {
@@ -162,7 +172,8 @@ private fun QAuxvImportBody(
     val selectionScroll = rememberLazyListState()
     val previewScroll = rememberLazyListState()
     when (state.stage) {
-        QAuxvImportStage.File, QAuxvImportStage.Invalidated -> QqFileContent(state, onPickFile, onMailLogin)
+        QAuxvImportStage.File, QAuxvImportStage.Invalidated ->
+            QqFileContent(state, onPickFile, onMailLogin)
         QAuxvImportStage.Reading -> QqProgress(if (state.source == QqImportSource.MAIL) "正在获取 QQ 好友" else "正在读取好友文件")
         QAuxvImportStage.Selection -> QqSelection(state, viewModel, selectionScroll)
         QAuxvImportStage.Preview -> QqReview(state, viewModel, previewScroll)
