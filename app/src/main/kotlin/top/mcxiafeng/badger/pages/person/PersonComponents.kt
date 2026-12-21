@@ -1,5 +1,6 @@
 package top.mcxiafeng.badger.pages.person
 
+import android.util.Log
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
@@ -62,6 +64,13 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private const val MAX_TAG_CHIPS = 2
 private val TAG_DOT_SIZE = 8.dp
 
+/**
+ * 列表姓名最多两行，超出省略：BasicComponent 的 title 参数内部是无 maxLines 的 Text，
+ * 超长姓名会把单行列表项撑成三行以上。
+ */
+private const val PERSON_NAME_MAX_LINES = 2
+private const val TAG = "PersonComponentsTester"
+
 @Composable
 internal fun MyProfileHeader(profile: UserProfile?, onClick: (() -> Unit)?) {
     BasicComponent(title = "我的名片", summary = profile?.name?.let { "查看和编辑 $it 的信息" } ?: "查看和编辑个人信息",
@@ -82,7 +91,6 @@ internal fun PersonContactItem(
     var showMenu by remember(selection.enabled) { mutableStateOf(false) }
     Box {
         BasicComponent(
-            title = contact.name,
             startAction = { ContactAvatar(name = contact.name, avatarUrl = contact.avatarUrl, avatarPath = contact.avatarPath) },
             endActions = {
                 if (selection.enabled) Icon(
@@ -103,7 +111,22 @@ internal fun PersonContactItem(
                     showMenu = true
                 } },
             ),
-        )
+        ) {
+            // 复刻 BasicComponent 默认标题样式（headline1 字号 + Medium 字重 + onBackground 标题色），补上 maxLines。
+            Text(
+                text = contact.name,
+                fontSize = MiuixTheme.textStyles.headline1.fontSize,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onBackground,
+                maxLines = PERSON_NAME_MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { layout ->
+                    if (layout.hasVisualOverflow) {
+                        Log.d(TAG, "列表姓名超长已省略，id=${contact.id} len=${contact.name.length}")
+                    }
+                },
+            )
+        }
         if (!selection.enabled) PersonContactMenu(showMenu, onDismiss = { showMenu = false },
             onSelect = onSelect, onShare = onShare, onDelete = onDelete)
     }

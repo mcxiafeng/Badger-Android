@@ -6,6 +6,10 @@ import top.mcxiafeng.badger.data.CardCollection
 internal const val CONTACT_NAME_LIMIT = 15
 internal const val CONTACT_NOTE_LIMIT = 150
 
+/** 按 codePoint 截断，避免把代理对从中间切开。姓名/备注的输入上限共用。 */
+internal fun String.limitCodePoints(count: Int): String =
+    if (codePointCount(0, length) <= count) this else substring(0, offsetByCodePoints(0, count))
+
 /**
  * 名片草稿。编辑器只负责文本三件套（姓名/备注/介绍），
  * 平台、基础信息、标签、头像全部由详情页直接编辑，编辑器保存时不触碰。

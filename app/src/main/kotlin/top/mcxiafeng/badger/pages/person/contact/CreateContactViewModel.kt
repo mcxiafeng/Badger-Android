@@ -119,8 +119,8 @@ class CreateContactViewModel @Inject constructor(
         }
     }
 
-    fun updateName(value: String) = edit { copy(name = limit(value, CONTACT_NAME_LIMIT)) }
-    fun updateNote(value: String) = edit { copy(note = limit(value, CONTACT_NOTE_LIMIT)) }
+    fun updateName(value: String) = edit { copy(name = value.limitCodePoints(CONTACT_NAME_LIMIT)) }
+    fun updateNote(value: String) = edit { copy(note = value.limitCodePoints(CONTACT_NOTE_LIMIT)) }
     fun updateBio(value: String) = edit { copy(bio = value) }
 
     private fun edit(change: ContactDraft.() -> ContactDraft) {
@@ -232,9 +232,6 @@ class CreateContactViewModel @Inject constructor(
             ContactDraftUiState(error = "未能恢复上次草稿，请重新填写")
         }
     }
-
-    private fun limit(value: String, count: Int): String =
-        if (value.codePointCount(0, value.length) <= count) value else value.substring(0, value.offsetByCodePoints(0, count))
 
     private companion object {
         const val TAG = "CreateContactViewModelTester"

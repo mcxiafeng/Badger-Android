@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val TAG = "ContactDetailDialogsTester"
+
 // ========== 编辑姓名对话框 ==========
 @Composable
 internal fun ContactDetailEditNameDialog(
@@ -74,13 +77,25 @@ internal fun ContactDetailEditNameDialog(
         summary = "",
         onDismissRequest = onDismiss,
     ) {
-        var editName by remember(contact) { mutableStateOf(contact.name) }
+        // 历史超长姓名（同步/导入/旧版编辑写入）在打开时规范化到上限，输入时同样截断，
+        // 与创建联系人页保持同一套上限，避免详情页编辑绕过长度限制。
+        var editName by remember(contact) { mutableStateOf(contact.name.limitCodePoints(CONTACT_NAME_LIMIT)) }
+        LaunchedEffect(contact) {
+            if (editName != contact.name) {
+                Log.d(TAG, "原姓名超长已规范化，id=${contact.id} 原长=${contact.name.length} 上限=$CONTACT_NAME_LIMIT")
+            }
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
             TextField(
                 value = editName,
-                onValueChange = { editName = it },
+                onValueChange = { editName = it.limitCodePoints(CONTACT_NAME_LIMIT) },
                 label = "姓名",
                 modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                "${editName.codePointCount(0, editName.length)}/$CONTACT_NAME_LIMIT",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
             Spacer(modifier = Modifier.height(16.dp))
             DialogButtonRow(
@@ -89,7 +104,7 @@ internal fun ContactDetailEditNameDialog(
                 onPositive = {
                     val newName = editName.trim()
                     if (newName.isNotBlank()) {
-                        Log.d("ContactDetailPage", "Saving new name: $newName for contact ${contact.id}")
+                        Log.d(TAG, "保存姓名: id=${contact.id} name='$newName'")
                         onSave(newName)
                     }
                     onDismiss()

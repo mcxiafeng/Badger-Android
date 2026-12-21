@@ -32,7 +32,6 @@ import top.mcxiafeng.badger.ui.designsystem.BadgerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,8 +42,10 @@ import androidx.compose.ui.focus.FocusRequester
 import top.mcxiafeng.badger.ui.designsystem.continuousClip as clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.Contact
 import top.mcxiafeng.badger.data.ContactFieldDisplay
@@ -70,13 +71,20 @@ import java.util.Locale
 import androidx.compose.ui.platform.LocalLocale
 import top.mcxiafeng.badger.ui.glass.LocalGlassStyle
 import top.mcxiafeng.badger.ui.glass.scrollTopFade
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 
 /** 详情骨架：姓名线尺寸与字段行数量，与真实头部/列表布局一致 */
 private val CONTACT_NAME_SKELETON_WIDTH = 140.dp
 private val CONTACT_NAME_SKELETON_HEIGHT = 24.dp
 private const val CONTACT_DETAIL_SKELETON_ROW_COUNT = 5
+
+/**
+ * 详情头姓名最多两行，超出省略：Miuix Text 默认 maxLines 无限，
+ * 超长姓名（详情页编辑/同步/导入都能写入）会把整页内容挤出首屏。
+ */
+private const val CONTACT_NAME_MAX_LINES = 2
+/** 详情头备注最多三行，超出省略。 */
+private const val CONTACT_NOTE_MAX_LINES = 3
+private const val TAG = "ContactDetailComponentsTester"
 
 /** 详情加载骨架：与详情头（80dp 头像 + 姓名）及字段行同构，替代全屏转圈 */
 @Composable
@@ -257,10 +265,14 @@ internal fun ContactDetailPageContent(
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier
-                            .clip(BadgerShapes.Capsule)
+                            // 不裁剪也不给按压反馈：Capsule 是 50% 圆角，两行时半径会膨胀到 h/2，
+                            // 把文字四角切掉；姓名本身也不需要按压高亮，点按只负责打开编辑
+                            // （页面右上角已有编辑入口，这里不再放编辑图标）。
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = LocalIndication.current,
+                                interactionSource = null,
+                                indication = null,
+                                onClickLabel = "编辑姓名",
+                                role = Role.Button,
                             ) { onEditNameClick() }
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -270,14 +282,15 @@ internal fun ContactDetailPageContent(
                             text = contact.name,
                             color = MiuixTheme.colorScheme.onBackground,
                             style = MiuixTheme.textStyles.title1,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "编辑姓名",
-                            modifier = Modifier.size(16.dp),
-                            tint = MiuixTheme.colorScheme.onBackground
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = CONTACT_NAME_MAX_LINES,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { layout ->
+                                if (layout.hasVisualOverflow) {
+                                    Log.d(TAG, "详情头姓名超长已省略，len=${contact.name.length} lines=${layout.lineCount}")
+                                }
+                            },
                         )
                     }
 
@@ -286,7 +299,10 @@ internal fun ContactDetailPageContent(
                         Text(
                             text = contact.note,
                             style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onBackgroundVariant
+                            color = MiuixTheme.colorScheme.onBackgroundVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = CONTACT_NOTE_MAX_LINES,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
