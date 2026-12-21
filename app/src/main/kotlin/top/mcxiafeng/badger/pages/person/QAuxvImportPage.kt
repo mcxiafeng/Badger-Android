@@ -1,6 +1,10 @@
 package top.mcxiafeng.badger.pages.person
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -15,6 +19,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -29,6 +35,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -65,8 +74,32 @@ internal fun QAuxvImportPage(
             if (nextId == id) nextId = UUID.randomUUID().toString()
         }
     }
-    QAuxvImportScreen(viewModel, onBack, onContact) {
+    val context = LocalContext.current
+    // 从 QQ / TIM 返回本页而授权未完成：短暂宽限后解除一键导入的等待，避免入口被锁死。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.onMailPageResumed()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    QAuxvImportScreen(viewModel, onBack, onContact, onMailLogin = {
+        val url = viewModel.requestMailLogin()
+        if (url != null) {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (unavailable: ActivityNotFoundException) {
+                Log.e("QAuxvImportPageTester", "未找到 QQ 或 TIM", unavailable)
+                viewModel.cancelMailLogin("未找到 QQ 或 TIM，可改用文件导入")
+            } catch (failure: RuntimeException) {
+                Log.e("QAuxvImportPageTester", "拉起 QQ / TIM 失败，类型=${failure.javaClass.simpleName}")
+                viewModel.cancelMailLogin("无法打开 QQ / TIM，可改用文件导入")
+            }
+        }
+    }, onPickFile = {
         if (id == nextId && viewModel.requestFile(id)) {
+            Toast.makeText(context, "请选择 QAuxv、CSV 或 JSON 好友文件", Toast.LENGTH_SHORT).show()
             try {
                 launcher.launch("*/*")
             } catch (failure: RuntimeException) {
@@ -75,7 +108,7 @@ internal fun QAuxvImportPage(
                 nextId = UUID.randomUUID().toString()
             }
         }
-    }
+    })
 }
 
 @Composable
@@ -83,6 +116,7 @@ internal fun QAuxvImportScreen(
     viewModel: QAuxvImportViewModel,
     onBack: () -> Unit,
     onContact: (Long) -> Unit,
+    onMailLogin: () -> Unit = {},
     onPickFile: () -> Unit,
 ) {
     val screen = viewModel.state.collectAsStateWithLifecycle()
@@ -101,7 +135,7 @@ internal fun QAuxvImportScreen(
             contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = BadgerSize.contentMaxWidth).fillMaxSize()) {
                 key(state.draft?.source?.batchId) {
-                    QAuxvImportBody(state, viewModel, onContact, onPickFile, onDone = onBack)
+                    QAuxvImportBody(state, viewModel, onContact, onPickFile, onMailLogin, onDone = onBack)
                 }
             }
         }
@@ -122,13 +156,14 @@ private fun QAuxvImportBody(
     viewModel: QAuxvImportViewModel,
     onContact: (Long) -> Unit,
     onPickFile: () -> Unit,
+    onMailLogin: () -> Unit,
     onDone: () -> Unit,
 ) {
     val selectionScroll = rememberLazyListState()
     val previewScroll = rememberLazyListState()
     when (state.stage) {
-        QAuxvImportStage.File, QAuxvImportStage.Invalidated -> QqFileContent(state, onPickFile, viewModel::resume)
-        QAuxvImportStage.Reading -> QqProgress("正在读取好友文件")
+        QAuxvImportStage.File, QAuxvImportStage.Invalidated -> QqFileContent(state, onPickFile, onMailLogin)
+        QAuxvImportStage.Reading -> QqProgress(if (state.source == QqImportSource.MAIL) "正在获取 QQ 好友" else "正在读取好友文件")
         QAuxvImportStage.Selection -> QqSelection(state, viewModel, selectionScroll)
         QAuxvImportStage.Preview -> QqReview(state, viewModel, previewScroll)
         QAuxvImportStage.Saving -> QqProgress("正在核对并保存联系人")

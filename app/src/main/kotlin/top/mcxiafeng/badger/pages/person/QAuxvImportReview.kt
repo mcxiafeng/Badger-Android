@@ -39,6 +39,7 @@ import top.mcxiafeng.badger.data.QqImportCounts
 import top.mcxiafeng.badger.data.QqImportRow
 import top.mcxiafeng.badger.data.QqImportSkipReason
 import top.mcxiafeng.badger.data.QqImportTarget
+import top.mcxiafeng.badger.network.PlatformNetworkMethods
 import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
 import top.mcxiafeng.badger.ui.designsystem.BadgerSize
@@ -143,7 +144,9 @@ private fun QqPreviewRow(
     Column(Modifier.fillMaxWidth().padding(horizontal = BadgerSpacing.lg).padding(top = BadgerSpacing.lg, bottom = bottom)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.md),
             verticalAlignment = Alignment.CenterVertically) {
-            QqAvatar(entry.displayName)
+            // 已关联的联系人显示其本机头像；其余显示 QQ 号对应的头像，便于导入前辨认。
+            QqAvatar(entry.displayName, target?.avatarPath,
+                url = if (target == null) PlatformNetworkMethods.qqFallbackAvatarUrl(entry.uin.toString()) else null)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(BadgerSpacing.xs)) {
                 QqPreviewIdentity(row, if (stacked) null else target)
                 if (!stacked) QqPreviewAccount(row, target, stacked = false)

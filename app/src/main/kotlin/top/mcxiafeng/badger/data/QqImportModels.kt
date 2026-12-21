@@ -22,9 +22,17 @@ data class QqSourceBatch(
     val report: QqSourceReport = QqSourceReport(),
 )
 
-enum class QqImportFileError { UNREADABLE, TOO_LARGE, INVALID_FORMAT, MAIL_LIST_UNAVAILABLE, SCOPE_CHANGED }
+/** MAIL_* 仅用于在线登录 QQ 邮箱：拉取失败、邮箱未返回好友列表、登录结果未及时使用。 */
+enum class QqImportFileError {
+    UNREADABLE, TOO_LARGE, INVALID_FORMAT, MAIL_LIST_UNAVAILABLE, MAIL_FETCH_FAILED, MAIL_SESSION_EXPIRED, SCOPE_CHANGED,
+}
 
 class QqImportFileException(val reason: QqImportFileError) : Exception(reason.name)
+
+/** QQ 邮箱会话凭据：ptlogin 登录链产出、通讯录拉取消费，只在内存中一次性传递。toString 不输出凭据值。 */
+class QqMailCredentials(val scopeKey: String, val cookie: String, val sid: String) {
+    override fun toString() = "QqMailCredentials(scopeKey=${scopeKey.length}字符, cookie=${cookie.length}字符)"
+}
 
 data class QqImportOptions(val collections: List<CardCollection>, val tags: List<Tag>)
 

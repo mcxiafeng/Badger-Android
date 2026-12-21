@@ -15,6 +15,7 @@
 
     <queries>
         <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.tim" />
         <package android:name="com.tencent.mm" />
         <package android:name="tv.danmaku.bili" />
         <package android:name="com.sina.weibo" />
@@ -107,6 +108,26 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+        </activity>
+
+        <!-- QQ 授权回调的无界面中转：TIM 授权后系统 App Link 把 ssl.ptlogin2.qq.com/jump 路由到这里，
+             交出票据立即退出（依赖用户在系统「默认打开」里允许本应用打开该域一次）。 -->
+        <activity
+            android:name=".pages.person.qqmail.QqMailLoginActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="ssl.ptlogin2.qq.com"
+                    android:pathPrefix="/jump"
+                    android:scheme="https" />
+            </intent-filter>
         </activity>
 
         <receiver android:name=".nfc.hce.HomeNfcTagReceiver" android:exported="false" />

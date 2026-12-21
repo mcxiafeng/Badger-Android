@@ -40,7 +40,7 @@ class QqImportFileSource @Inject constructor(
                 val resolver = context.contentResolver
                 val fileName = resolver.displayName(uri)
                 checkActive()
-                val text = resolver.openInputStream(uri)?.use { it.readUtf8(checkActive) }
+                val text = resolver.openInputStream(uri)?.use { it.readLimitedUtf8(checkActive) }
                     ?: throw QqImportFileException(QqImportFileError.UNREADABLE)
                 checkActive()
                 val parsed = parse(text, checkActive)
@@ -65,11 +65,7 @@ class QqImportFileSource @Inject constructor(
 
     private fun parse(text: String, checkActive: () -> Unit): QAuxvFriendImporter.Parsed {
         try {
-            val result = QAuxvFriendImporter.parseWithReport(text, checkActive)
-            if (result.entries.isEmpty() && result.report.conflictingUins == 0 && result.report.invalidRows > 0) {
-                throw QqImportFileException(QqImportFileError.INVALID_FORMAT)
-            }
-            return result
+            return QAuxvFriendImporter.parseValidated(text, checkActive)
         } catch (error: CancellationException) {
             throw error
         } catch (error: RuntimeException) {
@@ -93,24 +89,24 @@ class QqImportFileSource @Inject constructor(
         }
     }
 
-    /** 不依赖提供方的 SIZE 或 available()，上限外只读一个字节以区分恰好到达上限与溢出。 */
-    private fun InputStream.readUtf8(checkActive: () -> Unit): String {
-        val bytes = ByteArrayOutputStream()
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        while (true) {
-            checkActive()
-            val count = read(buffer, 0, minOf(buffer.size, MAX_BYTES - bytes.size() + 1))
-            if (count < 0) break
-            if (count == 0) throw QqImportFileException(QqImportFileError.UNREADABLE)
-            if (bytes.size() + count > MAX_BYTES) throw QqImportFileException(QqImportFileError.TOO_LARGE)
-            bytes.write(buffer, 0, count)
-        }
-        return Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
-    }
-
     companion object {
         private const val TAG = "QqImportFileSourceTester"
         private const val DEFAULT_NAME = "好友文件"
         internal const val MAX_BYTES = 4 * 1024 * 1024
     }
+}
+
+/** 不依赖提供方的 SIZE 或 available()，上限外只读一个字节以区分恰好到达上限与溢出。文件与在线响应共用。 */
+internal fun InputStream.readLimitedUtf8(checkActive: () -> Unit): String {
+    val bytes = ByteArrayOutputStream()
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (true) {
+        checkActive()
+        val count = read(buffer, 0, minOf(buffer.size, QqImportFileSource.MAX_BYTES - bytes.size() + 1))
+        if (count < 0) break
+        if (count == 0) throw QqImportFileException(QqImportFileError.UNREADABLE)
+        if (bytes.size() + count > QqImportFileSource.MAX_BYTES) throw QqImportFileException(QqImportFileError.TOO_LARGE)
+        bytes.write(buffer, 0, count)
+    }
+    return Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
 }
