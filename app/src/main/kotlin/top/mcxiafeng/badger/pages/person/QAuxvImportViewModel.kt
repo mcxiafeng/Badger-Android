@@ -7,7 +7,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import top.mcxiafeng.badger.data.QqImportAction
 import top.mcxiafeng.badger.data.QqImportCommitResult
 import top.mcxiafeng.badger.data.QqImportDraft
@@ -30,12 +33,15 @@ import top.mcxiafeng.badger.data.QqImportReceipt
 import top.mcxiafeng.badger.data.QqImportRow
 import top.mcxiafeng.badger.data.QqImportSkipReason
 import top.mcxiafeng.badger.data.QqImportTarget
+import top.mcxiafeng.badger.data.QqMailAddressListSource
+import top.mcxiafeng.badger.data.QqMailLoginChain
+import top.mcxiafeng.badger.data.QqMailPtlogin
+import top.mcxiafeng.badger.data.QqMailWebSession
 import top.mcxiafeng.badger.data.QqOptionsUpdate
 import top.mcxiafeng.badger.data.QqSourceBatch
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.repository.QqImportRepository
-import java.security.MessageDigest
 import javax.inject.Inject
 
 @HiltViewModel
@@ -45,12 +51,14 @@ internal class QAuxvImportViewModel @Inject constructor(
     private val scope: AccountScope,
     private val accounts: AccountStore,
     private val savedState: SavedStateHandle,
+    private val mailSource: QqMailAddressListSource,
+    private val mailExchange: QqMailLoginChain,
+    private val mailSession: QqMailWebSession,
 ) : ViewModel() {
     private val current = MutableStateFlow(QAuxvImportUiState())
     val state = current.asStateFlow()
     private var work: Job? = null
-    // 只在当前草稿存活时核对来源，不保存 URI，也不把摘要写入选择器票据。
-    private var draftUriDigest: ByteArray? = null
+    private var mailWait: Job? = null
     private val selectionVersion = accounts.selectionVersion.value
 
     init {
@@ -71,6 +79,8 @@ internal class QAuxvImportViewModel @Inject constructor(
     fun requestFile(id: String): Boolean {
         val screen = current.value
         if (!active() || screen.stage != QAuxvImportStage.File || screen.discarding || savedState.contains(PICKER)) return false
+        // 二选一：切到文件入口时自动放弃尚未完成的授权等待。
+        abandonMailWait()
         savedState[PICKER] = ticket(id, screen.draft)
         Log.d(TAG, "打开系统选择器")
         return true
@@ -88,9 +98,6 @@ internal class QAuxvImportViewModel @Inject constructor(
         if (pending != ticket(id, screen.draft)) {
             // 进程回收后只剩选择器票据，不把新文件套到已经失效的草稿上。
             Log.d(TAG, "选择文件期间导入草稿已失效")
-            if (screen.draft == null && uri != null) {
-                show(screen.copy(notice = "上次的选择已失效，请重新选择文件"))
-            }
             return
         }
         if (launchFailed || uri == null) {
@@ -98,51 +105,103 @@ internal class QAuxvImportViewModel @Inject constructor(
             return
         }
         request(screen.copy(stage = QAuxvImportStage.Reading, notice = null), { source.read(uri) }) { batch ->
-            if (batch.scopeKey != scope.key) invalidate(SPACE_CHANGED) else fileReady(screen, batch, uri)
+            if (batch.scopeKey != scope.key) invalidate(SPACE_CHANGED) else sourceReady(screen, batch)
         }
     }
 
-    private fun fileReady(previous: QAuxvImportUiState, batch: QqSourceBatch, uri: Uri) {
+    /** 返回拉起 QQ / TIM 的地址；当前不能发起登录时返回 null。授权结果由回调中转以事件送达 [acceptMailTicket]。 */
+    fun requestMailLogin(): String? {
+        val screen = current.value
+        if (!active() || screen.stage != QAuxvImportStage.File || screen.discarding || savedState.contains(PICKER)) return null
+        // 重复点击视为重新发起：旧等待作废，票据时间戳保证只消费新授权。
+        mailWait?.cancel()
+        sessionStart()
+        val startedAt = System.currentTimeMillis()
+        mailWait = viewModelScope.launch {
+            val ticket = mailSession.events().first { it.deliveredAt >= startedAt }
+            ensureActive()
+            if (active()) acceptMailTicket(ticket)
+        }
+        Log.d(TAG, "直接拉起 QQ / TIM 完成一键授权")
+        return QqMailPtlogin.qqLoginUrl()
+    }
+
+    /** 拉起 QQ / TIM 失败（未安装等）时取消等待并提示。 */
+    fun cancelMailLogin(reason: String) {
+        mailWait?.cancel()
+        mailWait = null
+        mailSession.clear()
+        show(current.value.copy(notice = reason))
+        Log.d(TAG, "取消一键导入，原因类别=${reason.length}")
+    }
+
+    /** 用户从 QQ / TIM 返回导入页但授权票据未到达：短暂宽限后视为放弃，解除入口锁定。 */
+    fun onMailPageResumed() {
+        if (mailWait == null) return
+        viewModelScope.launch {
+            delay(RESUME_GRACE_MS)
+            if (mailWait?.isActive == true && current.value.stage == QAuxvImportStage.File) {
+                Log.d(TAG, "返回导入页且授权未完成，放弃本次等待")
+                abandonMailWait()
+            }
+        }
+    }
+
+    private fun abandonMailWait() {
+        mailWait?.cancel()
+        mailWait = null
+        mailSession.clear()
+    }
+
+    /** 授权票据到达：沿用与文件导入相同的读取与解析链。 */
+    private fun acceptMailTicket(ticket: QqMailWebSession.Ticket) {
+        val screen = current.value
+        if (ticket.scopeKey != scope.key) {
+            Log.d(TAG, "QQ 授权票据不属于当前空间，丢弃")
+            return
+        }
+        if (screen.stage != QAuxvImportStage.File) {
+            Log.d(TAG, "授权到达时导入状态已变化，丢弃")
+            return
+        }
+        request(screen.copy(stage = QAuxvImportStage.Reading, source = QqImportSource.MAIL, notice = null), {
+            try {
+                val credentials = runInterruptible(Dispatchers.IO) { mailExchange.exchange(scope.key, ticket.jumpUrl) }
+                mailSource.fetch(credentials)
+            } catch (failed: QqMailLoginChain.LoginFailed) {
+                Log.e(TAG, "QQ 邮箱登录链失败：${failed.message}")
+                throw QqImportFileException(QqImportFileError.MAIL_FETCH_FAILED)
+            }
+        }) { batch ->
+            if (batch.scopeKey != scope.key) invalidate(SPACE_CHANGED) else sourceReady(screen, batch)
+        }
+    }
+
+    private fun sessionStart() {
+        mailSession.beginLogin(scope.key)
+    }
+
+    /** 读取成功即进入选择界面；选择中退出页面等同放弃，下次导入重新读取。 */
+    private fun sourceReady(previous: QAuxvImportUiState, batch: QqSourceBatch) {
         if (batch.entries.isEmpty()) {
             val report = batch.report.summary()
             show(previous.copy(notice = listOf("未找到好友", report).filter(String::isNotBlank).joinToString("\n")))
             return
         }
-        val digest = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray(Charsets.UTF_8))
-        val draft = previous.draft
-        // 每次读取都会生成新批次号。除批次号外，来源、账号、完整有序记录和解析报告均须一致。
-        if (draft != null && draftUriDigest?.contentEquals(digest) == true &&
-            draft.source.copy(batchId = batch.batchId) == batch) {
-            Log.d(TAG, "重选同一好友文件，保留草稿并要求重新预览")
-            val restored = draft.copy(source = batch, revision = draft.revision + 1)
-            show(previous.selection().copy(draft = restored))
-            return
-        }
-        if (draft != null) Log.d(TAG, "重选文件的来源或内容已变化，开始新批次")
-        draftUriDigest = digest
+        Log.d(TAG, "好友批次就绪，记录=${batch.entries.size}")
         val first = batch.entries.firstNotNullOfOrNull { it.group?.key }
         show(QAuxvImportUiState(QAuxvImportStage.Selection, QqImportDraft(batch), expanded = setOfNotNull(first)))
-    }
-
-    fun resume(draft: QqImportDraft) {
-        val screen = current.value
-        if (screen.stage == QAuxvImportStage.File && screen.draft === draft && !savedState.contains(PICKER) && active()) {
-            show(screen.copy(stage = QAuxvImportStage.Selection, notice = null))
-        }
     }
 
     fun back() {
         val screen = current.value
         if (screen.stage == QAuxvImportStage.Saving) return
-        work?.cancel()
         when {
             screen.discarding -> show(screen.copy(discarding = false))
             screen.panel != null -> show(screen.copy(panel = null))
             screen.stage == QAuxvImportStage.Preview || screen.checking -> show(screen.selection())
-            screen.stage == QAuxvImportStage.File && screen.draft != null -> askDiscard()
-            screen.stage == QAuxvImportStage.Selection || screen.stage == QAuxvImportStage.Reading ->
-                show(screen.copy(stage = QAuxvImportStage.File, notice = null))
         }
+        // 选择界面与读取中不拦截系统返回：由页面直接退出，本批随之作废。
     }
 
     fun askDiscard() {
@@ -168,7 +227,10 @@ internal class QAuxvImportViewModel @Inject constructor(
 
     private fun reset(next: QAuxvImportUiState = QAuxvImportUiState()) {
         work?.cancel()
+        mailWait?.cancel()
+        mailWait = null
         savedState.remove<ArrayList<String>>(PICKER)
+        mailSession.clear()
         show(next)
     }
 
@@ -492,7 +554,6 @@ internal class QAuxvImportViewModel @Inject constructor(
     }
 
     private fun show(screen: QAuxvImportUiState) {
-        if (screen.draft == null) draftUriDigest = null
         current.value = screen
         Log.d(TAG, "导入阶段=${screen.stage}，面板=${screen.panel?.javaClass?.simpleName}，核对中=${screen.checking}")
     }
@@ -500,5 +561,7 @@ internal class QAuxvImportViewModel @Inject constructor(
     private companion object {
         const val TAG = "QAuxvImportViewModelTester"
         const val PICKER = "qq_import_picker"
+        /** 返回导入页后授权票据仍可能稍后到达（QQ 客户端写回有延迟），超时即视为放弃。 */
+        const val RESUME_GRACE_MS = 2_000L
     }
 }

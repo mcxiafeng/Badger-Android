@@ -24,7 +24,10 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,7 +39,12 @@ import top.mcxiafeng.badger.data.QqImportAction
 import top.mcxiafeng.badger.data.QqImportCommitResult
 import top.mcxiafeng.badger.data.QqImportCounts
 import top.mcxiafeng.badger.data.QqImportDraft
+import top.mcxiafeng.badger.data.QqImportFileError
 import top.mcxiafeng.badger.data.QqImportFileSource
+import top.mcxiafeng.badger.data.QqMailAddressListSource
+import top.mcxiafeng.badger.data.QqMailCredentials
+import top.mcxiafeng.badger.data.QqMailLoginChain
+import top.mcxiafeng.badger.data.QqMailWebSession
 import top.mcxiafeng.badger.data.QqImportOptions
 import top.mcxiafeng.badger.data.QqImportPlan
 import top.mcxiafeng.badger.data.QqImportReceipt
@@ -71,6 +79,7 @@ class QqImportNavigationTest {
     }
     private val back = DirectNavigationEventInput().also { owner.navigationEventDispatcher.addInput(it) }
     private lateinit var vm: QAuxvImportViewModel
+    private var mailRequests = 0
 
     @After fun close() = owner.navigationEventDispatcher.dispose()
 
@@ -95,7 +104,7 @@ class QqImportNavigationTest {
         systemBack()
         assertEquals(listOf(Route.MainTabs), controller.backStack.toList())
         compose.runOnIdle { controller.pushUnique(Route.QAuxvImport) }
-        compose.onNodeWithText("选择文件").assertExists()
+        compose.onNodeWithText("从文件导入").assertExists()
         assertNotSame(original, vm)
         assertEquals(QAuxvImportUiState(), vm.state.value)
         coVerify(exactly = 1) { fixture.repository.commit(any()) }
@@ -105,7 +114,7 @@ class QqImportNavigationTest {
         mount()
         importAndConfirm()
         compose.onNodeWithText("开始新一批导入").performClick()
-        compose.onNodeWithText("选择文件").assertExists()
+        compose.onNodeWithText("从文件导入").assertExists()
         assertEquals(QAuxvImportUiState(), vm.state.value)
 
         fixture.batch = fixture.batch.copy(batchId = "batch-2")
@@ -123,8 +132,57 @@ class QqImportNavigationTest {
         assertEquals(listOf(Route.MainTabs), controller.backStack.toList())
     }
 
+    @Test fun mailLoginIsThePrimaryEntryAndFeedsTheSameSelectionFlow() {
+        mount()
+        compose.onNodeWithText("一键导入").performClick()
+        assertEquals(1, mailRequests)
+        coEvery { fixture.mailExchange.exchange(any(), any()) } returns QqMailCredentials(fixture.scope.key, "sid=x", "abc")
+        coEvery { fixture.mailSource.fetch(any()) } returns fixture.batch.copy(batchId = "mail-1", fileName = "QQ 邮箱通讯录")
+        // 授权回调由无界面中转直接写入信箱，导入页经事件流收到后继续。
+        compose.runOnIdle { assertNotNull(vm.requestMailLogin()) }
+        compose.runOnIdle { fixture.mailSession.deliver("https://ssl.ptlogin2.qq.com/jump?clientkey=k") }
+        compose.onNodeWithText("全选").assertExists()
+        assertEquals(QAuxvImportStage.Selection, vm.state.value.stage)
+        assertEquals("mail-1", vm.state.value.draft?.source?.batchId)
+        coVerify(exactly = 1) { fixture.mailExchange.exchange(any(), any()) }
+        coVerify(exactly = 1) { fixture.mailSource.fetch(any()) }
+        coVerify(exactly = 0) { fixture.source.read(any()) }
+    }
+
+    @Test fun switchingToFileEntryAbandonsTheMailWaitAndMailEntryCanRestart() {
+        mount()
+        compose.runOnIdle {
+            // 二选一：重复点击一键导入视为重新发起。
+            assertNotNull(vm.requestMailLogin())
+            assertNotNull(vm.requestMailLogin())
+            // 切到文件入口时自动放弃未完成的授权等待，文件入口不再被锁死。
+            assertTrue(vm.requestFile("pick"))
+            vm.acceptFile("pick", null)
+            assertNotNull(vm.requestMailLogin())
+        }
+        assertEquals(QAuxvImportStage.File, vm.state.value.stage)
+        coVerify(exactly = 0) { fixture.mailSource.fetch(any()) }
+    }
+
+    @Test fun mailLoginResultIsDroppedWhenItsSpaceDoesNotMatch() {
+        mount()
+        val jumpUrl = "https://ssl.ptlogin2.qq.com/jump?clientkey=k"
+        compose.runOnIdle {
+            vm.requestMailLogin()
+            // 授权票据属于其他账号空间，到达后本空间不读取，等待结束可再次发起。
+            fixture.mailSession.beginLogin("other")
+            fixture.mailSession.deliver(jumpUrl)
+        }
+        // 跨空间票据被丢弃：读取从未发生，且新的登录等待可以立即建立。
+        compose.runOnIdle { }
+        Thread.sleep(200)
+        assertEquals(QAuxvImportStage.File, vm.state.value.stage)
+        assertNull(vm.state.value.notice)
+        coVerify(exactly = 0) { fixture.mailSource.fetch(any()) }
+    }
+
     private fun importAndConfirm(): QqImportPlan {
-        compose.onNodeWithText("选择文件").performClick()
+        compose.onNodeWithText("从文件导入").performClick()
         compose.onNodeWithText("全选").performClick()
         compose.onNodeWithText("预览导入（3）").performClick()
         val plan = requireNotNull(vm.state.value.plan)
@@ -145,7 +203,7 @@ class QqImportNavigationTest {
                             vm = model
                             QAuxvImportScreen(model, onBack = { controller.pop() }, onContact = { id ->
                                 if (controller.backStack.lastOrNull() == Route.QAuxvImport) controller.pushUnique(Route.ContactDetail(id))
-                            }) { fixture.pick(model) }
+                            }, onMailLogin = { mailRequests++ }) { fixture.pick(model) }
                         }
                         entry<Route.ContactDetail> { route -> Text("联系人 ${route.contactId}") }
                     }
@@ -163,6 +221,9 @@ class QqImportNavigationTest {
 /** Synthetic repository responses for UI tests only. Matching and persistence use separate Room tests. */
 internal class QqImportFixture {
     val source = mockk<QqImportFileSource>()
+    val mailSource = mockk<QqMailAddressListSource>()
+    val mailExchange = mockk<QqMailLoginChain>()
+    val mailSession = QqMailWebSession()
     val repository = mockk<QqImportRepository>()
     val scope = AccountScope.local("ui")
     val active = MutableStateFlow(scope)
@@ -191,7 +252,7 @@ internal class QqImportFixture {
     }
 
     fun create(handle: SavedStateHandle = SavedStateHandle()) =
-        QAuxvImportViewModel(source, repository, scope, accounts, handle)
+        QAuxvImportViewModel(source, repository, scope, accounts, handle, mailSource, mailExchange, mailSession)
 
     fun pick(vm: QAuxvImportViewModel) {
         val id = "pick-${++request}"

@@ -58,9 +58,9 @@ internal fun QqProgress(text: String) {
     }
 }
 
+/** 首屏双入口：一键导入为主，文件导入为备选。两个入口始终同时显示，出错后按提示重试即可。 */
 @Composable
-internal fun QqFileContent(state: QAuxvImportUiState, onPickFile: () -> Unit, resume: (QqImportDraft) -> Unit) {
-    val draft = state.draft
+internal fun QqFileContent(state: QAuxvImportUiState, onPickFile: () -> Unit, onMailLogin: () -> Unit) {
     val invalid = state.stage == QAuxvImportStage.Invalidated
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = BadgerSpacing.xl), contentAlignment = Alignment.Center) {
         val artHeight = maxHeight / 3
@@ -73,26 +73,20 @@ internal fun QqFileContent(state: QAuxvImportUiState, onPickFile: () -> Unit, re
             }
             if (state.notice != null) QqNotice(state.notice)
             if (invalid) return@Column
-            if (draft == null) {
-                Text("从文件导入", style = MiuixTheme.textStyles.title2)
-                Text("支持 QQ 邮箱通讯录响应（TXT、JSON）、QAuxv 好友文件和带 QQ 号的 CSV、JSON 文件。",
-                    style = MiuixTheme.textStyles.body2, textAlign = TextAlign.Center,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            } else {
-                Text(draft.source.fileName, style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Center)
-                QqSummary("已选 ${draft.selectedUins.size} / ${draft.source.entries.size}")
-            }
-            val label = when {
-                draft != null -> "继续选择好友"
-                state.notice != null -> "重新选择文件"
-                else -> "选择文件"
-            }
-            TextButton(label, { if (draft == null) onPickFile() else resume(draft) },
-                Modifier.fillMaxWidth().padding(top = BadgerSpacing.md), minHeight = BadgerSize.minimumTouchTarget,
-                colors = ButtonDefaults.textButtonColorsPrimary())
-            if (draft != null) BadgerTextAction("重新选择文件", onPickFile)
+            Text("导入 QQ 好友", style = MiuixTheme.textStyles.title2)
+            Text("在 QQ / TIM 中确认授权即可自动读取好友和分组；也可以从文件导入。",
+                style = MiuixTheme.textStyles.body2, textAlign = TextAlign.Center,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            QqPrimaryAction("一键导入", onMailLogin)
+            BadgerTextAction("从文件导入", onPickFile, style = MiuixTheme.textStyles.body2)
         }
     }
+}
+
+@Composable
+private fun QqPrimaryAction(text: String, onClick: () -> Unit) {
+    TextButton(text, onClick, Modifier.fillMaxWidth().padding(top = BadgerSpacing.md), minHeight = BadgerSize.minimumTouchTarget,
+        colors = ButtonDefaults.textButtonColorsPrimary())
 }
 
 @Composable

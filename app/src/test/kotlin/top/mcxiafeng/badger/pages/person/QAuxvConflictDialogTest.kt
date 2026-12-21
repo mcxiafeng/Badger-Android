@@ -3,6 +3,7 @@ package top.mcxiafeng.badger.pages.person
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -77,7 +79,11 @@ class QAuxvConflictDialogTest {
     private val repository = fixture.repository
     private var handle = SavedStateHandle()
     private val store = ViewModelStore()
-    private lateinit var vm: QAuxvImportViewModel
+    // 换实例必须让界面跟随：以 Compose 状态持有当前 ViewModel。
+    private val currentVm = mutableStateOf<QAuxvImportViewModel?>(null)
+    private var vm: QAuxvImportViewModel
+        get() = requireNotNull(currentVm.value)
+        set(value) { currentVm.value = value }
     private val screen get() = vm.state.value
     private val draft get() = requireNotNull(screen.draft)
     private val plan get() = requireNotNull(screen.plan)
@@ -191,8 +197,7 @@ class QAuxvConflictDialogTest {
         compose.runOnIdle { back.backStarted(NavigationEvent(progress = 0f)) }
         compose.runOnIdle { back.backCompleted() }
         compose.onNodeWithText("已选 1 / 3").assertIsDisplayed()
-        compose.runOnIdle { back.backCompleted() }
-        click("继续选择好友")
+        // 选择界面不拦截返回（退出页面即放弃本批）；此处直接继续预览验证草稿仍可用。
         assertSame(current, draft)
         click("预览导入（1）")
         assertEquals(81L, plan.rows.single().target?.contactId)
@@ -391,7 +396,7 @@ class QAuxvConflictDialogTest {
         compose.onNodeWithText("同学 · 高中").assertExists()
     }
 
-    @Test fun reselectSameFileKeepsAssignmentsAndLinksButRequiresFreshPreview() {
+    @Test fun reselectFileAlwaysStartsAFreshBatch() {
         load()
         click("全选")
         compose.runOnIdle { assign(null, QqImportAssignment(1L, setOf(5L))) }
@@ -400,43 +405,32 @@ class QAuxvConflictDialogTest {
             associate(0)
             vm.toggleSkip(plan, plan.rows[1])
         }
-        val previous = draft
         val stale = plan
-        compose.runOnIdle { vm.back(); vm.back() }
         fixture.batch = fixture.batch.copy(batchId = "read-again")
-        click("重新选择文件")
-        assertEquals(previous.copy(source = fixture.batch, revision = previous.revision + 1), draft)
-        assertNull(screen.plan)
-        click("预览导入（3）")
-        assertEquals(81L, plan.rows.first().target?.contactId)
-        assertEquals(QqImportSkipReason.USER, plan.rows[1].skipReason)
-        compose.runOnIdle { vm.confirm(stale) }
-        coVerify(exactly = 0) { repository.commit(any()) }
-        compose.runOnIdle { vm.toggleSkip(plan, plan.rows[1]) }
-        click("确认导入")
-        compose.onNodeWithText("已存本机").assertExists()
-    }
-
-    @Test fun matchingFileNameCannotRestoreChoicesForDifferentContentOrUri() {
-        previewOne()
-        compose.runOnIdle { vm.back(); vm.back() }
-        fixture.batch = fixture.batch.copy(batchId = "edited", entries = fixture.batch.entries.reversed())
-        click("重新选择文件")
+        compose.runOnIdle { recreate(); fixture.pick(vm) }
+        // 重读即新批次：选择、归属与关联清空，旧计划作废。
         assertTrue(draft.selectedUins.isEmpty())
+        assertTrue(draft.assignments.isEmpty())
+        assertTrue(draft.links.isEmpty())
+        assertNull(screen.plan)
         click("好友甲")
         click("预览导入（1）")
-        compose.runOnIdle {
-            vm.back()
-            vm.back()
-            assertTrue(vm.requestFile("another"))
-            vm.acceptFile("another", Uri.parse("content://other/friends.txt"))
-        }
+        assertNotSame(stale, plan)
+        compose.runOnIdle { vm.confirm(stale) }
+        coVerify(exactly = 0) { repository.commit(any()) }
+    }
+
+    @Test fun replacedFileContentDoesNotInheritAnyChoices() {
+        previewOne()
+        fixture.batch = fixture.batch.copy(batchId = "edited", entries = fixture.batch.entries.reversed())
+        // 同一地址换内容也必须从新批次开始：不继承任何选择。
+        compose.runOnIdle { recreate(); fixture.pick(vm) }
         compose.waitForIdle()
         assertTrue(draft.selectedUins.isEmpty())
         coVerify(exactly = 0) { repository.commit(any()) }
     }
 
-    @Test fun obsoletePreviewAndUnreadableReplacementPreserveCurrentChoicesWithoutAllowingSave() {
+    @Test fun obsoletePreviewAndUnreadableReplacementStartOverWithoutAllowingSave() {
         load()
         click("好友甲")
         val stale = fixture.preview(draft)
@@ -449,30 +443,28 @@ class QAuxvConflictDialogTest {
         coEvery { fixture.source.read(any()) } throws QqImportFileException(QqImportFileError.UNREADABLE)
         compose.runOnIdle {
             vm.confirm(stale)
-            vm.back()
+            recreate()
             fixture.pick(vm)
         }
+        // 读取失败回到首屏：本批作废，重新选择入口仍在。
         compose.onNodeWithText("无法读取文件，请重新选择").assertExists()
-        click("继续选择好友")
-        assertSame(selected, draft)
+        compose.onNodeWithText("从文件导入").assertExists()
+        assertTrue(screen.draft == null || screen.draft !== selected)
         coVerify(exactly = 0) { repository.commit(any()) }
     }
 
-    @Test fun pickerRestoredWithoutItsDraftExplainsWhyTheFileMustBeSelectedAgain() {
-        load()
-        click("好友甲")
+    @Test fun pickerRestoredAfterProcessDeathReadsAFreshBatch() {
+        mount()
         compose.runOnIdle {
-            vm.back()
             assertTrue(vm.requestFile("replacement"))
             recreate()
             vm.acceptFile("replacement", fixture.uri)
-            assertEquals("上次的选择已失效，请重新选择文件", screen.notice)
-            assertTrue(handle.keys().isEmpty())
-            assertNull(screen.draft)
-            fixture.pick(vm)
         }
         compose.waitForIdle()
+        // 进程死亡只留下选择器票据：新 ViewModel 恢复后正常读取新批次。
+        assertEquals(QAuxvImportStage.Selection, screen.stage)
         assertTrue(draft.selectedUins.isEmpty())
+        assertTrue(handle.keys().isEmpty())
         coVerify(exactly = 0) { repository.commit(any()) }
     }
 
@@ -489,12 +481,12 @@ class QAuxvConflictDialogTest {
             assertTrue(vm.requestFile("read"))
             vm.acceptFile("read", fixture.uri)
             assertEquals(QAuxvImportStage.Reading, screen.stage)
-            vm.back()
             pending.complete(fixture.batch)
         }
         compose.waitForIdle()
-        assertEquals(QAuxvImportUiState(), screen)
+        assertEquals(QAuxvImportStage.Selection, screen.stage)
         compose.runOnIdle {
+            recreate()
             assertTrue(vm.requestFile("cross"))
             fixture.active.value = AccountScope.local("other")
             vm.acceptFile("cross", fixture.uri)
@@ -529,9 +521,9 @@ class QAuxvConflictDialogTest {
         fixture.batch = fixture.batch.copy(entries = emptyList(), report = QqSourceReport(conflictingUins = 1))
         coEvery { fixture.source.read(any()) } throws QqImportFileException(QqImportFileError.INVALID_FORMAT) andThen fixture.batch
         mount(fontScale = 2f)
-        click("选择文件")
+        click("从文件导入")
         compose.onNodeWithText("无法识别好友文件，请检查格式后重新选择").assertExists()
-        click("重新选择文件")
+        click("从文件导入")
         compose.onNodeWithText("未找到好友\n已排除 1 个资料冲突的号码").assertIsDisplayed()
         compose.onNode(hasScrollToIndexAction()).assertDoesNotExist()
         coVerify(exactly = 0) { repository.preview(any()) }
@@ -599,8 +591,10 @@ class QAuxvConflictDialogTest {
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner,
                 LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 MiuixTheme {
-                    QAuxvImportScreen(vm, onBack = { error("unexpected exit") }, onContact = { error("unexpected detail") }) {
-                        fixture.pick(vm)
+                    currentVm.value?.let { model ->
+                        QAuxvImportScreen(model, onBack = { error("unexpected exit") }, onContact = { error("unexpected detail") }) {
+                            fixture.pick(model)
+                        }
                     }
                 }
             }
@@ -609,7 +603,7 @@ class QAuxvConflictDialogTest {
 
     private fun load(fontScale: Float = 1f) {
         mount(fontScale)
-        click("选择文件")
+        click("从文件导入")
         assertEquals(QAuxvImportStage.Selection, screen.stage)
     }
 

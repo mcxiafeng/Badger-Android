@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import top.mcxiafeng.badger.data.QAuxvFriendEntry
 import top.mcxiafeng.badger.data.QqImportDraft
 import top.mcxiafeng.badger.data.QqSourceReport
+import top.mcxiafeng.badger.network.PlatformNetworkMethods
 import top.mcxiafeng.badger.ui.components.BadgerTextAction
 import top.mcxiafeng.badger.ui.components.ContactAvatar
 import top.mcxiafeng.badger.ui.designsystem.BadgerRadius
@@ -254,7 +255,7 @@ private fun QqSelectionRow(entry: QAuxvFriendEntry, checked: Boolean, enabled: B
         .padding(horizontal = BadgerSpacing.lg, vertical = BadgerSpacing.md)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BadgerSpacing.md),
             verticalAlignment = Alignment.CenterVertically) {
-            QqAvatar(entry.displayName)
+            QqAvatar(entry.displayName, url = PlatformNetworkMethods.qqFallbackAvatarUrl(entry.uin.toString()))
             Column(Modifier.weight(1f)) {
                 Text(entry.displayName, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.SemiBold)
                 if (!stacked) QqSelectionAccount(entry)

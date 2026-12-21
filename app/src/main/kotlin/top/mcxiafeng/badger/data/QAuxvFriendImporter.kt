@@ -56,6 +56,15 @@ object QAuxvFriendImporter {
 
     fun parse(content: String): List<QAuxvFriendEntry> = parseWithReport(content).entries
 
+    /** 文件与在线拉取共用：没有任何有效记录却存在无效记录时，视为无法识别的内容。 */
+    internal fun parseValidated(content: String, checkActive: () -> Unit = {}): Parsed {
+        val result = parseWithReport(content, checkActive)
+        if (result.entries.isEmpty() && result.report.conflictingUins == 0 && result.report.invalidRows > 0) {
+            throw QqImportFileException(QqImportFileError.INVALID_FORMAT)
+        }
+        return result
+    }
+
     internal fun parseWithReport(content: String, checkActive: () -> Unit = {}): Parsed {
         val text = content.removePrefix("\uFEFF").trimStart()
         require(text.isNotEmpty() && '\u0000' !in text)

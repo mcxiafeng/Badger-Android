@@ -19,6 +19,9 @@ internal enum class QAuxvImportStage(val title: String) {
     Saving("正在导入"), Finished("导入结果"), Invalidated("导入 QQ 好友"),
 }
 
+/** 本批好友的来源：在线登录 QQ 邮箱拉取，或用户选择的文件。 */
+internal enum class QqImportSource { FILE, MAIL }
+
 @Immutable
 internal data class QAuxvImportUiState(
     val stage: QAuxvImportStage = QAuxvImportStage.File,
@@ -32,9 +35,11 @@ internal data class QAuxvImportUiState(
     val receipt: QqImportReceipt? = null,
     val notice: String? = null,
     val discarding: Boolean = false,
+    val source: QqImportSource = QqImportSource.FILE,
 ) {
+    /** 只有预览核对与保存中拦截系统返回；选择界面按返回直接退出，下次进入从头开始。 */
     val handlesBack: Boolean get() = panel == null && !discarding &&
-        (draft != null || stage == QAuxvImportStage.Reading || stage == QAuxvImportStage.Saving)
+        (stage == QAuxvImportStage.Preview || stage == QAuxvImportStage.Saving)
 
     fun collectionLabel(folder: CardCollection): String = collectionLabels[folder] ?: folder.name
 }
@@ -127,7 +132,9 @@ internal fun QqImportFileError.message() = when (this) {
     QqImportFileError.UNREADABLE -> "无法读取文件，请重新选择"
     QqImportFileError.TOO_LARGE -> "文件过大或记录过多，请分批导入"
     QqImportFileError.INVALID_FORMAT -> "无法识别好友文件，请检查格式后重新选择"
-    QqImportFileError.MAIL_LIST_UNAVAILABLE -> "未能读取 QQ 好友列表，请检查邮箱登录状态并重新获取通讯录"
+    QqImportFileError.MAIL_LIST_UNAVAILABLE -> "未能读取 QQ 好友列表，请重试"
+    QqImportFileError.MAIL_FETCH_FAILED -> "获取 QQ 好友失败，请检查网络后重试"
+    QqImportFileError.MAIL_SESSION_EXPIRED -> "授权已过期，请重试"
     QqImportFileError.SCOPE_CHANGED -> SPACE_CHANGED
 }
 
