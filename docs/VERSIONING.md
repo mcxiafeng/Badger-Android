@@ -33,15 +33,15 @@ Den 使用构建时的 UTC+8 本地时间、7 位 Git SHA 和可选 `.dirty` 后
 
 ### 2.2 Foxfire 每日选源与滚动发布
 
-Foxfire 每晚 UTC+8 **23:10、23:35、23:55** 三次触发，对应 UTC cron `10 15 * * *`、`35 15 * * *`、`55 15 * * *`。首个执行的 run 发布当日选源结果，后续触发对同一来源幂等跳过；多次触发用于抵御 GitHub 高负载时丢弃 schedule，所有触发点都在北京时间午夜前，保证各次尝试选取同一个前一自然日。
+Foxfire 不再依赖 GitHub schedule（高负载会延迟甚至丢弃调度），由外部定时或手动 workflow_dispatch 触发。触发即以当时 `origin/master` HEAD 为源，当天提交当天可发；源码日取该提交所在自然日。同一天再次触发且 HEAD 已变化时，按当日发布序号在版本名尾部递增（首次无后缀，重发依次 `.2`、`.3`……，上限 `.9`），versionCode 个位同步递增（`YYYYMMDD × 10 + 1 + 序号偏移`）；同 HEAD 重复触发与已发布条目完全一致，幂等跳过。显式指定 `date` 时仍按日期规则补发（见下）。
 
-- 默认选取上一个完整本地日，区间为当天 00:00（含）到次日 00:00（不含）。
-- 沿 `origin/master` 的 first-parent 历史选择该日最后一个提交，以 committer time 判断日期归属；不按 author time，也不选尚未合入主线的侧分支提交。
-- 当天没有符合条件的提交就跳过，不借用更早日期的提交。
+- 默认（不填 `date`）选取触发时的 `origin/master` HEAD，源码日取该提交所在自然日，区间为当天 00:00（含）到次日 00:00（不含）。
+- 显式指定 `date` 时沿 `origin/master` 的 first-parent 历史选择该日最后一个提交，以 committer time 判断日期归属；不按 author time，也不选尚未合入主线的侧分支提交。
+- HEAD 与已发布滚动条目相同时跳过，不重复发布；补发模式下该日没有符合条件的提交就跳过，不借用更早日期的提交。
 - 选定提交构建失败就失败，不回退到当天更早或前一天的提交。
 - Tag 固定为 `foxfire`，不带基础版本、不带日期。GitHub 上全程只有一个 Foxfire Release 条目：每日发布复用同一 Tag 和同一 Release，把内容整体替换为当日构建。
 
-滚动只改变 GitHub Release 的呈现方式，不改变安装升级条件：APK 内 `versionName` 仍为 `<基础版本>-foxfire.YYYYMMDD`，`versionCode` 仍为 `YYYYMMDD × 10 + 1`（第 4 节），既有 `.foxfire` 安装照常收到升级。
+滚动只改变 GitHub Release 的呈现方式，不改变安装升级条件：APK 内 `versionName` 仍为 `<基础版本>-foxfire.YYYYMMDD`（同日重发带 `.序号` 后缀），`versionCode` 仍为 `YYYYMMDD × 10 + 1`（同日重发时个位按序号递增，上限 9），既有 `.foxfire` 安装照常收到升级。
 
 每日更新按固定顺序执行：先把 Release 转回草稿隐藏 → 把 `foxfire` Tag 引用移到当日源码 SHA → 以 `--clobber` 整体替换三个 APK、`mapping.txt`、`release-manifest.json` 和 `SHA256SUMS` → 完成第 7 节校验 → 重新公开，保持 prerelease=true、latest=false。发布说明同步改写为当日构建信息。
 

@@ -85,6 +85,8 @@ def fake_services(manifests=()):
     git.head.return_value = SHA
     git.daily_source.return_value = SHA
     git.properties.return_value = (BASE, 3)
+    sha_days = {item["sha"]: date.fromisoformat(item["date"]) for item in manifests}
+    git.commit_day.side_effect = lambda sha: sha_days.get(sha, SUNDAY)
     entries = [release(item) for item in manifests]
     by_tag = {}
     for item in manifests:
@@ -213,7 +215,7 @@ class PrepareTests(unittest.TestCase):
     def test_empty_day_has_explicit_skip_shape(self):
         git, gh = fake_services()
         git.daily_source.return_value = None
-        item = rc.prepare("foxfire", None, None, git, gh, TODAY)
+        item = rc.prepare("foxfire", SUNDAY.isoformat(), None, git, gh, TODAY)
         self.assertFalse(item["publish"])
         self.assertIsNone(item["sha"])
         self.assertIsNone(item["tag"])
@@ -327,18 +329,20 @@ class PrepareTests(unittest.TestCase):
 
     def test_exact_published_release_is_idempotent_even_after_newer_release(self):
         source = plan()
-        newer = plan(channel="hearth", day=TODAY)
+        newer = plan(channel="hearth", day=TODAY, sha=OTHER_SHA)
         git, gh = fake_services([source, newer])
         item = rc.prepare("foxfire", None, None, git, gh, TODAY)
         self.assertFalse(item["publish"])
         self.assertEqual(item["sha"], SHA)
 
-    def test_rolling_manifest_conflict_fails_closed_through_channel_monotonicity(self):
+    def test_same_day_new_head_advances_build_ordinal(self):
         git, gh = fake_services([plan()])
         gh.manifest.side_effect = None
         gh.manifest.return_value = dict(plan(), sha=OTHER_SHA)
-        with self.assertRaisesRegex(rc.ReleaseError, "Backfill"):
-            rc.prepare("foxfire", None, None, git, gh, TODAY)
+        item = rc.prepare("foxfire", None, None, git, gh, TODAY)
+        self.assertTrue(item["publish"])
+        self.assertEqual(item["version_code"], 202612062)
+        self.assertEqual(item["version_name"], "0.1.0-foxfire.20261206.2")
         gh.release_call.assert_not_called()
 
     def test_matching_draft_retry_and_mismatched_target_rejection(self):
@@ -361,7 +365,7 @@ class PrepareTests(unittest.TestCase):
             rc.prepare("foxfire", None, None, git, gh, TODAY)
 
     def test_newer_hearth_does_not_block_independent_foxfire_app(self):
-        git, gh = fake_services([plan(channel="hearth", day=TODAY)])
+        git, gh = fake_services([plan(channel="hearth", day=TODAY, sha=OTHER_SHA)])
         item = rc.prepare("foxfire", None, None, git, gh, TODAY)
         self.assertTrue(item["publish"])
         self.assertEqual(item["version_code"], 202612061)
@@ -373,6 +377,7 @@ class PrepareTests(unittest.TestCase):
 
     def test_later_date_cannot_lower_same_channel_base_version(self):
         git, gh = fake_services([plan(day=SATURDAY)])
+        git.head.return_value = OTHER_SHA
         git.properties.return_value = ("0.0.1", 3)
         with self.assertRaisesRegex(rc.ReleaseError, "Semantic version rollback"):
             rc.prepare("foxfire", None, None, git, gh, TODAY)
@@ -380,12 +385,14 @@ class PrepareTests(unittest.TestCase):
     def test_semantic_versions_use_numeric_components(self):
         old = rc.build_plan("foxfire", SATURDAY, SHA, "0.9.0")
         git, gh = fake_services([old])
+        git.head.return_value = OTHER_SHA
         git.properties.return_value = ("0.10.0", 3)
         self.assertTrue(rc.prepare("foxfire", None, None, git, gh, TODAY)["publish"])
 
     def test_published_version_suffix_must_match_channel_and_date(self):
         for value in ("0.1.0-trail.20261205", "0.1.0-foxfire.20261206", "0.1.0"):
             git, gh = fake_services([plan(day=SATURDAY)])
+            git.head.return_value = OTHER_SHA
             gh.manifest.side_effect = None
             gh.manifest.return_value = dict(public_manifest(plan(day=SATURDAY)), version_name=value)
             with self.subTest(version_name=value), self.assertRaisesRegex(rc.ReleaseError, "suffix"):
@@ -558,6 +565,7 @@ class RollingReleaseTests(unittest.TestCase):
 
     def test_new_day_rolling_release_becomes_an_update_target(self):
         git, gh = fake_services([plan(day=SATURDAY)])
+        git.head.return_value = OTHER_SHA
         item = rc.prepare("foxfire", None, None, git, gh, TODAY)
         self.assertTrue(item["publish"])
         self.assertEqual(item["tag"], "foxfire")
@@ -580,9 +588,28 @@ class RollingReleaseTests(unittest.TestCase):
 
     def test_rolling_semantic_base_rollback_is_rejected(self):
         git, gh = fake_services([plan(day=SATURDAY)])
+        git.head.return_value = OTHER_SHA
         git.properties.return_value = ("0.0.1", 3)
         with self.assertRaisesRegex(rc.ReleaseError, "Semantic version rollback"):
             rc.prepare("foxfire", None, None, git, gh, TODAY)
+
+    def test_same_day_ordinal_resumes_after_interruption(self):
+        published = dict(plan(day=SUNDAY), sha=OTHER_SHA, version_code=202612062,
+                         version_name="0.1.0-foxfire.20261206.2")
+        git, gh = fake_services([published])
+        git.daily_source.return_value = OTHER_SHA
+        resumed = rc.resume(dict(published), git, gh, TODAY)
+        self.assertFalse(resumed["publish"])
+        gh.release_call.assert_not_called()
+
+    def test_same_day_ordinal_overflow_fails_closed(self):
+        saturated = dict(plan(day=SUNDAY), version_code=202612069,
+                         version_name="0.1.0-foxfire.20261206.9")
+        git, gh = fake_services([saturated])
+        git.head.return_value = OTHER_SHA
+        with self.assertRaisesRegex(rc.ReleaseError, "ordinal"):
+            rc.prepare("foxfire", None, None, git, gh, TODAY)
+        gh.release_call.assert_not_called()
 
     def test_tag_grammar_rolls_foxfire_and_keeps_immutable_forms(self):
         for tag in (rc.FOXFIRE_TAG, "v0.1.0", "v1.2.3-trail.20261206"):
@@ -754,8 +781,7 @@ class AdapterAndGuardTests(unittest.TestCase):
                 hearth_status = rc.main(["prepare", "--channel", "hearth", "--date", "",
                                          "--version", "", "--output", str(hearth_output)])
             self.assertEqual(foxfire_status, 0)
-            self.assertEqual(json.loads(foxfire_output.read_text())["date"],
-                             (datetime.now(rc.LOCAL_TZ).date() - timedelta(days=1)).isoformat())
+            self.assertEqual(json.loads(foxfire_output.read_text())["date"], SUNDAY.isoformat())
             self.assertEqual(hearth_status, 1)
             self.assertFalse(hearth_output.exists())
 
@@ -768,8 +794,7 @@ class AdapterAndGuardTests(unittest.TestCase):
             with patch.object(rc, "Git", return_value=git), patch.object(rc, "GitHub", return_value=gh):
                 args = ["prepare", "--channel", "foxfire", "--output", str(output), "--as-of"]
                 self.assertEqual(rc.main(args + [baseline.isoformat()]), 0)
-                self.assertEqual(json.loads(output.read_text())["date"],
-                                 (baseline - timedelta(days=1)).isoformat())
+                self.assertEqual(json.loads(output.read_text())["date"], SUNDAY.isoformat())
                 self.assertEqual(rc.main(args + [(today + timedelta(days=1)).isoformat()]), 1)
 
     def test_cli_resume_writes_original_plan_without_mutating_release(self):

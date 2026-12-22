@@ -18,7 +18,7 @@
 - 关于页新增「备份与恢复」：在 Den / Foxfire / Trail / Hearth 四个渠道包之间完整迁移当前账号数据。导出内容按需勾选（联系人与名片数据、待办、应用设置、API 密钥），密钥默认不选；导出前选择加密范围——不加密、仅加密 API 密钥或加密整个备份（PBKDF2 + AES-256-GCM，密码独立弹窗设置并支持显示/隐藏切换）；导入前展示备份来源、内容概要与影响范围并经破坏性确认，含加密内容时先验证密码，密码错误不触碰任何数据。旧 schema 备份经 Room 迁移链自动升级；备份来自其他账号时拒绝导入已登录账号。
 - 定义 Den、Foxfire、Trail、Hearth 四个真实 Gradle buildType：`den`、`foxfire`、`trail`、`hearth`，`BuildConfig.BUILD_TYPE` 与渠道名一致。Den 用于开发验证；Foxfire 为每日 Edge；Trail 为每周精选；Hearth 为手动授权的稳定版。
 - Foxfire 改为每日 UTC+8 23:30 选取前一完整自然日最后一个 master first-parent 提交，无提交则跳过，构建失败不回退更早源码。
-- Foxfire 日更改为每晚 UTC+8 23:10/23:35/23:55 三次触发：GitHub 高负载会延迟甚至丢弃单一 schedule，改为首个执行的 run 发布当日选源、其余触发对同一来源幂等跳过；触发点全部保持在北京时间午夜前，避免选期前移。
+- Foxfire 日更不再依赖 GitHub schedule（高负载会延迟甚至丢弃调度），改为外部定时或手动 workflow_dispatch 触发：触发即以当时 master HEAD 为源，当天提交当天可发；versionCode 日期仍取源码提交所在自然日，同一天再次发布时版本名带当日序号（如 `.2`）并同步递增 versionCode 个位，重复触发同一提交幂等跳过。
 - 增加 Foxfire 滚动发布：固定 Tag `foxfire` 上全程只有一个 Release 条目，每日按「转回草稿 → 移动 Tag 到当日源码 → `--clobber` 整体替换三个 APK、`mapping.txt`、`release-manifest.json`、`SHA256SUMS` → 校验 → 保持 prerelease、非 Latest 重新公开」更新。APK 内 `versionName` 仍为 `<基础版本>-foxfire.YYYYMMDD`、`versionCode` 仍为 `YYYYMMDD×10+1`，`.foxfire` 安装升级不受影响。Releases 页面预期形态为 Foxfire 仅 1 个滚动条目、Trail 每周 1 条、Hearth 每版本 1 条。
 - Trail 改为每周六 UTC+8 09:30 独立运行，以最近已结束的周五命名。周六至周五的七次晚间 Foxfire 对应上周五至本周四的源码日期，按窗口内最新成功日更的 SHA 重建 `.trail` 包并记录来源 Tag `foxfire`。旧周日计划和清单仍可重验。
 - 2026-12-05 首个 Trail 支持手动从已批准的 `master` 提交 `fcdf1a3d` 构建，清单以 `source_kind=first-trail-master` 记录此次来源。后续周版继续使用 Foxfire 清单选源。

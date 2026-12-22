@@ -142,9 +142,9 @@ Den artifact 请求最多保留 3 天。PR 页面没有 artifact 是正常行为
 
 ### 6.3 自动运行
 
-按 UTC+8，Foxfire 每晚 23:10/23:35/23:55 三次触发（UTC cron `10 15 * * *`、`35 15 * * *`、`55 15 * * *`）处理前一完整自然日，首个执行的 run 发布、其余对同一来源幂等跳过，多次触发用于抵御 GitHub 高负载时丢弃 schedule。Trail 每周六 09:30（UTC cron `30 1 * * 6`）独立运行，读取周五晚日更后的滚动清单。若日更中断使 Release 停在草稿态，先按第 9 节同日重跑修复。
+按 UTC+8，Foxfire 由外部定时或手动 workflow_dispatch 触发（channel=foxfire），触发即以当时 master HEAD 为源、当天提交当天可发；不再使用 GitHub schedule，其高负载延迟/丢调度的问题随之消除。同一天再次触发且 HEAD 已变化时，版本名带当日发布序号（`.2`、`.3`……）并同步递增 versionCode 个位；同 HEAD 重复触发幂等跳过。Trail 每周六 09:30（UTC cron `30 1 * * 6`）独立运行，读取周五晚日更后的滚动清单。若日更中断使 Release 停在草稿态，先按第 9 节同日重跑修复。
 
-默认选期使用原始运行 `created_at` 的 UTC+8 日期。GitHub 可能延迟、漏跑，公共仓库长期无活动还可能停用 schedule。检查 Actions 状态并按需重新启用工作流；补发用新的 **Run workflow** 显式填写目标日期。
+默认选源取触发时的 master HEAD，源码日由该提交的 committer time（UTC+8）决定。外部定时器失联或漏跑时检查 Actions 状态，直接重新 dispatch 即可；补发用新的 **Run workflow** 显式填写目标日期（按该日最后提交重建）。
 
 不要连续提交多个发布请求。并发组只有一个运行中和一个 pending 槽，`cancel-in-progress: false` 不阻止后来的请求替换 pending 运行。先检查 Actions 中等待、成功或取消状态；确实遗漏的期次再用明确日期补发。
 
