@@ -2,8 +2,14 @@ name: Release channels
 
 on:
   schedule:
-    # Asia/Shanghai (UTC+8): Foxfire daily at 23:30, Trail Saturdays at 09:30.
-    - cron: '30 15 * * *'
+    # Asia/Shanghai (UTC+8): Foxfire attempts three times per evening (23:10,
+    # 23:35, 23:55) because GitHub may drop scheduled runs under load; the first
+    # run publishes and the rest no-op on the same source. Every attempt must
+    # fire before 16:00 UTC (Beijing midnight) to keep selecting the same
+    # previous day. Trail stays on Saturdays at 09:30.
+    - cron: '10 15 * * *'
+    - cron: '35 15 * * *'
+    - cron: '55 15 * * *'
     - cron: '30 1 * * 6'
   workflow_dispatch:
     inputs:
@@ -31,7 +37,7 @@ concurrency:
 
 jobs:
   foxfire:
-    if: github.ref == 'refs/heads/master' && (github.event.schedule == '30 15 * * *' || inputs.channel == 'foxfire')
+    if: github.ref == 'refs/heads/master' && (github.event.schedule == '10 15 * * *' || github.event.schedule == '35 15 * * *' || github.event.schedule == '55 15 * * *' || inputs.channel == 'foxfire')
     uses: ./.github/workflows/publish-channel.yml
     with:
       channel: foxfire
