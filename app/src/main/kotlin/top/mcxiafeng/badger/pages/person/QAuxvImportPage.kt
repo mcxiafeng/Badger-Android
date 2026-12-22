@@ -1,8 +1,5 @@
 package top.mcxiafeng.badger.pages.person
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -94,17 +91,11 @@ internal fun QAuxvImportPage(
             Toast.makeText(context, "需要先在设置中允许 Badger 打开授权链接", Toast.LENGTH_SHORT).show()
             QqAuthAppLink.openSettings(context)
         } else {
+            // 开启应用分身的设备上，系统会对双开应用强制弹本体/分身选择器；选分身会导致授权落错环境。
+            Toast.makeText(context, "若弹出应用选择框，请选择 TIM / QQ 本体", Toast.LENGTH_SHORT).show()
             val url = viewModel.requestMailLogin()
-            if (url != null) {
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                } catch (unavailable: ActivityNotFoundException) {
-                    Log.e("QAuxvImportPageTester", "未找到 QQ 或 TIM", unavailable)
-                    viewModel.cancelMailLogin("未找到 QQ 或 TIM，可改用文件导入")
-                } catch (failure: RuntimeException) {
-                    Log.e("QAuxvImportPageTester", "拉起 QQ / TIM 失败，类型=${failure.javaClass.simpleName}")
-                    viewModel.cancelMailLogin("无法打开 QQ / TIM，可改用文件导入")
-                }
+            if (url != null && !QqAuthAppLink.openQqLogin(context, url)) {
+                viewModel.cancelMailLogin("未找到 QQ 或 TIM，可改用文件导入")
             }
         }
     }, onPickFile = {

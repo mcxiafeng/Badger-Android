@@ -36,6 +36,29 @@ object QqAuthAppLink {
         }
     }
 
+    /**
+     * 拉起一键授权：用显式组件直接启动当前用户的 QQ / TIM，绕过系统跨用户选择器。
+     * 设备开启应用分身时，隐式 wtloginmqq:// 会让 ColorOS 弹出本体/分身选择器，选中分身后
+     * 授权回跳将落在分身用户环境（App Link 批准互不相通）而进浏览器。
+     */
+    fun openQqLogin(context: Context, url: String): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val resolved = context.packageManager.queryIntentActivities(intent, 0)
+            .firstOrNull { it.activityInfo != null }?.activityInfo ?: run {
+            Log.w(TAG, "当前用户没有 QQ / TIM")
+            return false
+        }
+        intent.setClassName(resolved.packageName, resolved.name)
+        return try {
+            context.startActivity(intent)
+            Log.d(TAG, "已拉起 ${resolved.packageName}/${resolved.name} 完成一键授权")
+            true
+        } catch (error: Exception) {
+            Log.e(TAG, "拉起 QQ / TIM 失败，类型=${error.javaClass.simpleName}", error)
+            false
+        }
+    }
+
     /** 直接跳到本应用的「默认打开」设置页（失败时退回应用详情页）。 */
     fun openSettings(context: Context) {
         val uri = Uri.parse("package:${context.packageName}")
