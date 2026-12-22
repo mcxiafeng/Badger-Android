@@ -108,10 +108,11 @@ def selected_date(channel, supplied=None, today=None, *, saved=False):
     return chosen
 
 
-def distribution_code(day, channel, floor=MIN_CODE):
+def distribution_code(day, channel, floor=MIN_CODE, build=0):
     require(channel in CHANNELS, f"Unknown channel: {channel}")
     require(type(floor) is int and MIN_CODE <= floor <= MAX_CODE, "Invalid VERSION_CODE_FLOOR")
-    code = int(day.strftime("%Y%m%d")) * 10 + CHANNELS[channel][0]
+    require(type(build) is int and 0 <= build <= 8, "Invalid same-day rebuild ordinal")
+    code = int(day.strftime("%Y%m%d")) * 10 + CHANNELS[channel][0] + build
     require(floor < code <= MAX_CODE, f"Distribution code {code} must exceed {floor} and not exceed {MAX_CODE}")
     return code
 
@@ -208,6 +209,11 @@ class Git:
                 return sha
         return None
 
+    def commit_day(self, sha):
+        require(isinstance(sha, str) and SHA_RE.fullmatch(sha), "Invalid source SHA")
+        stamp = int(self.call("log", "-1", "--format=%ct", f"{sha}^{{commit}}"))
+        return datetime.fromtimestamp(stamp, LOCAL_TZ).date()
+
     def room_schema_refs(self):
         prefix = f"refs/tags/{room_schema.TAG_PREFIX}"
         rows = self.call("ls-remote", "--tags", "--refs", "origin", prefix + "*")
@@ -288,19 +294,54 @@ class GitHub:
         return self.call("release", operation, tag, "--repo", self.repo, *args)
 
 
-def build_plan(channel, day, sha=None, base=None, floor=MIN_CODE, source_tag=None, *, first_trail=False):
+def build_plan(channel, day, sha=None, base=None, floor=MIN_CODE, source_tag=None, *, first_trail=False, build=0):
     task, variant = CHANNELS[channel][1:]
-    name = None if base is None else base if channel == "hearth" else f"{base}-{channel}.{day:%Y%m%d}"
+    suffix = f".{build + 1}" if channel == "foxfire" and build else ""
+    name = None if base is None else base if channel == "hearth" else f"{base}-{channel}.{day:%Y%m%d}{suffix}"
     tag = None if name is None else FOXFIRE_TAG if channel == "foxfire" else f"v{name}"
     plan = dict(publish=sha is not None, channel=channel, sha=sha,
                 tag=tag, version_name=name,
-                version_code=distribution_code(day, channel, floor), date=day.isoformat(),
+                version_code=distribution_code(day, channel, floor, build), date=day.isoformat(),
                 gradle_task=task, variant=variant)
     if first_trail:
         plan["source_kind"] = FIRST_TRAIL_SOURCE_KIND
     if source_tag is not None:
         plan["source_tag"] = source_tag
     return plan
+
+
+def foxfire_plan_build(day, data):
+    """Read the same-day rebuild ordinal from a saved plan without fetching releases."""
+    base_code = int(day.strftime("%Y%m%d")) * 10 + CHANNELS["foxfire"][0]
+    code = data.get("version_code")
+    require(type(code) is int and base_code <= code <= base_code + 8,
+            "Foxfire version_code is outside the same-day ordinal range")
+    return code - base_code
+
+
+def next_foxfire_build(day, sha, releases, gh):
+    """Same-day foxfire re-publishes advance the version-code units digit past the channel digit.
+
+    The rolling entry's manifest records the last publish for the day: replaying
+    the same HEAD keeps its ordinal (idempotent), a newer same-day HEAD gets the
+    next one, and any other date resets to the plain channel digit.
+    """
+    release = exact_release(releases, FOXFIRE_TAG)
+    if release is None:
+        return 0
+    manifest = gh.manifest(release)
+    if manifest is None:
+        return 0
+    if parse_date(manifest.get("date")) != day:
+        return 0
+    base_code = int(day.strftime("%Y%m%d")) * 10 + CHANNELS["foxfire"][0]
+    code = manifest.get("version_code")
+    require(type(code) is int and code >= base_code,
+            "Rolling foxfire version_code predates the planned day")
+    offset = code - base_code
+    if manifest.get("sha") == sha:
+        return offset
+    return offset + 1
 
 
 def same_metadata(actual, expected):
@@ -312,7 +353,7 @@ def same_metadata(actual, expected):
             f"Release metadata conflict for {expected.get('tag')}")
 
 
-def validate_metadata(data, git, today=None):
+def validate_metadata(data, git, today=None, releases=None, gh=None):
     require(isinstance(data, dict), "Plan/manifest must be an object")
     channel = data.get("channel")
     require(isinstance(channel, str) and channel in CHANNELS, "Unknown manifest channel")
@@ -323,6 +364,9 @@ def validate_metadata(data, git, today=None):
         require(channel == "trail" and sha == FIRST_TRAIL_SHA and "source_tag" not in data,
                 "First Trail requires the approved master SHA and no source_tag")
         require(day <= (today or datetime.now(LOCAL_TZ).date()), "Future release dates are forbidden")
+    elif channel == "foxfire" and sha is not None:
+        require(releases is not None and gh is not None, "Foxfire validation requires the release list")
+        day = git.commit_day(sha)
     else:
         day = selected_date(channel, data.get("date"), today, saved=True)
     require(data.get("date") == day.isoformat(), "Manifest date must match the selected date")
@@ -334,10 +378,18 @@ def validate_metadata(data, git, today=None):
         require(source_tag == FOXFIRE_TAG, "Trail requires the rolling foxfire source_tag")
     else:
         require(source_tag is None, "Unexpected source_tag")
-    expected = build_plan(channel, day, sha, base, floor, source_tag, first_trail=first_trail)
-    same_metadata(data, expected)
-    if channel == "foxfire":
+    build = 0
+    if channel == "foxfire" and not first_trail:
         require(git.daily_source(day) == sha, "Foxfire source is not the selected first-parent daily commit")
+        rolling = exact_release(releases, FOXFIRE_TAG)
+        if rolling is not None and rolling.get("draft"):
+            # An in-progress draft keeps stale manifest data; the retry trusts
+            # the saved plan's ordinal instead of fetching it.
+            build = foxfire_plan_build(day, data)
+        else:
+            build = next_foxfire_build(day, sha, releases, gh)
+    expected = build_plan(channel, day, sha, base, floor, source_tag, first_trail=first_trail, build=build)
+    same_metadata(data, expected)
     return expected
 
 
@@ -495,6 +547,11 @@ def semantic_base(manifest):
     require(isinstance(name, str), "Manifest version_name must be a string")
     day = parse_date(manifest.get("date"))
     suffix = "" if channel == "hearth" else f"-{channel}.{day:%Y%m%d}"
+    if channel == "foxfire":
+        # A same-day rebuild ordinal (".2", ".3", ...) trails the date suffix.
+        head, sep, tail = name.partition(f"{suffix}.")
+        if sep and tail.isdigit() and "." not in tail and tail != "0":
+            suffix = f"{suffix}.{tail}"
     require(not suffix or name.endswith(suffix), "Manifest version suffix does not match channel/date")
     base = version(name[:-len(suffix)] if suffix else name)
     return tuple(int(part) for part in base.split("."))
@@ -551,7 +608,7 @@ def trail_source(day, releases, git, gh, today=None):
     if source_day < start:
         debug(f"Rolling foxfire source {source_day} is older than the trail week {day}")
         return None
-    candidate = validate_metadata(manifest, git, today)
+    candidate = validate_metadata(manifest, git, today, releases, gh)
     require(verify_release(candidate, release, git, gh), "Rolling foxfire source release is incomplete")
     return candidate
 
@@ -564,7 +621,7 @@ def verify_trail_lineage(plan, releases, git, gh, today=None):
             "Trail source must be a published foxfire prerelease")
     manifest = gh.manifest(release)
     require(manifest is not None, "Trail source has no downloadable manifest")
-    source = validate_metadata(manifest, git, today)
+    source = validate_metadata(manifest, git, today, releases, gh)
     require(source["channel"] == "foxfire" and source["sha"] == plan["sha"]
             and source["tag"] == plan["source_tag"], "Trail source lineage mismatch")
     start, end = trail_source_window(parse_date(plan["date"]))
@@ -580,6 +637,8 @@ def prepare(channel, supplied_date, requested_version, git, gh, today=None, *, f
         require(today is not None and today >= FIRST_TRAIL_DATE,
                 f"--first-trail requires an original --as-of on or after {FIRST_TRAIL_DATE}")
         day = FIRST_TRAIL_DATE
+    elif channel == "foxfire" and supplied_date is None:
+        day = None  # HEAD mode: the source commit decides its own release day.
     else:
         day = selected_date(channel, supplied_date, today)
     if requested_version is not None:
@@ -594,6 +653,11 @@ def prepare(channel, supplied_date, requested_version, git, gh, today=None, *, f
         source = trail_source(day, releases, git, gh, today)
         sha = source["sha"] if source else None
         source_tag = source["tag"] if source else None
+    elif channel == "foxfire" and day is None:
+        sha = git.head()
+        day = git.commit_day(sha)
+        require(day <= (today or datetime.now(LOCAL_TZ).date()), "Source commit is dated in the future")
+        debug(f"Foxfire HEAD source {sha[:10]} is dated {day.isoformat()}")
     else:
         sha = git.head() if channel == "hearth" else git.daily_source(day)
     if sha is None:
@@ -603,7 +667,8 @@ def prepare(channel, supplied_date, requested_version, git, gh, today=None, *, f
     base, floor = git.properties(sha)
     require(requested_version is None or requested_version == base,
             "Requested version must match selected source VERSION_NAME")
-    plan = build_plan(channel, day, sha, base, floor, source_tag, first_trail=first_trail)
+    build = next_foxfire_build(day, sha, releases, gh) if channel == "foxfire" else 0
+    plan = build_plan(channel, day, sha, base, floor, source_tag, first_trail=first_trail, build=build)
     release = exact_release(releases, plan["tag"])
     if verify_release(plan, release, git, gh):
         plan["publish"] = False
@@ -625,8 +690,8 @@ def resume(plan, git, gh, today=None):
         debug("Saved plan has no source; preserving skip")
         return expected
     git.check()
-    validated = validate_metadata(plan, git, today)
     releases = gh.releases()
+    validated = validate_metadata(plan, git, today, releases, gh)
     existing = verify_release(validated, exact_release(releases, plan["tag"]), git, gh)
     if existing:
         validated["publish"] = False
@@ -792,8 +857,8 @@ def publish(plan, directory, git, gh, today=None, *, mapping=None, expected_cert
         debug("Plan has no release source; skipping")
         return
     git.check()
-    validated = validate_metadata(plan, git, today)
     releases = gh.releases()
+    validated = validate_metadata(plan, git, today, releases, gh)
     release = exact_release(releases, plan["tag"])
     schema = room_schema.source_schema(git, validated["sha"])
     if verify_release(validated, release, git, gh):

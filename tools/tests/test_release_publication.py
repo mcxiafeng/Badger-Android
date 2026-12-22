@@ -445,6 +445,7 @@ class RollingUpdateTests(unittest.TestCase):
         self.git.room_schema_refs.side_effect = lambda: dict(self.room_refs)
         self.git.properties.return_value = (BASE, 3)
         self.git.show.return_value = "## 修复\n- 已修复的问题"
+        self.git.commit_day.side_effect = lambda sha: SUNDAY
         self.git.daily_source.return_value = SHA
         self.git.daily_source.side_effect = lambda day: self.sources.get(day.isoformat(), self.git.daily_source.return_value)
         self.sources = {}
@@ -670,6 +671,7 @@ class RollingUpdateTests(unittest.TestCase):
     def test_backfill_update_is_rejected_before_any_mutation(self):
         self.publish_rolling(plan())
         backfill = plan(day=SATURDAY, sha=OTHER_SHA)
+        self.git.commit_day.side_effect = lambda sha: SATURDAY if sha == OTHER_SHA else SUNDAY
         self.git.daily_source.side_effect = lambda day: OTHER_SHA if day == SATURDAY else SHA
         with self.assertRaisesRegex(rc.ReleaseError, "Backfill"):
             self.publish(backfill)

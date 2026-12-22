@@ -2,14 +2,10 @@ name: Release channels
 
 on:
   schedule:
-    # Asia/Shanghai (UTC+8): Foxfire attempts three times per evening (23:10,
-    # 23:35, 23:55) because GitHub may drop scheduled runs under load; the first
-    # run publishes and the rest no-op on the same source. Every attempt must
-    # fire before 16:00 UTC (Beijing midnight) to keep selecting the same
-    # previous day. Trail stays on Saturdays at 09:30.
-    - cron: '10 15 * * *'
-    - cron: '35 15 * * *'
-    - cron: '55 15 * * *'
+    # Asia/Shanghai (UTC+8): Trail on Saturdays at 09:30. Foxfire no longer uses
+    # schedule — GitHub delays and drops scheduled runs under load. It is
+    # dispatched by an external timer or manually (Run workflow), and the
+    # dispatch selects the origin/master HEAD at trigger time.
     - cron: '30 1 * * 6'
   workflow_dispatch:
     inputs:
@@ -19,7 +15,7 @@ on:
         required: true
         options: [foxfire, trail, hearth, first-trail]
       date:
-        description: '留空自动选期；Trail 补发填已结束周五（YYYY-MM-DD）；Foxfire 滚动条目已存在时旧日期回填会被拒绝，仅在无滚动条目时可指定起点日期；Hearth 正常留空'
+        description: 'Foxfire 留空＝以触发时 master HEAD 为源（当天提交当天发）；填日期＝按该日最后提交补发，滚动条目已存在时旧日期回填会被拒绝，仅在无滚动条目时可指定起点；Trail 补发填已结束周五（YYYY-MM-DD）；Hearth 正常留空'
         type: string
         required: false
       version:
@@ -37,7 +33,7 @@ concurrency:
 
 jobs:
   foxfire:
-    if: github.ref == 'refs/heads/master' && (github.event.schedule == '10 15 * * *' || github.event.schedule == '35 15 * * *' || github.event.schedule == '55 15 * * *' || inputs.channel == 'foxfire')
+    if: github.ref == 'refs/heads/master' && inputs.channel == 'foxfire'
     uses: ./.github/workflows/publish-channel.yml
     with:
       channel: foxfire
