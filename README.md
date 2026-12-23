@@ -115,9 +115,7 @@ python -I -B tools/emulator_acceptance.py
 
 ## 发布渠道（维护者）
 
-主分支是唯一发布来源。Foxfire 由外部定时或手动触发（不依赖易被丢弃的 GitHub schedule），触发即以当时 master HEAD 为源，当天提交当天可发，同 HEAD 重复触发幂等跳过，同日多次发布带 `.序号` 后缀；Trail 同样手动/外部触发，从滚动 Foxfire 清单按窗口内最新成功日更的同一 SHA 重建；Hearth 手动授权，准备时冻结来源 SHA，输入版本必须与 master 的 `VERSION_NAME` 一致。Tag 推送不触发发布。
-
-渠道选源规则、分发 versionCode 契约、Re-run 与补发、产物校验和保留策略见[版本与发布规则](./docs/VERSIONING.md)；CI 密钥配置、验收与失败恢复步骤见[发布操作手册](./docs/RELEASING.md)。主 CI 只构建 APK，本地单测与验证要求见 [VERSIONING §8.3](./docs/VERSIONING.md#83-agent-执行与验证记录)。
+主分支是唯一发布来源，三个分发渠道全部手动触发（外部定时或 Actions 页 Run workflow，一次调用一次发布）：Foxfire 以触发时 master HEAD 为源、当天提交当天可发；Trail 以最近已结束的周五为选期重建；Hearth 手动授权。版本规则与操作细节见[版本与发布规则](./docs/VERSIONING.md)和[发布操作手册](./docs/RELEASING.md)。主 CI 只构建 APK，本地单测与验证要求见 [VERSIONING §8.3](./docs/VERSIONING.md#83-agent-执行与验证记录)。
 
 ## 反馈与贡献
 

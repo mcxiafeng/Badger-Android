@@ -98,7 +98,7 @@ def selected_date(channel, supplied=None, today=None, *, saved=False):
         yesterday = today - timedelta(days=1)
         chosen = yesterday - timedelta(days=(yesterday.weekday() - FRIDAY) % 7)
     else:
-        chosen = today - timedelta(days=1)
+        raise ReleaseError("Foxfire date selection requires an explicit date")
     require(chosen <= today, "Future release dates are forbidden")
     if channel != "hearth":
         require(chosen < today, "Release period must be complete (not today)")

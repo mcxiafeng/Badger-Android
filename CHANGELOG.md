@@ -16,16 +16,7 @@
 - 联系人、待办全屏搜索将输入框固定在顶部，右侧用裸字「取消」退出，建议和结果在下方滚动。标签管理、合并目标标签、待办关联联系人、手动添加平台、名片夹选人、联系人详情选人、扫码/拍照选人、国家/地区选择和行政区选择均在当前页面或弹窗内筛选，共用同款搜索框与一键清空操作；清空不退出选择任务；待办页与标签管理同样接入搜索历史建议；名片夹选人、详情选人、名片夹选择、标签选择/快捷管理、附加字段、导入冲突等全部弹窗改经 ViewModel 获取数据或执行操作，清除 Composable 直访仓库与 ViewModel 向 UI 暴露仓库的架构红线（CardViewModel 的四个仓库 getter 全部删除）。
 - 新增软件更新模块：设置页提供「更新提醒」总开关，关于页「版本与构建」提供「检查更新」入口（den 开发渠道均不显示更新相关能力），Foxfire / Trail / Hearth 渠道按各自规则在 GitHub Releases 上比对同渠道更高 versionCode 的更新；主界面启动后自动静默检查（24 小时节流、未完成引导不打扰、总开关关闭时连网络请求一并跳过），发现新版本弹出精简更新窗口，内含「更新说明」发布页入口、「不再提醒更新」勾选（与总开关同步）与「以后再说 / 立即更新」，不在弹窗内展开全量发布说明原文；更新 APK 经 gh-proxy.com 镜像优先、GitHub 直连降级下载到应用缓存目录，支持进度显示、取消与失败重试，命中完整缓存包时跳过下载直接安装；下载完成后经系统安装器确认安装，未授予「安装未知应用」权限时引导授权并在返回后自动续装。foxfire 拉取与匹配同时兼容固定 tag `foxfire` 与现存带日期的 `v1.0.0-foxfire.*` tag。
 - 关于页新增「备份与恢复」：在 Den / Foxfire / Trail / Hearth 四个渠道包之间完整迁移当前账号数据。导出内容按需勾选（联系人与名片数据、待办、应用设置、API 密钥），密钥默认不选；导出前选择加密范围——不加密、仅加密 API 密钥或加密整个备份（PBKDF2 + AES-256-GCM，密码独立弹窗设置并支持显示/隐藏切换）；导入前展示备份来源、内容概要与影响范围并经破坏性确认，含加密内容时先验证密码，密码错误不触碰任何数据。旧 schema 备份经 Room 迁移链自动升级；备份来自其他账号时拒绝导入已登录账号。
-- 定义 Den、Foxfire、Trail、Hearth 四个真实 Gradle buildType：`den`、`foxfire`、`trail`、`hearth`，`BuildConfig.BUILD_TYPE` 与渠道名一致。Den 用于开发验证；Foxfire 为每日 Edge；Trail 为每周精选；Hearth 为手动授权的稳定版。
-- Foxfire 改为每日 UTC+8 23:30 选取前一完整自然日最后一个 master first-parent 提交，无提交则跳过，构建失败不回退更早源码。
-- Foxfire 日更不再依赖 GitHub schedule（高负载会延迟甚至丢弃调度），改为外部定时或手动 workflow_dispatch 触发：触发即以当时 master HEAD 为源，当天提交当天可发；versionCode 日期仍取源码提交所在自然日，同一天再次发布时版本名带当日序号（如 `.2`）并同步递增 versionCode 个位，重复触发同一提交幂等跳过。Trail 周更同样改为手动/外部触发，选期规则不变（窗口末端从周四扩到周五，覆盖 HEAD 模式下周五日更的当日提交）；发布链路不再有任何 GitHub 定时触发。
-- 增加 Foxfire 滚动发布：固定 Tag `foxfire` 上全程只有一个 Release 条目，每日按「转回草稿 → 移动 Tag 到当日源码 → `--clobber` 整体替换三个 APK、`mapping.txt`、`release-manifest.json`、`SHA256SUMS` → 校验 → 保持 prerelease、非 Latest 重新公开」更新。APK 内 `versionName` 仍为 `<基础版本>-foxfire.YYYYMMDD`、`versionCode` 仍为 `YYYYMMDD×10+1`，`.foxfire` 安装升级不受影响。Releases 页面预期形态为 Foxfire 仅 1 个滚动条目、Trail 每周 1 条、Hearth 每版本 1 条。
-- Trail 改为每周六 UTC+8 09:30 独立运行，以最近已结束的周五命名。周六至周五的七次晚间 Foxfire 对应上周五至本周四的源码日期，按窗口内最新成功日更的 SHA 重建 `.trail` 包并记录来源 Tag `foxfire`。旧周日计划和清单仍可重验。
-- 2026-12-05 首个 Trail 支持手动从已批准的 `master` 提交 `fcdf1a3d` 构建，清单以 `source_kind=first-trail-master` 记录此次来源。后续周版继续使用 Foxfire 清单选源。
-- 构建前保存 `release-plan-<channel>` artifact，保留 30 天。首次默认选期以原始运行 `created_at` 的 UTC+8 日期为基准，原运行重跑恢复已保存的 SHA、日期、来源 Tag 和版本号。
-- 增加三个 ABI APK 的固定签名证书、文件名、包名、版本、非调试属性和原生 ABI 检查；公开发布 CLI 同样要求并校验预期证书指纹。
-- 增加永久 Release 附件 `mapping.txt`，在 `release-manifest.json` 中记录映射信息，`SHA256SUMS` 同时覆盖三个 APK 与混淆映射，便于按具体版本还原崩溃。
-- 新增 [发布操作手册](docs/RELEASING.md)，说明密钥核对、GitHub 配置、首次发布、下载验收、重跑与排障。
+- 定义 Den、Foxfire、Trail、Hearth 四个真实 Gradle buildType：`den`、`foxfire`、`trail`、`hearth`，`BuildConfig.BUILD_TYPE` 与渠道名一致。Den 用于开发验证；Foxfire 为每日 Edge（固定 Tag `foxfire` 单条滚动更新，当天提交当天可发，同日多次发布带 `.序号` 后缀）；Trail 为每周精选（以最近已结束的周五为选期）；Hearth 为手动授权的稳定版。发布全部手动触发，不依赖 GitHub 定时。每期发布附带三个 ABI APK、`mapping.txt`、`release-manifest.json` 和 `SHA256SUMS`，发布前校验固定签名证书与 APK 内嵌信息；规则与操作见 [docs/VERSIONING.md](docs/VERSIONING.md) 和 [发布操作手册](docs/RELEASING.md)。
 
 ### 优化
 
