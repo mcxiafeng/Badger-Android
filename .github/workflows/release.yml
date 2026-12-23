@@ -1,12 +1,8 @@
 name: Release channels
 
 on:
-  schedule:
-    # Asia/Shanghai (UTC+8): Trail on Saturdays at 09:30. Foxfire no longer uses
-    # schedule — GitHub delays and drops scheduled runs under load. It is
-    # dispatched by an external timer or manually (Run workflow), and the
-    # dispatch selects the origin/master HEAD at trigger time.
-    - cron: '30 1 * * 6'
+  # All channels are dispatched externally or manually (Run workflow). GitHub
+  # schedules are not used because they are delayed and dropped under load.
   workflow_dispatch:
     inputs:
       channel:
@@ -41,7 +37,7 @@ jobs:
     secrets: inherit
 
   trail:
-    if: github.ref == 'refs/heads/master' && (github.event.schedule == '30 1 * * 6' || inputs.channel == 'trail' || inputs.channel == 'first-trail')
+    if: github.ref == 'refs/heads/master' && (inputs.channel == 'trail' || inputs.channel == 'first-trail')
     uses: ./.github/workflows/publish-channel.yml
     with:
       channel: trail
