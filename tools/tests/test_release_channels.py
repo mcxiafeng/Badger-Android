@@ -252,7 +252,7 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(item["date"], earlier_friday.isoformat())
 
     def test_trail_selects_the_rolling_manifest_source_at_both_week_boundaries(self):
-        for source_day in (date(2026, 11, 27), THURSDAY):
+        for source_day in (date(2026, 11, 28), FRIDAY):
             with self.subTest(source_day=source_day):
                 rolling = plan(day=source_day, sha=OTHER_SHA)
                 git, gh = fake_services([rolling])
@@ -289,8 +289,8 @@ class PrepareTests(unittest.TestCase):
         self.assertIsNone(item["sha"])
         self.assertNotIn("source_tag", item)
 
-    def test_trail_rejects_rolling_source_dated_on_selected_friday(self):
-        rolling = plan(day=FRIDAY)
+    def test_trail_rejects_rolling_source_dated_after_the_selected_friday(self):
+        rolling = plan(day=SATURDAY)
         git, gh = fake_services([rolling])
         with self.assertRaisesRegex(rc.ReleaseError, "newer"):
             rc.prepare("trail", None, None, git, gh, TODAY)
@@ -658,7 +658,7 @@ class ResumeTests(unittest.TestCase):
         gh.release_call.assert_not_called()
 
     def test_trail_retains_original_rolling_source_when_master_advances(self):
-        first_source_day = date(2026, 11, 27)
+        first_source_day = date(2026, 11, 28)
         original = plan(day=first_source_day, sha=OTHER_SHA)
         item = plan("trail", FRIDAY, sha=OTHER_SHA, source_tag="foxfire")
         git, gh = fake_services([original])

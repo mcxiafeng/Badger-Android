@@ -334,7 +334,7 @@ class PublishTests(unittest.TestCase):
             rc.verify_trail_lineage(dict(item, sha=OTHER_SHA), gh.releases(), git, gh, TODAY)
 
     def test_saved_trail_rechecks_source_window_even_with_matching_sha(self):
-        for end_day, source_day in ((FRIDAY, date(2026, 11, 26)), (FRIDAY, FRIDAY),
+        for end_day, source_day in ((FRIDAY, date(2026, 11, 26)), (FRIDAY, SATURDAY),
                                     (SUNDAY, date(2026, 11, 29)), (SUNDAY, TODAY)):
             with self.subTest(end_day=end_day, source_day=source_day):
                 item = plan("trail", end_day, source_tag="foxfire")

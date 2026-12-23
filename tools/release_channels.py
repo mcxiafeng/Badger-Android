@@ -587,9 +587,9 @@ def published_foxfire(releases):
 
 
 def trail_source_window(day):
-    # Friday night's Foxfire covers Thursday. Historical Sunday plans included Sunday itself.
-    end = day - timedelta(days=1) if day.weekday() == FRIDAY else day
-    return end - timedelta(days=6), end
+    # Friday night's Foxfire carries Friday's own commits under HEAD selection,
+    # so the completed week ends on the Friday itself.
+    return day - timedelta(days=6), day
 
 
 def trail_source(day, releases, git, gh, today=None):
