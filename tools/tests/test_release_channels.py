@@ -102,10 +102,11 @@ def fake_services(manifests=()):
 
 class DateAndVersionTests(unittest.TestCase):
     def test_defaults_and_year_rollover(self):
-        self.assertEqual(rc.selected_date("foxfire", today=date(2027, 1, 1)), date(2026, 12, 31))
         self.assertEqual(rc.selected_date("trail", today=date(2027, 1, 1)), date(2026, 12, 25))
         self.assertEqual(rc.selected_date("trail", today=date(2027, 1, 2)), date(2027, 1, 1))
         self.assertEqual(rc.selected_date("hearth", today=TODAY), TODAY)
+        with self.assertRaisesRegex(rc.ReleaseError, "explicit date"):
+            rc.selected_date("foxfire", today=TODAY)
 
     def test_incomplete_future_and_non_friday_rejected(self):
         cases = [("foxfire", "2026-12-07"), ("foxfire", "2026-12-08"),
