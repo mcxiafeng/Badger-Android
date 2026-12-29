@@ -38,6 +38,8 @@ import top.mcxiafeng.badger.data.account.AccountDatabaseProvider
 import top.mcxiafeng.badger.data.account.AccountStore
 import top.mcxiafeng.badger.data.backup.LocalBackupManager
 import top.mcxiafeng.badger.data.AppearanceState
+import top.mcxiafeng.badger.data.PlatformEntry
+import top.mcxiafeng.badger.data.UserProfile
 import top.mcxiafeng.badger.BuildConfig
 import top.mcxiafeng.badger.domain.AppUpdateEnvironment
 import top.mcxiafeng.badger.pages.update.AppUpdateViewModel
@@ -79,7 +81,7 @@ class MyPageTest {
                 )
             }
         }
-        compose.onNodeWithText("本地用户").performClick()
+        compose.onNodeWithText("账号与同步").performClick()
         listOf("名片夹管理", "标签管理", "关于 Badger").forEach {
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(it))
             compose.onNodeWithText(it).assertIsDisplayed().performClick()
@@ -142,7 +144,7 @@ class MyPageTest {
                 CompositionLocalProvider(LocalGlassStyle provides GlassStyle(
                     enabled = true, dark = appearance.value.mode == AppearanceMode.Dark,
                 )) {
-                    MyPage(localAccount, {}, {}, {}, {}, {}, AppearanceUiState(appearance.value))
+                    MyPage(accountState = localAccount, appearanceState = AppearanceUiState(appearance.value))
                 }
             }
         }
@@ -187,20 +189,86 @@ class MyPageTest {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
-                MiuixTheme { MyPage(state.value, { settingsOpened = true }, {}, {}, {}, {}) }
+                MiuixTheme { MyPage(accountState = state.value, onSettings = { settingsOpened = true }) }
             }
         }
         compose.runOnIdle {
             state.value = SettingsAccountState(true, "当前账号", "已登录", "当")
         }
-        compose.onNodeWithText("本地用户").assertDoesNotExist()
-        compose.onNodeWithText("当前账号").assertIsDisplayed()
+        compose.onNodeWithText("资料保存在本机").assertDoesNotExist()
+        compose.onNodeWithText("已登录").assertIsDisplayed()
         compose.onNodeWithContentDescription("设置")
             .assertIsDisplayed()
             .assertWidthIsAtLeast(BadgerSize.minimumTouchTarget)
             .assertHeightIsAtLeast(BadgerSize.minimumTouchTarget)
             .performClick()
         assertThat(settingsOpened).isTrue()
+    }
+
+    @Test
+    fun myPage_profileCardShowsIdentityAndRoutesToEditor() {
+        var avatarPageOpened = false
+        var editInfoOpened = false
+        var detailOpened = false
+        var accountOpened = false
+        var addPlatformOpened = false
+        val profile = UserProfile(
+            name = "夏枫",
+            bio = "做点东西",
+            platforms = mapOf(
+                "bilibili" to PlatformEntry(),
+                "github" to PlatformEntry(),
+                "qq" to PlatformEntry(),
+                "telegram" to PlatformEntry(),
+                "weibo" to PlatformEntry(),
+                "discord" to PlatformEntry(),
+            ),
+        )
+        compose.setContent {
+            MiuixTheme {
+                MyPage(
+                    accountState = localAccount,
+                    profile = profile,
+                    onAccount = { accountOpened = true },
+                    onEditProfile = { detailOpened = true },
+                    onEditProfileInfo = { editInfoOpened = true },
+                    onOpenAvatar = { avatarPageOpened = true },
+                    onAddPlatform = { addPlatformOpened = true },
+                )
+            }
+        }
+        compose.onNodeWithText("做点东西").assertIsDisplayed()
+        // 平台行最多展示 4 个图标，6 个平台折叠为 +2
+        compose.onNodeWithText("+2").assertIsDisplayed()
+        // 头像独立可点 → 直达头像页
+        compose.onNodeWithContentDescription("我的头像").performClick()
+        assertThat(avatarPageOpened).isTrue()
+        // 姓名区独立可点 → 直达详情页同款信息编辑页
+        compose.onNodeWithText("夏枫").performClick()
+        assertThat(editInfoOpened).isTrue()
+        // 右侧箭头独立可点 → 名片详情页
+        compose.onNodeWithContentDescription("查看名片").performClick()
+        assertThat(detailOpened).isTrue()
+        compose.onNodeWithText("+2").performClick()
+        assertThat(addPlatformOpened).isTrue()
+        compose.onNodeWithText("账号与同步").performClick()
+        assertThat(accountOpened).isTrue()
+    }
+
+    @Test
+    fun myPage_blankProfileInvitesCompletion() {
+        var editOpened = false
+        compose.setContent {
+            MiuixTheme {
+                MyPage(
+                    accountState = localAccount,
+                    profile = UserProfile(name = ""),
+                    onEditProfile = { editOpened = true },
+                )
+            }
+        }
+        compose.onNodeWithText("完善我的名片").performClick()
+        assertThat(editOpened).isTrue()
     }
 
     @Test
@@ -294,7 +362,7 @@ class MyPageTest {
         clickVisibleBack()
         compose.onNodeWithText("连接地址").assertExists()
         clickVisibleBack()
-        compose.onNodeWithText("本地用户").assertIsDisplayed()
+        compose.onNodeWithText("账号与同步").assertIsDisplayed()
         compose.onNodeWithContentDescription("设置").assertIsDisplayed()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("关于 Badger"))
         compose.onNodeWithText("关于 Badger").performClick()
