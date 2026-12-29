@@ -9,8 +9,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import top.mcxiafeng.badger.data.MY_CONTACT_ID
+import top.mcxiafeng.badger.data.PlatformEntry
+import top.mcxiafeng.badger.data.UserProfile
 import top.mcxiafeng.badger.data.account.AccountScope
 import top.mcxiafeng.badger.data.account.AccountStore
+import top.mcxiafeng.badger.data.repository.ContactRepository
+import top.mcxiafeng.badger.data.repository.UserProfileRepository
 import top.mcxiafeng.badger.network.auth.AuthSession
 import top.mcxiafeng.badger.network.auth.AuthSessionStore
 import javax.inject.Inject
@@ -71,6 +76,8 @@ data class SettingsAccountState(
 class SettingsViewModel @Inject constructor(
     private val sessionStore: AuthSessionStore,
     private val accounts: AccountStore,
+    contactRepository: ContactRepository,
+    userProfileRepository: UserProfileRepository,
 ) : ViewModel() {
 
     val accountState: StateFlow<SettingsAccountState> = combine(sessionStore.sessionFlow, accounts.scopeFlow) { session, scope ->
@@ -78,6 +85,38 @@ class SettingsViewModel @Inject constructor(
             SettingsAccountState.from(session, scope)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsAccountState.from(sessionStore.read(), accounts.current()))
+
+    /**
+     * 我的页名片状态：与首页 SocialViewModel 同一套三路组合
+     * （contacts(-1) 的姓名/头像/简介 + contact_platforms 的平台 + user_profile 的背景/默认平台），
+     * 保证两页展示的是同一张名片。null = 资料尚未加载。
+     */
+    val profileState: StateFlow<UserProfile?> = combine(
+        contactRepository.observeContactById(MY_CONTACT_ID),
+        contactRepository.observeContactPlatforms(MY_CONTACT_ID),
+        userProfileRepository.getUserProfile(),
+    ) { me, platforms, row ->
+        Log.d(TAG, "我的页名片资料刷新：name=${me?.name}; platforms=${platforms.size}")
+        UserProfile(
+            name = me?.name ?: "",
+            avatarPath = me?.avatarPath,
+            cardImagePath = row?.cardImagePath,
+            bio = me?.bio,
+            platforms = platforms
+                .filter { it.jumpLink.isNotBlank() || !it.value.isNullOrBlank() }
+                .associate {
+                    it.platformKey to PlatformEntry(
+                        displayName = it.displayName,
+                        jumpLink = it.jumpLink,
+                        originalLink = it.originalLink,
+                        value = it.value,
+                        avatarUrl = it.avatarUrl,
+                    )
+                },
+            defaultPlatform = row?.defaultPlatform,
+            updateTime = me?.updateTime ?: row?.updateTime ?: 0L,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     companion object {
         private const val TAG = "SettingsViewModelTester"

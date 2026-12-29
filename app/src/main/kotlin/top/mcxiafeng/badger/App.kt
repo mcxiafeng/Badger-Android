@@ -672,6 +672,10 @@ private fun MainTabContent(
         MainTab.MY_PAGE -> MyRoute(
             onSettings = { navController.pushUnique(Route.Settings) },
             onAccount = { navController.pushUnique(Route.Accounts()) },
+            onEditProfile = { navController.pushUnique(Route.ContactDetail(MY_CONTACT_ID)) },
+            onEditProfileInfo = { navController.pushUnique(Route.CreateContact(contactId = MY_CONTACT_ID)) },
+            onOpenAvatar = { navController.pushUnique(Route.ContactAvatar(MY_CONTACT_ID)) },
+            onAddPlatform = { navController.pushUnique(Route.AddPlatform(MY_CONTACT_ID)) },
             onManageCollections = { navController.pushUnique(Route.Collections) },
             onManageTags = { navController.pushUnique(Route.SettingsSubPage(SettingsPage.TagManager)) },
             onAbout = { navController.pushUnique(Route.SettingsSubPage(SettingsPage.About)) },

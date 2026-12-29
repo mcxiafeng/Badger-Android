@@ -24,15 +24,22 @@ private val fieldIconMap = mapOf(
 )
 
 /**
- * 平台图标组件：1:1 底色 + 白色矢量图标
+ * 平台图标组件：1:1 底色 + 矢量图标
  *
  * @param fieldKey 字段 key（用于匹配图标资源）
- * @param color 平台主题色
+ * @param color 图标底色
  * @param sizeDp 图标尺寸（默认 28dp）
  * @param shape 底部形状（默认统一 G2 内容形状，可传 CircleShape 得到圆形图标）
+ * @param iconTint 图标着色（默认白色；在非深色底上使用时传入该底色的对比前景）
  */
 @Composable
-fun PlatformIcon(fieldKey: String, color: Color, sizeDp: Float = 28f, shape: Shape = BadgerShapes.Surface) {
+fun PlatformIcon(
+    fieldKey: String,
+    color: Color,
+    sizeDp: Float = 28f,
+    shape: Shape = BadgerShapes.Surface,
+    iconTint: Color = Color.White,
+) {
     val iconRes = fieldIconMap[fieldKey]
         ?: fieldIconMap.entries.firstOrNull { fieldKey.startsWith(it.key) }?.value
         ?: R.drawable.ic_website
@@ -46,7 +53,7 @@ fun PlatformIcon(fieldKey: String, color: Color, sizeDp: Float = 28f, shape: Sha
         Image(
             painter = painterResource(id = iconRes),
             contentDescription = fieldKey,
-            colorFilter = ColorFilter.tint(Color.White),
+            colorFilter = ColorFilter.tint(iconTint),
             modifier = Modifier.size((sizeDp * 0.58f).dp)
         )
     }
